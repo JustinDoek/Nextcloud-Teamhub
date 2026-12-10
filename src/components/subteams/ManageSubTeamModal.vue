@@ -164,8 +164,16 @@
                 </p>
             </NcNoteCard>
 
+            <!-- v4.21.14 — a sub-team made from a Microsoft 365 channel,
+                 while Microsoft 365 manages imported teams
+                 (docs/m365-backup-sync.md § 5.4): no adding and no removing
+                 here, and one line saying where it is done instead. -->
+            <NcNoteCard v-if="membershipManagedInM365" type="info">
+                {{ t('teamhub', 'Members of this sub-team are managed in Microsoft 365. Changes made there arrive with the next import.') }}
+            </NcNoteCard>
+
             <!-- ── Add from the main team ───────────────────────────────── -->
-            <div class="th-subman__field">
+            <div v-if="!membershipManagedInM365" class="th-subman__field">
                 <label class="th-subman__label" for="th-subman-add">
                     {{ t('teamhub', 'Add from the main team') }}
                 </label>
@@ -186,7 +194,7 @@
             </div>
 
             <!-- ── Invite from outside ──────────────────────────────────── -->
-            <div class="th-subman__field">
+            <div v-if="!membershipManagedInM365" class="th-subman__field">
                 <!-- A span, not a <label for>: NcTextField owns its own label
                      element through the `label` prop, and a second one
                      pointing at an id the component may not put on the input
@@ -291,6 +299,7 @@
                                 variant="tertiary"
                                 :text="n('teamhub', '{n} member', '{n} members', group.memberCount, { n: group.memberCount })" />
                             <NcButton
+                                v-if="!membershipManagedInM365"
                                 variant="tertiary"
                                 :disabled="busy"
                                 :aria-label="t('teamhub', 'Remove {name}', { name: group.displayName })"
@@ -321,7 +330,7 @@
                                  group, who has to leave the group instead.
                                  CLAUDE.md § Permissions. -->
                             <NcButton
-                                v-if="person.removable"
+                                v-if="person.removable && !membershipManagedInM365"
                                 variant="tertiary"
                                 :disabled="busy"
                                 :aria-label="t('teamhub', 'Remove {name}', { name: person.displayName })"
@@ -462,6 +471,14 @@ export default {
     },
 
     computed: {
+        /**
+         * v4.21.14 — membership of this sub-team is changed in Microsoft 365
+         * only. Set by the server on the parent's sub-team list; the member
+         * endpoints refuse with 403 as well.
+         */
+        membershipManagedInM365() {
+            return this.subTeam?.m365Managed === true
+        },
         iconBody() {
             return ICON_BODY
         },

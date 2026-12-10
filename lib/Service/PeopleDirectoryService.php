@@ -45,6 +45,8 @@ class PeopleDirectoryService {
         private TeamTypeService $types,
         private PresenceLocationService $locations,
         private IFactory $l10nFactory,
+        // v4.21.9 — People and Decisions are licensed (docs/licensing-model-2026-12.md).
+        private \OCA\TeamHub\Service\LicensedFeatures $licensedFeatures,
     ) {}
 
     /** @return array<string, mixed>|null Null when access is denied. */
@@ -83,7 +85,7 @@ class PeopleDirectoryService {
         if ($viewer === null) {
             return [];
         }
-        if ($this->config->getAppValue(Application::APP_ID, 'presence_module_enabled', '1') !== '1') {
+        if (!$this->licensedFeatures->isPresenceAvailable()) {
             return [];
         }
 

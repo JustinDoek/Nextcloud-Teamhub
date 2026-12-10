@@ -62,6 +62,29 @@ class PresenceSlotMapper extends QBMapper {
     }
 
     /**
+     * v4.21.3 — every stored slot of these users on one date, for My Work's
+     * Today tab (who is where today). One query per 500 users instead of one
+     * per user.
+     *
+     * @param string[] $userIds
+     * @return PresenceSlot[]
+     */
+    public function findByUsersOnDate(array $userIds, string $slotDate): array {
+        $out = [];
+        foreach (array_chunk(array_values(array_unique($userIds)), 500) as $chunk) {
+            $qb = $this->db->getQueryBuilder();
+            $qb->select('*')
+                ->from($this->getTableName())
+                ->where($qb->expr()->in('user_id', $qb->createNamedParameter($chunk, IQueryBuilder::PARAM_STR_ARRAY)))
+                ->andWhere($qb->expr()->eq('slot_date', $qb->createNamedParameter($slotDate)));
+            foreach ($this->findEntities($qb) as $slot) {
+                $out[] = $slot;
+            }
+        }
+        return $out;
+    }
+
+    /**
      * Return all source='holiday' slots on a given date across all users.
      * Used by PresenceTemplateService::recomputeSlotsForDate after holiday removal.
      *

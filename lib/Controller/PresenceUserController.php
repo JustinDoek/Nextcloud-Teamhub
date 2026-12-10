@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace OCA\TeamHub\Controller;
 
+use OCA\TeamHub\Attribute\RequiresLicence;
 use OCA\TeamHub\Exception\PresenceConflictException;
 use OCA\TeamHub\Service\PresenceLocationService;
 use OCA\TeamHub\Service\PresenceMaterialisationService;
@@ -31,6 +32,7 @@ use Psr\Log\LoggerInterface;
  *   InvalidArgumentException  → 400
  *   else                      → 500
  */
+#[RequiresLicence('People')]
 class PresenceUserController extends Controller {
 
     public function __construct(

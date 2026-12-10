@@ -80,7 +80,9 @@
 		     Waiting for others and Completed are records of other people's
 		     work and of finished work, so they get their own tabs instead of
 		     the same weight in one scroll. Each tab asks the server for its
-		     own categories, so each pages on its own.
+		     own categories, so each pages on its own. v4.21.5 — Today, the
+		     first tab from 4.21.2, moved to the home screen (DESIGN §2.294);
+		     To do is the default again.
 
 		     A raw role="tab" bar, the documented carve-out (/ui-standards):
 		     NC has no component for a content tab bar. Kept in the store for
@@ -460,141 +462,27 @@
 			@close="workflowAction = null"
 			@submit="submitWorkflowAction" />
 
-		<!-- ── Custom snooze ────────────────────────────────────────────── -->
-		<NcModal v-if="snoozeTarget" :name="t('teamhub', 'Snooze until')" @close="snoozeTarget = null">
-			<div class="mywork__modal">
-				<h3 class="mywork__modal-title">{{ t('teamhub', 'Snooze until') }}</h3>
-				<p class="mywork__modal-body">
-					{{ t('teamhub', 'This hides the item from My Work until the moment you choose. It does not change the due date in the source application.') }}
-				</p>
-				<label class="mywork__modal-field">
-					<span>{{ t('teamhub', 'Date and time') }}</span>
-					<input v-model="snoozeCustomValue" type="datetime-local" class="mywork__modal-input">
-				</label>
-				<div class="mywork__modal-actions">
-					<NcButton variant="tertiary" @click="snoozeTarget = null">{{ t('teamhub', 'Cancel') }}</NcButton>
-					<NcButton variant="primary" :disabled="!snoozeCustomValue" @click="confirmCustomSnooze">
-						{{ t('teamhub', 'Snooze') }}
-					</NcButton>
-				</div>
-			</div>
-		</NcModal>
-
-		<!-- ── Request an extension (v4.6.17) ───────────────────────────────
-		     The row used to send the reader to Manage team → Maintenance to
-		     fill this in. Two fields do not justify leaving the queue. -->
-		<NcModal
-			v-if="extensionTarget"
-			:name="t('teamhub', 'Request an extension')"
-			@close="extensionTarget = null">
-			<div class="mywork__modal">
-				<h3 class="mywork__modal-title">{{ t('teamhub', 'Request an extension') }}</h3>
-				<p class="mywork__modal-body">
-					{{ t('teamhub', '{team} expires on {date}. A Nextcloud administrator decides on the request.', {
-						team: extensionTarget.teamName,
-						date: extensionTarget.metadata.expiresOn,
-					}) }}
-				</p>
-				<label class="mywork__modal-field">
-					<span>{{ t('teamhub', 'Ask to extend until') }}</span>
-					<!-- min is the day after the current date: the server refuses
-					     anything at or before it, so refusing here saves a
-					     round trip to be told so. -->
-					<input
-						v-model="extensionDate"
-						type="date"
-						class="mywork__modal-input"
-						:min="extensionMinDate">
-				</label>
-				<label class="mywork__modal-field">
-					<span>{{ t('teamhub', 'Why does this team need more time?') }}</span>
-					<NcTextArea
-						v-model="extensionReason"
-						class="mywork__modal-input mywork__modal-textarea"
-						rows="3"
-						maxlength="1000"
-						:placeholder="t('teamhub', 'e.g. The project runs until the end of Q3 and the handover is in September.')"
-						label-outside
-						:aria-label="t('teamhub', 'Why does this team need more time?')" />
-				</label>
-				<div class="mywork__modal-actions">
-					<NcButton variant="tertiary" @click="extensionTarget = null">
-						{{ t('teamhub', 'Cancel') }}
-					</NcButton>
-					<NcButton variant="primary" :disabled="!extensionDate" @click="confirmExtension">
-						{{ t('teamhub', 'Request extension') }}
-					</NcButton>
-				</div>
-			</div>
-		</NcModal>
-
-		<!-- ── Comment ──────────────────────────────────────────────────── -->
-		<NcModal v-if="commentTarget" :name="t('teamhub', 'Add a comment')" @close="commentTarget = null">
-			<div class="mywork__modal">
-				<h3 class="mywork__modal-title">{{ t('teamhub', 'Add a comment') }}</h3>
-				<p class="mywork__modal-body">{{ commentTarget.subtitle || commentTarget.title }}</p>
-				<label class="mywork__modal-field">
-					<span>{{ t('teamhub', 'Comment') }}</span>
-					<NcTextArea
-						v-model="commentText"
-						class="mywork__modal-input mywork__modal-textarea"
-						rows="4"
-						maxlength="1000"
-						label-outside
-						:aria-label="t('teamhub', 'Comment')" />
-				</label>
-				<div class="mywork__modal-actions">
-					<NcButton variant="tertiary" @click="commentTarget = null">{{ t('teamhub', 'Cancel') }}</NcButton>
-					<NcButton variant="primary" :disabled="!commentText.trim()" @click="confirmComment">
-						{{ t('teamhub', 'Post comment') }}
-					</NcButton>
-				</div>
-			</div>
-		</NcModal>
-
-		<!-- ── Approve / reject, with a rationale where the source needs one.
-		     One modal for both verbs and both cases: the item declares
-		     `metadata.requiresReason` and the text field appears. Generic, so
-		     a future provider whose actions need free text gets it free. -->
-		<NcModal v-if="confirmTarget" :name="confirmTitle" @close="confirmTarget = null">
-			<div class="mywork__modal">
-				<h3 class="mywork__modal-title">{{ confirmTitle }}</h3>
-				<p class="mywork__modal-body">
-					{{ confirmBody }}
-				</p>
-				<label v-if="confirmNeedsReason || confirmAllowsReason" class="mywork__modal-field">
-					<span>{{ confirmReasonLabel }}</span>
-					<NcTextArea
-						v-model="confirmReason"
-						class="mywork__modal-input mywork__modal-textarea"
-						rows="3"
-						maxlength="1000"
-						label-outside
-						:aria-label="confirmReasonLabel" />
-				</label>
-				<div class="mywork__modal-actions">
-					<NcButton variant="tertiary" @click="confirmTarget = null">{{ t('teamhub', 'Cancel') }}</NcButton>
-					<NcButton
-						:variant="confirmIsDestructive ? 'error' : 'primary'"
-						:disabled="confirmNeedsReason && !confirmReason.trim()"
-						@click="confirmDestructive">
-						{{ actionLabel(confirmTarget.action) }}
-					</NcButton>
-				</div>
-			</div>
-		</NcModal>
+		<!-- ── A row's actions (v4.21.5) ────────────────────────────────
+		     The snooze, extension, comment and confirm dialogs and the
+		     request behind them, shared with the home screen's Today
+		     overview (MyWorkItemActions). -->
+		<MyWorkItemActions
+			ref="itemActions"
+			:refresh="refresh"
+			@open="openItem"
+			@busy="busyItemId = $event" />
 	</div>
 </template>
 
 <script>
 import { mapState, mapGetters } from 'vuex'
 import { translate as t, translatePlural as n } from '@nextcloud/l10n'
-import { shiftIsoDate, formatTime } from '../lib/localDate.js'
+import { formatTime } from '../lib/localDate.js'
 import { generateUrl } from '@nextcloud/router'
 import { showError, showSuccess } from '@nextcloud/dialogs'
 import { getCurrentUser } from '@nextcloud/auth'
 import axios from '@nextcloud/axios'
-import { NcButton, NcLoadingIcon, NcEmptyContent, NcModal, NcTextArea } from '@nextcloud/vue'
+import { NcButton, NcLoadingIcon, NcEmptyContent } from '@nextcloud/vue'
 import { loadState } from '@nextcloud/initial-state'
 import QuickTaskButton from './QuickTaskButton.vue'
 import {
@@ -655,6 +543,7 @@ import ArchiveCheckOutline from 'vue-material-design-icons/ArchiveCheckOutline.v
 import Lifebuoy from 'vue-material-design-icons/Lifebuoy.vue'
 
 import MyWorkItemRow from './mywork/MyWorkItemRow.vue'
+import MyWorkItemActions from './mywork/MyWorkItemActions.vue'
 // v4.10.15 — WorkflowHub in My Work.
 import WorkflowSection from './mywork/WorkflowSection.vue'
 // v4.10.17 — the merged list renders workflow rows itself, beside the
@@ -674,18 +563,12 @@ import {
 	rowKey,
 } from '../constants/workflows.js'
 import {
-	ACTION,
 	CATEGORY,
 	CATEGORY_ICONS,
 	CATEGORY_ORDER,
 	CATEGORY_TONES,
 	RETIRED_CATEGORIES,
-	DESTRUCTIVE_ACTIONS,
-	NAVIGATION_ACTIONS,
-	FORM_ACTIONS,
-	actionLabel,
 	categoryLabel,
-	resolveSnoozePreset,
 	SORT,
 	providerWarning,
 	formatAbsolute,
@@ -726,7 +609,7 @@ export default {
 	name: 'MyWorkView',
 	components: {
 		QuickTaskButton,
-		  NcTextArea, NcButton, NcLoadingIcon, NcEmptyContent, NcModal,
+		  NcButton, NcLoadingIcon, NcEmptyContent,
 		TogglePill,
 		Refresh, ChevronLeft, ChevronRight, ChevronDown, ClipboardCheckOutline,
 		ViewListOutline, ViewHeadline,
@@ -735,7 +618,7 @@ export default {
 		ShieldAccountOutline, AccountPlusOutline,
 		ViewGrid, CardText, Folder, Gavel, Calendar, CheckboxMarkedOutline, Puzzle, FileEyeOutline, BriefcaseOutline, FlagOutline,
 		AccountGroupOutline, ShieldCrownOutline, FolderAccountOutline, ArchiveCheckOutline, Lifebuoy,
-		MyWorkItemRow,
+		MyWorkItemRow, MyWorkItemActions,
 		WorkflowSection, WorkflowItemRow, WorkflowDetailView, WorkflowActionDialog, WorkflowLicenceNote,
 	},
 	emits: ['open-team', 'open-item', 'counts-changed'],
@@ -786,16 +669,6 @@ export default {
 			 * with three overdue Deck cards.
 			 */
 			allSourceCounts: null,
-			snoozeTarget: null,
-			snoozeCustomValue: '',
-			commentTarget: null,
-			commentText: '',
-			confirmTarget: null,
-			confirmReason: '',
-			// v4.6.17 — the expiring-team item whose extension form is open.
-			extensionTarget: null,
-			extensionDate: '',
-			extensionReason: '',
 			/** Group keys the user has expanded past SECTION_PREVIEW. */
 			expandedGroups: [],
 			_searchTimer: null,
@@ -885,25 +758,6 @@ export default {
 		iconToolbar() { return ICON_TOOLBAR },
 		iconHero() { return ICON_HERO },
 
-		/**
-		 * v4.6.17 — earliest date the extension picker accepts: the day after
-		 * the team's current expiration. `TeamExpiryService::requestExtension`
-		 * refuses anything at or before it, so the browser refusing first saves
-		 * a round trip to be told so — the same rule `expiryMinProposal` applies
-		 * to the form in Manage team.
-		 *
-		 * Parsed from the item's `expiresOn` (a plain `YYYY-MM-DD` string) via
-		 * Date arithmetic rather than string surgery, so a month or year
-		 * boundary is the platform's problem.
-		 */
-		extensionMinDate() {
-			const on = this.extensionTarget?.metadata?.expiresOn
-			if (!on) {
-				return ''
-			}
-			return shiftIsoDate(on, { days: 1 })
-		},
-
 		filters() { return this.myWork.filters },
 
 		/** v4.20.31 — the open tab; see the tab bar in the template. */
@@ -942,6 +796,7 @@ export default {
 				count: ready ? counts[key] : null,
 			}))
 		},
+
 		/**
 		 * v4.10.18 — fixed, not stored. My Work is one list grouped by what
 		 * the work needs from you and sorted by when it is due. These were
@@ -1222,105 +1077,6 @@ export default {
 			return !!this.filters.providerId
 		},
 
-		/**
-		 * v4.10.1 — a source may script the confirmation of one of its actions
-		 * itself: `metadata.confirm[action] = { title, body, reasonLabel? }`,
-		 * translated server-side. The team-space hand-over is the first to —
-		 * "Hand the move to Inge?" is a question only the source can word, and
-		 * the generic copy below is written for approvals. `reasonLabel` adds
-		 * an optional note field. Absent → everything works as before.
-		 */
-		confirmSpec() {
-			const spec = this.confirmTarget?.item?.metadata?.confirm?.[this.confirmTarget?.action]
-			return spec && typeof spec === 'object' ? spec : null
-		},
-
-		/** The source told us its action needs free text before it will run. */
-		confirmNeedsReason() {
-			return !!this.confirmTarget?.item?.metadata?.requiresReason
-		},
-
-		/**
-		 * v4.8.18 — the source offers free text but does not require it.
-		 *
-		 * The sibling of `requiresReason` rather than a second mechanism: a
-		 * file reviewer may add a remark when they complete, and that remark is
-		 * the only part of their reasoning that survives the review's Talk room
-		 * being deleted at close. Optional, so the button stays enabled.
-		 */
-		confirmAllowsReason() {
-			return !!this.confirmTarget?.item?.metadata?.allowsReason
-				|| typeof this.confirmSpec?.reasonLabel === 'string'
-		},
-
-		confirmReasonLabel() {
-			if (typeof this.confirmSpec?.reasonLabel === 'string' && this.confirmSpec.reasonLabel !== '') {
-				return this.confirmSpec.reasonLabel
-			}
-			return this.confirmNeedsReason
-				? t('teamhub', 'Reason')
-				// TRANSLATORS: label of an optional free-text field shown when finishing a file review
-				: t('teamhub', 'Remark (optional)')
-		},
-
-		/** Red button: the action destroys something or cannot be undone. */
-		confirmIsDestructive() {
-			return this.confirmTarget?.action === ACTION.REJECT
-				|| this.confirmTarget?.action === ACTION.CLOSE
-		},
-
-		confirmTitle() {
-			if (!this.confirmTarget) {
-				return ''
-			}
-			if (typeof this.confirmSpec?.title === 'string' && this.confirmSpec.title !== '') {
-				return this.confirmSpec.title
-			}
-			const label = this.confirmTarget.item.subtitle || this.confirmTarget.item.title
-			switch (this.confirmTarget.action) {
-			case ACTION.REJECT:
-				return t('teamhub', 'Reject “{title}”?', { title: label })
-			case ACTION.CLOSE:
-				return t('teamhub', 'Close the review of “{title}”?', { title: label })
-			case ACTION.COMPLETE:
-				return t('teamhub', 'Complete the review of “{title}”?', { title: label })
-			default:
-				return t('teamhub', 'Approve “{title}”?', { title: label })
-			}
-		},
-
-		/**
-		 * v4.8.18 — closing a file review says all three of its consequences
-		 * out loud, because two of them are invisible and neither is
-		 * reversible: the conversation is deleted, and anybody who had not
-		 * answered loses the request from their own queue without having
-		 * answered it.
-		 */
-		confirmBody() {
-			if (!this.confirmTarget) {
-				return ''
-			}
-			if (typeof this.confirmSpec?.body === 'string') {
-				return this.confirmSpec.body
-			}
-			if (this.confirmTarget.action === ACTION.CLOSE) {
-				const pending = (this.confirmTarget.item.metadata?.reviewers || [])
-					.filter(r => !r.completedAt)
-					.map(r => r.displayName)
-				if (pending.length === 0) {
-					return t('teamhub', 'Everyone has completed this review. The file’s chat is not affected.')
-				}
-				return t('teamhub', 'These people have not completed it yet: {names}. Closing removes the request from their My Work without them answering. The file’s chat is not affected.', { names: pending.join(', ') })
-			}
-			if (this.confirmTarget.action === ACTION.COMPLETE) {
-				return t('teamhub', 'This tells the person who asked that you are done. Anything you add here is kept with the review and posted in the file’s chat.')
-			}
-			if (this.confirmNeedsReason) {
-				return t('teamhub', 'This is recorded in the source application together with your reason, and cannot be undone from My Work.')
-			}
-			return t('teamhub', 'This is recorded in the source application and cannot be undone from My Work.')
-		},
-
 		emptyTitle() {
 			if (this.hasActiveFilters) {
 				return t('teamhub', 'Nothing matches these filters')
@@ -1374,7 +1130,11 @@ export default {
 		} else {
 			this.refresh(false)
 		}
-		this.restoreScroll()
+		if (this.myWork.focusGroup) {
+			this.focusGroup(this.myWork.focusGroup)
+		} else {
+			this.restoreScroll()
+		}
 	},
 
 	beforeUnmount() {
@@ -1389,16 +1149,6 @@ export default {
 		t,
 		n,
 		categoryLabel,
-
-		/**
-		 * v4.10.1 — the confirm button wears the row's own word for the verb
-		 * when the source gave one (`metadata.actionLabels`), so "Hand to team
-		 * owner" on the row is "Hand to team owner" in the dialog too.
-		 */
-		actionLabel(action) {
-			const own = this.confirmTarget?.item?.metadata?.actionLabels?.[action]
-			return typeof own === 'string' && own !== '' ? own : actionLabel(action)
-		},
 
 		groupIcon(key) {
 			// v4.20.32 — the two bands inside To do.
@@ -1419,42 +1169,6 @@ export default {
 		 */
 		groupTotal(group) {
 			return (group.itemIds || []).length + (group.workflows || []).length
-		},
-
-		/**
-		 * Open a navigation action's URL in a new tab.
-		 *
-		 * The URL comes from the item's own metadata, which the server built —
-		 * but it is still checked against an allow-list of schemes before being
-		 * handed to the browser, because "a URL we put there ourselves" is
-		 * exactly the assumption that makes a `javascript:` link work one day.
-		 *
-		 * v4.6.16 — `mailto:` joins http(s) for the Email owner action, and it
-		 * cannot go through `window.open`: a handler-less browser leaves the
-		 * blank tab it just opened sitting there. Assigning `location.href`
-		 * hands the URL to the OS (or to whichever web client is registered)
-		 * and leaves the page alone if nothing takes it. Every other scheme is
-		 * still refused.
-		 */
-		openNavigationAction(item, action) {
-			const url = item.metadata?.[NAVIGATION_ACTIONS[action]]
-			if (!url) {
-				return
-			}
-			let parsed
-			try {
-				parsed = new URL(url, window.location.origin)
-			} catch (e) {
-				return
-			}
-			if (parsed.protocol === 'mailto:') {
-				window.location.href = parsed.href
-				return
-			}
-			if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-				return
-			}
-			window.open(parsed.href, '_blank', 'noopener,noreferrer')
 		},
 
 		/** v4.10.18 — the one filter. An empty key is "All work". */
@@ -1781,13 +1495,14 @@ export default {
 			this.expandedGroups = []
 			this.allSourceCounts = null
 			this.scrollToTop()
-			this.refresh(false)
+			return this.refresh(false)
 		},
 
 		/** Arrow keys move along the tab bar and follow focus (WAI-ARIA tabs). */
 		moveTab(direction) {
-			const index = MY_WORK_TABS.indexOf(this.tab)
-			const next = MY_WORK_TABS[(index + direction + MY_WORK_TABS.length) % MY_WORK_TABS.length]
+			const tabs = MY_WORK_TABS
+			const index = tabs.indexOf(this.tab)
+			const next = tabs[(index + direction + tabs.length) % tabs.length]
 			this.selectTab(next)
 			this.$nextTick(() => {
 				const el = this.$refs['tab-' + next]
@@ -1844,6 +1559,31 @@ export default {
 				const el = this.$refs.scroller
 				if (el && this.myWork.scrollTop) {
 					el.scrollTop = this.myWork.scrollTop
+				}
+			})
+		},
+
+		/**
+		 * v4.21.21 — open one section for this visit and scroll to its
+		 * heading: Today's Due tomorrow lands on Upcoming. Cleared first, so
+		 * coming back to My Work later restores the scroll as usual. A
+		 * section with nothing in it is not drawn; the page stays at the top.
+		 */
+		focusGroup(key) {
+			this.$store.commit('SET_MYWORK_FOCUS_GROUP', '')
+			if (!this.isExpanded(key)) {
+				const marker = FOLDED_BY_DEFAULT.includes(key) ? key + ':open' : key
+				const next = FOLDED_BY_DEFAULT.includes(key)
+					? [...this.collapsedGroups, marker]
+					: this.collapsedGroups.filter(k => k !== marker)
+				this.$store.commit('SET_MYWORK_COLLAPSED_GROUPS', next)
+			}
+			this.$nextTick(() => {
+				const heading = document.getElementById('mywork-group-title-' + key)
+				if (heading) {
+					heading.scrollIntoView({ block: 'start' })
+				} else {
+					this.scrollToTop()
 				}
 			})
 		},
@@ -2026,153 +1766,16 @@ export default {
 			}
 		},
 
-		onAction({ item, action }) {
-			if (action === ACTION.OPEN) {
-				this.openItem(item)
-				return
-			}
-			// v4.6.17 — needs a form first, and the form opens here. Until this
-			// version the same action followed the item's openTarget and landed
-			// the reader in Manage team → Maintenance, which answered "ask for
-			// more time" by throwing them out of the queue that asked.
-			if (FORM_ACTIONS.includes(action)) {
-				this.extensionTarget = item
-				// Prefill nothing: any default we picked would be a length of
-				// extension we invented on the requester's behalf, and the
-				// administrator reads this date as what they actually need.
-				this.extensionDate = ''
-				this.extensionReason = ''
-				return
-			}
-			// v4.5.25 — navigation actions never reach the server: the item
-			// carries the URL and this opens it. Justin's finding was that a
-			// meeting sat in Action required with nothing to click; Join call
-			// and Open agenda are the two things you actually do with one
-			// before it starts.
-			if (NAVIGATION_ACTIONS[action]) {
-				this.openNavigationAction(item, action)
-				return
-			}
-			if (action === ACTION.COMMENT) {
-				this.commentTarget = item
-				this.commentText = ''
-				return
-			}
-			// Confirm when the action is destructive, and also whenever the
-			// source needs a rationale — approving a decision without one is
-			// rejected server-side, so prompting is the only way it can work.
-			//
-			// v4.8.18 — `allowsReason` joins them. It is not a confirmation so
-			// much as somewhere to type: a file reviewer's optional remark is
-			// the only part of their reasoning that outlives the review's Talk
-			// room, and the row has nowhere to put a text field.
-			//
-			// v4.10.1 — and whenever the source scripted this action's
-			// confirmation itself (`metadata.confirm[action]`).
-			if (DESTRUCTIVE_ACTIONS.includes(action)
-				|| item.metadata?.requiresReason
-				|| item.metadata?.allowsReason
-				|| item.metadata?.confirm?.[action]) {
-				this.confirmTarget = { item, action }
-				this.confirmReason = ''
-				return
-			}
-			this.execute(item, action, {})
-		},
-
-		confirmDestructive() {
-			const { item, action } = this.confirmTarget
-			const reason = this.confirmReason.trim()
-			this.confirmTarget = null
-			this.confirmReason = ''
-			this.execute(item, action, reason ? { reason } : {})
-		},
-
 		/**
-		 * v4.6.17 — submit the extension request and stay put. `execute` reports
-		 * the server's own message and refreshes, so the row comes back as
-		 * "Extension requested" without a navigation.
+		 * v4.21.5 — a row's actions and their dialogs live in
+		 * MyWorkItemActions, shared with the home screen's Today overview.
 		 */
-		confirmExtension() {
-			const item = this.extensionTarget
-			const params = {
-				proposedOn: this.extensionDate,
-				reason: this.extensionReason.trim(),
-			}
-			this.extensionTarget = null
-			this.extensionDate = ''
-			this.extensionReason = ''
-			this.execute(item, ACTION.REQUEST_EXTENSION, params)
+		onAction(event) {
+			this.$refs.itemActions?.onAction(event)
 		},
 
-		onSnooze({ item, preset }) {
-			if (preset === 'custom') {
-				this.snoozeTarget = item
-				this.snoozeCustomValue = ''
-				return
-			}
-			// v4.5.24 — resolved here rather than server-side: "Tomorrow 09:00"
-			// means the user's tomorrow morning, and the browser is the only
-			// party that knows which one that is. Sent as a custom snooze,
-			// which the stored absolute timestamp already supported — hence no
-			// migration. An unknown key still goes to the server's own preset
-			// handling rather than failing.
-			const until = resolveSnoozePreset(preset)
-			this.execute(item, ACTION.SNOOZE, until === null ? { preset } : { preset: 'custom', until })
-		},
-
-		confirmCustomSnooze() {
-			const item = this.snoozeTarget
-			// `datetime-local` gives a local wall-clock string with no zone;
-			// Date parses it in the browser's zone, which is what the user meant.
-			const until = Math.floor(new Date(this.snoozeCustomValue).getTime() / 1000)
-			this.snoozeTarget = null
-			if (!until || Number.isNaN(until)) {
-				showError(t('teamhub', 'That is not a valid date and time.'))
-				return
-			}
-			this.execute(item, ACTION.SNOOZE, { preset: 'custom', until })
-		},
-
-		confirmComment() {
-			const item = this.commentTarget
-			const message = this.commentText.trim()
-			this.commentTarget = null
-			this.execute(item, ACTION.COMMENT, { message })
-		},
-
-		async execute(item, action, params) {
-			if (this.busyItemId) {
-				return
-			}
-			this.busyItemId = item.id
-			try {
-				const { data } = await axios.post(generateUrl('/apps/teamhub/api/v1/mywork/action'), {
-					providerId: item.providerId,
-					itemId: item.providerItemId,
-					action,
-					params,
-				})
-				if (data?.message) {
-					showSuccess(data.message)
-				}
-				// Acting invalidates this user's cache server-side, but ask for
-				// a fresh read anyway — the row that just changed is the one
-				// the user is looking at.
-				await this.refresh(true)
-			} catch (e) {
-				// The server sends a translated, specific message for every
-				// refusal — surface it rather than replacing it with a generic
-				// failure, because "someone else already completed this card"
-				// is the useful sentence.
-				const msg = e?.response?.data?.message || e?.response?.data?.error
-				showError(msg || t('teamhub', 'That action could not be completed.'))
-				if ([404, 409].includes(e?.response?.status)) {
-					await this.refresh(false)
-				}
-			} finally {
-				this.busyItemId = null
-			}
+		onSnooze(event) {
+			this.$refs.itemActions?.onSnooze(event)
 		},
 	},
 }
@@ -2557,60 +2160,6 @@ export default {
 	color: var(--color-text-maxcontrast);
 	min-width: 8ch;
 	text-align: center;
-}
-
-/* ── Modals ─────────────────────────────────────────────────────────── */
-
-.mywork__modal {
-	display: flex;
-	flex-direction: column;
-	gap: 12px;
-	padding: 20px 24px;
-	min-width: 0;
-}
-
-.mywork__modal-title {
-	margin: 0;
-	font-size: var(--th-font-heading, 16px);
-	font-weight: var(--th-font-weight-bold, 700);
-}
-
-.mywork__modal-body {
-	margin: 0;
-	font-size: var(--th-font-body, 14px);
-	color: var(--color-text-light);
-	line-height: var(--th-line-height-body, 1.4);
-}
-
-.mywork__modal-field {
-	display: flex;
-	flex-direction: column;
-	gap: 4px;
-	font-size: var(--th-font-meta, 12px);
-	color: var(--color-text-maxcontrast);
-}
-
-.mywork__modal-input {
-	width: 100%;
-	padding: 8px 8px;
-	font-size: var(--th-font-body, 14px);
-	color: var(--color-main-text);
-	background: var(--color-main-background);
-	border: 1px solid var(--color-border-dark, var(--color-border));
-	border-radius: var(--th-radius-control, var(--border-radius-small));
-	outline: none;
-
-	&:focus { border-color: var(--color-primary-element); }
-	&:focus-visible {
-		outline: 2px solid var(--color-primary-element);
-		outline-offset: 1px;
-	}
-}
-
-.mywork__modal-actions {
-	display: flex;
-	justify-content: flex-end;
-	gap: 8px;
 }
 
 /* ── Narrow ─────────────────────────────────────────────────────────── */

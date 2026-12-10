@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace OCA\TeamHub\Controller;
 
+use OCA\TeamHub\Attribute\RequiresLicence;
 use OCA\TeamHub\Constants\LayoutSchema;
 use OCA\TeamHub\Service\LayoutDefaultService;
 use OCP\AppFramework\Controller;
@@ -92,6 +93,7 @@ class LayoutDefaultController extends Controller {
      * PUT /api/v1/admin/policy/templates/{templateKey}/layout
      * Body: { layout: [...], tabOrder: [...] }
      */
+    #[RequiresLicence('Templates and policy profiles')]
     #[AuthorizedAdminSetting(settings: \OCA\TeamHub\Settings\AdminSettings::class)]
     public function saveTemplateDefault(string $templateKey): JSONResponse {
         try {
@@ -107,6 +109,7 @@ class LayoutDefaultController extends Controller {
     }
 
     /** DELETE /api/v1/admin/policy/templates/{templateKey}/layout */
+    #[RequiresLicence('Templates and policy profiles')]
     #[AuthorizedAdminSetting(settings: \OCA\TeamHub\Settings\AdminSettings::class)]
     public function clearTemplateDefault(string $templateKey): JSONResponse {
         try {

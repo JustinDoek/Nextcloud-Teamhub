@@ -157,10 +157,12 @@ class MessageService {
         // mapper, the OpenProject client and framework interfaces only — no
         // MemberService, no TeamService — so it closes no cycle either.
         private OpenProjectNewsService $openProjectNews,
-        // v4.20.27 — emoji reactions, stamped onto stream rows and removed
-        // with a message. ReactionService takes mappers and MemberService
-        // only, so it closes no cycle.
+        // v4.20.27 — emoji reactions, stamped onto stream rows. ReactionService
+        // takes mappers and MemberService only, so it closes no cycle.
         private ReactionService $reactionService,
+        // v4.21.4 — what a deleted message takes with it. Mappers and a
+        // logger only, so it closes no cycle.
+        private MessagePurgeService $purgeService,
     ) {
         $this->messageMapper = $messageMapper;
         $this->userSession = $userSession;
@@ -629,9 +631,11 @@ class MessageService {
         }
 
         $this->messageMapper->delete($messageId);
-        // v4.20.27 — the message's reactions and its thread's. Never throws
-        // (DESIGN §2.56: a side effect does not fail a committed delete).
-        $this->reactionService->deleteForMessage($messageId);
+        // v4.21.4 — its comments, reactions, poll votes, attachment
+        // registrations and subscriptions go with it. Until then only the
+        // reactions did and the rest stayed behind. Never throws (DESIGN
+        // §2.56: a side effect does not fail a committed delete).
+        $this->purgeService->purgeDependents($messageId);
 
         // v4.7.5 — audit. Logged after the delete succeeds, so the stream
         // never claims a removal that did not happen. The message id no
@@ -3117,6 +3121,22 @@ class MessageService {
                 ])
                 ->executeStatement();
         }
+    }
+
+    /**
+     * v4.21.24 — every team of the current user marked seen at once: opening
+     * What's new reads all of them (Justin, 2026-12-08), so Today's Unread
+     * messages count and the sidebar badges clear. Only the user's own teams,
+     * through the same resolution as the feed.
+     *
+     * @return int the number of teams marked
+     */
+    public function markAllTeamsSeen(): int {
+        $teamIds = $this->getCurrentUserTeamIds();
+        foreach ($teamIds as $teamId) {
+            $this->markTeamSeen((string)$teamId);
+        }
+        return count($teamIds);
     }
 
     /**

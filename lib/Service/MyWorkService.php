@@ -122,6 +122,34 @@ class MyWorkService {
         return $out;
     }
 
+    /**
+     * v4.21.10 — providers whose rows belong to no team, only to the viewer
+     * (`isPersonal()`, DESIGN §2.298). The setup tasks are the first.
+     *
+     * Not admin-gated: the exemption is narrow by construction. It lets
+     * through a row **with no team** from one of these providers, which owes
+     * its own guarantee that every row it returns is `$query->userId`'s own
+     * (IWorkProvider's docblock, same contract as instance scope).
+     *
+     * @return string[]
+     */
+    private function personalProviderIds(): array {
+        $out = [];
+        foreach ($this->registry->all() as $id => $provider) {
+            if (!method_exists($provider, 'isPersonal')) {
+                continue;
+            }
+            try {
+                if ($provider->isPersonal() === true && $provider->isAvailable()) {
+                    $out[] = $id;
+                }
+            } catch (\Throwable) {
+                // A provider that cannot answer does not get the exemption.
+            }
+        }
+        return $out;
+    }
+
     // ---------------------------------------------------------------------
     // Read path
     // ---------------------------------------------------------------------
@@ -135,15 +163,17 @@ class MyWorkService {
     public function getWork(string $userId, array $params): array {
         $teams          = $this->resolveTeams();
         $instanceScoped = $this->instanceScopedProviderIds($userId);
+        $personal       = $this->personalProviderIds();
 
         // An administrator who happens to be in no team at all still has an
-        // expiry queue to work. Only a viewer with neither teams nor an
-        // instance-scoped provider has nothing this page could ever show.
-        if ($teams === [] && $instanceScoped === []) {
+        // expiry queue to work, and anybody on a fresh installation has setup
+        // tasks (v4.21.10). Only a viewer with no teams, no instance-scoped
+        // and no personal provider has nothing this page could ever show.
+        if ($teams === [] && $instanceScoped === [] && $personal === []) {
             return $this->emptyPayload();
         }
 
-        $query   = $this->buildQuery($userId, $teams, $params, $instanceScoped);
+        $query   = $this->buildQuery($userId, $teams, $params, $instanceScoped, $personal);
         $groupBy = (string)($params['groupBy'] ?? 'category');
 
         // groupBy participates in the cache key because it changes the shape of
@@ -177,8 +207,9 @@ class MyWorkService {
         $allowed = array_flip(array_keys($teams));
         $items   = array_values(array_filter(
             $items,
-            static fn (WorkItem $i): bool => $i->teamId !== ''
-                && (isset($allowed[$i->teamId]) || $query->bypassesTeamScope($i->providerId)),
+            static fn (WorkItem $i): bool => $query->isPersonalItem($i->providerId, $i->teamId)
+                || ($i->teamId !== ''
+                    && (isset($allowed[$i->teamId]) || $query->bypassesTeamScope($i->providerId))),
         ));
 
         // ── Team names ────────────────────────────────────────────────────
@@ -365,7 +396,12 @@ class MyWorkService {
         $instanceScoped = $this->instanceScopedProviderIds($userId);
         $bypasses       = in_array($providerId, $instanceScoped, true);
 
-        if ($teams === [] && !$bypasses) {
+        // v4.21.10 — a personal provider (the setup tasks) answers for the
+        // viewer alone, so it needs no team; its getItem() re-reads the row
+        // from the viewer's own state.
+        $personal = in_array($providerId, $this->personalProviderIds(), true);
+
+        if ($teams === [] && !$bypasses && !$personal) {
             return ActionResult::forbidden($this->l->t('You are not a member of any team.'));
         }
 
@@ -588,6 +624,7 @@ class MyWorkService {
         array $teams,
         array $params,
         array $instanceScopedProviderIds = [],
+        array $personalProviderIds = [],
     ): WorkQuery {
         $upcomingDays  = $this->config->getUpcomingDays();
         $completedDays = $this->config->getCompletedDays();
@@ -674,6 +711,7 @@ class MyWorkService {
             teamFilterActive: $teamFilterActive,
             instanceScopedProviderIds: $instanceScopedProviderIds,
             metadataFilters:  $metadataFilters,
+            personalProviderIds: $personalProviderIds,
         );
     }
 
@@ -885,6 +923,7 @@ class MyWorkService {
             if ($query->teamIds !== []
                 && !in_array($item->teamId, $query->teamIds, true)
                 && !$query->bypassesTeamScope($item->providerId)
+                && !$query->isPersonalItem($item->providerId, $item->teamId)
             ) {
                 return false;
             }
@@ -1189,14 +1228,16 @@ class MyWorkService {
 
         foreach ($items as $item) {
             [$key, $label] = match ($groupBy) {
-                'team'          => [$item->teamId, $item->teamName],
+                // v4.21.10 — a personal row (a setup task) has no team.
+                // TRANSLATORS: My Work group heading over rows that belong to no team, such as the setup tasks
+                'team'          => [$item->teamId, $item->teamId === '' ? $this->l->t('Not in a team') : $item->teamName],
                 'resource_type' => [$item->resourceType, $this->resourceTypeLabel($item->resourceType)],
                 'date'          => $this->dateBucket($item, $query),
                 // v4.9.7 — "By project": a source that names a project (an
                 // OpenProject work package) groups under it; everything else
                 // groups under its team, which is the project container for
                 // TeamHub's own sources.
-                'project'       => [self::projectKey($item), self::projectLabel($item)],
+                'project'       => [self::projectKey($item), self::projectLabel($item) !== '' ? self::projectLabel($item) : $this->l->t('Not in a team')],
                 default         => [$item->category, $this->categoryLabel($item->category)],
             };
 
@@ -1336,6 +1377,8 @@ class MyWorkService {
             'openproject_work_package' => $this->l->t('Work packages'),
             // TRANSLATORS: My Work section heading over OpenProject milestones
             'openproject_milestone'    => $this->l->t('Milestones'),
+            // v4.21.10 — TRANSLATORS: My Work section heading over the setup tasks of a new installation
+            'setup_task'               => $this->l->t('Setup tasks'),
             default               => $type,
         };
     }

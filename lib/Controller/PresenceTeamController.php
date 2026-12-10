@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace OCA\TeamHub\Controller;
 
+use OCA\TeamHub\Attribute\RequiresLicence;
+use OCA\TeamHub\Attribute\LicenceFree;
 use OCA\TeamHub\AppInfo\Application;
 use OCA\TeamHub\Service\MemberService;
 use OCA\TeamHub\Service\PresenceTeamService;
@@ -25,6 +27,7 @@ use Psr\Log\LoggerInterface;
  *   \Exception (not member)  → 403
  *   else                     → 500
  */
+#[RequiresLicence('People')]
 class PresenceTeamController extends Controller {
     use ExceptionResponseTrait;
 
@@ -41,6 +44,7 @@ class PresenceTeamController extends Controller {
         private \OCA\TeamHub\Service\Suggestion\MeetingSuggestionService $suggestionService,
         private \OCA\TeamHub\Service\Suggestion\TimeslotSuggestionService $timeslotService,
         private \OCA\TeamHub\Service\TelemetryService     $telemetry,
+        private \OCA\TeamHub\Service\LicensedFeatures     $licensedFeatures,
     ) {
         parent::__construct($appName, $request);
     }
@@ -252,6 +256,7 @@ class PresenceTeamController extends Controller {
      * SEC: team membership required (members need to know presence_enabled to
      * decide whether to show the tab).
      */
+    #[LicenceFree]
     #[NoAdminRequired]
     #[NoCSRFRequired]
     public function getConfig(string $teamId): JSONResponse {
@@ -262,6 +267,13 @@ class PresenceTeamController extends Controller {
             // can grey the switch with the reason instead of hiding it.
             $config['shifts_offerable'] = $this->shiftsModule->isOfferable();
             $config['shifts_reason']    = $this->shiftsModule->unavailableReason();
+            // v4.21.9 — People is licensed. Unlicensed, the team's stored
+            // switch is kept (it returns with a key) but reported off, so the
+            // page hides the tab instead of calling routes that answer 403.
+            if (!$this->licensedFeatures->isLicensed()) {
+                $config['presence_enabled'] = false;
+                $config['shifts_enabled']   = false;
+            }
             return new JSONResponse($config);
         } catch (\Throwable $e) {
             return $this->mapError($e, 'getConfig');

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace OCA\TeamHub\Controller;
 
+use OCA\TeamHub\Attribute\RequiresLicence;
 use OCA\TeamHub\Service\IntegrationAdminService;
 use OCA\TeamHub\Service\IntegrationTemplateService;
 use OCP\AppFramework\Controller;
@@ -153,6 +154,7 @@ class IntegrationAdminController extends Controller {
     }
 
     /** POST /api/v1/admin/integrations/templates/{templateKey}/include/{pkgId} */
+    #[RequiresLicence('Templates and policy profiles')]
     #[AuthorizedAdminSetting(settings: \OCA\TeamHub\Settings\AdminSettings::class)]
     public function includeInTemplate(string $templateKey, int $pkgId): JSONResponse {
         try {
@@ -165,6 +167,7 @@ class IntegrationAdminController extends Controller {
     }
 
     /** DELETE /api/v1/admin/integrations/templates/{templateKey}/include/{pkgId} */
+    #[RequiresLicence('Templates and policy profiles')]
     #[AuthorizedAdminSetting(settings: \OCA\TeamHub\Settings\AdminSettings::class)]
     public function removeFromTemplate(string $templateKey, int $pkgId): JSONResponse {
         try {
@@ -182,6 +185,7 @@ class IntegrationAdminController extends Controller {
      * Body: { "teamIds": ["…"] } — optional. Omitted means every team of the
      * template.
      */
+    #[RequiresLicence('Templates and policy profiles')]
     #[AuthorizedAdminSetting(settings: \OCA\TeamHub\Settings\AdminSettings::class)]
     public function reconcile(string $templateKey, int $pkgId): JSONResponse {
         $body    = $this->request->getParams();

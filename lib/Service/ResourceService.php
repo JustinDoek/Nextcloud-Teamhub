@@ -254,6 +254,8 @@ class ResourceService {
         private ConfidentialFilesService $confidentialFiles,
         // v4.20.48 — a Team folder another app manages is never connected.
         private ManagedFolderService $managedFolders,
+        // v4.21.9 — People and Decisions are licensed (docs/licensing-model-2026-12.md).
+        private \OCA\TeamHub\Service\LicensedFeatures $licensedFeatures,
     ) {}
 
     /**
@@ -382,7 +384,12 @@ class ResourceService {
                     ->executeQuery();
                 $ivRow = $ivRes->fetch();
                 $ivRes->closeCursor();
+                // v4.21.9 — a licensed integration: off on the page while
+                // unlicensed; the stored row is kept and returns with a key.
                 $resources['intravox'] = $ivRow ? (bool)$ivRow['enabled'] : false;
+                if (!$this->licensedFeatures->areIntegrationsLicensed()) {
+                    $resources['intravox'] = false;
+                }
             }
 
             // ── Resource-backed apps: Talk, Files, Calendar, Deck ─────────────
@@ -921,12 +928,19 @@ class ResourceService {
             'talk'                   => $this->appManager->isInstalled('spreed'),
             'calendar'               => $this->appManager->isInstalled('calendar'),
             'deck'                   => $this->appManager->isInstalled('deck'),
-            'intravox'               => $this->appManager->isInstalled('intravox'),
+            // v4.21.9 — IntraVox and Collectives are licensed integrations
+            // (docs/licensing-model-2026-12.md). Unlicensed they read as not
+            // available here, which is what the create-team form, provisioning
+            // (ModulesStep) and blueprints ask: a new team gets neither, and
+            // nothing is offered that would then be refused.
+            'intravox'               => $this->appManager->isInstalled('intravox')
+                && $this->licensedFeatures->areIntegrationsLicensed(),
             // v4.3.6 — surface Collectives to the create-team wizard so it can
             // offer a "Wiki" module chip alongside Intranet. Toggle wiring for
             // existing teams lives on the layout endpoint's collectivesConfig
             // and doesn't need this.
-            'collectives'            => $this->appManager->isInstalled('collectives'),
+            'collectives'            => $this->appManager->isInstalled('collectives')
+                && $this->licensedFeatures->areIntegrationsLicensed(),
             'groupfolders'           => $this->groupFolderService->isGroupFoldersAvailable(),
             // v4.10.1 — Nextcloud 35 with Team folders: a new team folder is
             // a team space, and Manage team labels it as one.
@@ -938,8 +952,8 @@ class ResourceService {
             // the wording for folders made from now on (issue #113).
             'teamSpaceConversion'    => $this->groupFolderService->teamSpaces()->isConversionEnabled(),
             'intravoxParentPath'     => $config->getAppValue('teamhub', 'intravoxParentPath', 'en/teamhub'),
-            'presenceModuleEnabled'  => $config->getAppValue(Application::APP_ID, 'presence_module_enabled', '1') === '1',
-            'decisionsModuleEnabled' => $config->getAppValue(Application::APP_ID, 'decisions_module_enabled', '1') === '1',
+            'presenceModuleEnabled'  => $this->licensedFeatures->isPresenceAvailable(),
+            'decisionsModuleEnabled' => $this->licensedFeatures->isDecisionsAvailable(),
         ];
     }
 

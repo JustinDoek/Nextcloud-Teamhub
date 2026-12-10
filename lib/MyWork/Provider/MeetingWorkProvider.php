@@ -13,11 +13,10 @@ use OCA\TeamHub\MyWork\Priority;
 use OCA\TeamHub\MyWork\WorkItem;
 use OCA\TeamHub\MyWork\WorkItemPage;
 use OCA\TeamHub\MyWork\WorkQuery;
+use OCA\TeamHub\Service\CalendarEventReader;
 use OCA\TeamHub\Service\CalendarIdentityService;
 use OCA\TeamHub\Service\TeamCalendarLocator;
-use OCA\TeamHub\Util\CalendarBlob;
 use OCP\App\IAppManager;
-use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
 use OCP\IL10N;
 use OCP\IUserSession;
@@ -136,6 +135,8 @@ class MeetingWorkProvider implements IWorkProvider {
         private \OCA\TeamHub\Service\MeetingReplyService $replies,
         // v4.20.19 — whether a finished meeting was wrapped up.
         private \OCA\TeamHub\Db\MeetingWrapUpMapper $wrapUps,
+        // v4.21.2 — event reading, shared with the Today agenda.
+        private CalendarEventReader $reader,
         private IL10N $l,
         private LoggerInterface $logger,
     ) {
@@ -527,173 +528,14 @@ class MeetingWorkProvider implements IWorkProvider {
 
     /**
      * Occurrences of this calendar's events that overlap [$from, $to].
-     *
-     * The date filter is pushed into SQL on `firstoccurence`/`lastoccurence`,
-     * the columns NC maintains for exactly this purpose. TimelineService reads
-     * every object on the calendar and filters in PHP; that is affordable for a
-     * view the user opens deliberately, and not for one fetched on every visit
-     * to My Work.
+     * v4.21.2 — the reading lives in `CalendarEventReader`, shared with the
+     * Today tab's agenda; behaviour unchanged.
      *
      * @param array{id:int,teamId:string,name:string,owner:string,slug:string} $calendar
      * @return array<int,array<string,mixed>>
      */
     private function eventsInWindow(array $calendar, int $from, int $to, int $budget, int $onlyObjectId = 0): array {
-        $qb = $this->db->getQueryBuilder();
-        $qb->select('co.id', 'co.uri', 'co.calendardata')
-            ->from('calendarobjects', 'co')
-            ->where($qb->expr()->eq('co.calendarid',
-                $qb->createNamedParameter($calendar['id'], IQueryBuilder::PARAM_INT)))
-            ->andWhere($qb->expr()->eq('co.componenttype',
-                $qb->createNamedParameter('VEVENT')))
-            ->andWhere($qb->expr()->notLike('co.uri',
-                $qb->createNamedParameter('%-deleted.ics')))
-            ->andWhere($qb->expr()->gte('co.lastoccurence',
-                $qb->createNamedParameter($from, IQueryBuilder::PARAM_INT)))
-            ->andWhere($qb->expr()->lte('co.firstoccurence',
-                $qb->createNamedParameter($to, IQueryBuilder::PARAM_INT)))
-            ->setMaxResults(max(1, $budget));
-
-        if ($onlyObjectId > 0) {
-            $qb->andWhere($qb->expr()->eq('co.id',
-                $qb->createNamedParameter($onlyObjectId, IQueryBuilder::PARAM_INT)));
-        }
-
-        $res  = $qb->executeQuery();
-        $out  = [];
-        while ($row = $res->fetch()) {
-            foreach ($this->occurrences($row, $from, $to) as $occurrence) {
-                $out[] = $occurrence;
-            }
-        }
-        $res->closeCursor();
-
-        return $out;
-    }
-
-    /**
-     * Expand one calendar object into the occurrences that fall in the window.
-     *
-     * Recurring meetings are the common case for a team — a standup or a weekly
-     * review is exactly the sort of thing this feature should surface — so the
-     * VCALENDAR is expanded rather than having its DTSTART read. If expansion
-     * throws (a malformed RRULE, an unsupported timezone) the single unexpanded
-     * event is used instead: a meeting shown at its original time beats a
-     * meeting that vanishes.
-     *
-     * @param array<string,mixed> $row
-     * @return array<int,array<string,mixed>>
-     */
-    private function occurrences(array $row, int $from, int $to): array {
-        try {
-            // CalendarBlob: Postgres hands this back as a stream (v4.11.16).
-            $vcalendar = \Sabre\VObject\Reader::read(CalendarBlob::read($row['calendardata']));
-        } catch (\Throwable $e) {
-            $this->logger->debug('[TeamHub][MyWork][Meetings] Unreadable calendar object', [
-                'objectId' => $row['id'], 'error' => $e->getMessage(), 'app' => Application::APP_ID,
-            ]);
-            return [];
-        }
-        if (!isset($vcalendar->VEVENT)) {
-            return [];
-        }
-
-        $isRecurring = false;
-        foreach ($vcalendar->VEVENT as $candidate) {
-            if (isset($candidate->RRULE) || isset($candidate->RDATE)) {
-                $isRecurring = true;
-                break;
-            }
-        }
-
-        if ($isRecurring) {
-            try {
-                $expanded = $vcalendar->expand(
-                    (new \DateTimeImmutable())->setTimestamp($from),
-                    (new \DateTimeImmutable())->setTimestamp($to),
-                );
-                $vcalendar = $expanded ?? $vcalendar;
-            } catch (\Throwable $e) {
-                $this->logger->debug('[TeamHub][MyWork][Meetings] Recurrence expansion failed', [
-                    'objectId' => $row['id'], 'error' => $e->getMessage(), 'app' => Application::APP_ID,
-                ]);
-            }
-        }
-
-        $out = [];
-        foreach ($vcalendar->VEVENT as $vevent) {
-            $parsed = $this->parseEvent($vevent, $row, $from, $to);
-            if ($parsed !== null) {
-                $out[] = $parsed;
-            }
-        }
-        return $out;
-    }
-
-    /**
-     * @param array<string,mixed> $row
-     * @return array<string,mixed>|null
-     */
-    private function parseEvent(mixed $vevent, array $row, int $from, int $to): ?array {
-        if (!isset($vevent->DTSTART)) {
-            return null;
-        }
-        // A cancelled event is not a meeting anybody owes anything on.
-        if (isset($vevent->STATUS) && strtoupper((string)$vevent->STATUS) === 'CANCELLED') {
-            return null;
-        }
-
-        $start = $vevent->DTSTART->getDateTime()->getTimestamp();
-
-        $end = $start;
-        if (isset($vevent->DTEND)) {
-            $end = $vevent->DTEND->getDateTime()->getTimestamp();
-        } elseif (isset($vevent->DURATION)) {
-            $endDt = $vevent->DTSTART->getDateTime();
-            $end   = $endDt->add($vevent->DURATION->getDateInterval())->getTimestamp();
-        }
-
-        // Overlap, not containment: a meeting that started an hour ago and runs
-        // for another hour is still on.
-        if ($end < $from || $start > $to) {
-            return null;
-        }
-
-        return [
-            'objectId'  => (int)$row['id'],
-            'uri'       => (string)$row['uri'],
-            'start'     => $start,
-            'end'       => $end,
-            'allDay'    => !$vevent->DTSTART->hasTime(),
-            'title'     => trim((string)($vevent->SUMMARY ?? '')),
-            // v4.20.10 — the reply names the event by UID.
-            'uid'       => (string)($vevent->UID ?? ''),
-            'location'  => isset($vevent->LOCATION) ? (string)$vevent->LOCATION : '',
-            'description' => isset($vevent->DESCRIPTION) ? (string)$vevent->DESCRIPTION : '',
-            'organizer' => isset($vevent->ORGANIZER) ? (string)$vevent->ORGANIZER : '',
-            'organizerName' => isset($vevent->ORGANIZER)
-                ? (string)($vevent->ORGANIZER['CN'] ?? '')
-                : '',
-            'attendees' => $this->attendees($vevent),
-        ];
-    }
-
-    /**
-     * @return array<int,array{address:string,partstat:string,cn:string,cutype:string}>
-     */
-    private function attendees(mixed $vevent): array {
-        $out = [];
-        if (!isset($vevent->ATTENDEE)) {
-            return $out;
-        }
-        foreach ($vevent->ATTENDEE as $attendee) {
-            $out[] = [
-                'address'  => (string)$attendee,
-                'partstat' => strtoupper((string)($attendee['PARTSTAT'] ?? 'NEEDS-ACTION')),
-                'cn'       => (string)($attendee['CN'] ?? ''),
-                'cutype'   => strtoupper((string)($attendee['CUTYPE'] ?? 'INDIVIDUAL')),
-            ];
-        }
-        return $out;
+        return $this->reader->eventsInWindow((int)$calendar['id'], $from, $to, $budget, $onlyObjectId);
     }
 
     // ---------------------------------------------------------------------
@@ -734,43 +576,17 @@ class MeetingWorkProvider implements IWorkProvider {
      * @param array<string,mixed> $event
      */
     private function buildItem(WorkQuery $query, array $calendar, array $event): ?WorkItem {
-        $self = $this->selfAddresses($query->userId);
-
-        $isOrganiser = $event['organizer'] !== ''
-            && in_array(self::normaliseAddress((string)$event['organizer']), $self, true);
-
-        $partstat = null;
-        $canReply = false;
-        foreach ($event['attendees'] as $attendee) {
-            if ($attendee['cutype'] === 'ROOM' || $attendee['cutype'] === 'RESOURCE') {
-                continue;
-            }
-            if (in_array(self::normaliseAddress($attendee['address']), $self, true)) {
-                $partstat = $attendee['partstat'];
-                // v4.20.10 — see MeetingReplyService::canReplyAs().
-                $canReply = $attendee['address'] === strtolower($attendee['address']);
-                break;
-            }
-        }
-
-        if ($partstat === 'DECLINED') {
+        // v4.21.2 — "is this mine" is `CalendarEventReader::viewerRelation()`,
+        // shared with the Today agenda: declined, or a named attendee list
+        // that does not name you, is not yours; no attendee list at all is the
+        // team's own diary entry and falls through to STATUS_TEAM_EVENT.
+        $relation = CalendarEventReader::viewerRelation($event, $this->selfAddresses($query->userId));
+        if ($relation === null) {
             return null;
         }
-
-        // Someone else's invitation on a shared calendar — an event with a
-        // named attendee list that does not name you. That one is genuinely
-        // not yours. An event with NO attendee list at all is different: it is
-        // the team's own diary entry, and falls through to STATUS_TEAM_EVENT.
-        $hasIndividualAttendees = false;
-        foreach ($event['attendees'] as $attendee) {
-            if ($attendee['cutype'] !== 'ROOM' && $attendee['cutype'] !== 'RESOURCE') {
-                $hasIndividualAttendees = true;
-                break;
-            }
-        }
-        if ($partstat === null && !$isOrganiser && $hasIndividualAttendees) {
-            return null;
-        }
+        $isOrganiser = $relation['isOrganiser'];
+        $partstat    = $relation['partstat'];
+        $canReply    = $relation['canReply'];
 
         [$category, $status, $priority, $reason] = $this->classify($partstat, $isOrganiser, $event);
 

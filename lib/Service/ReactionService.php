@@ -121,17 +121,6 @@ class ReactionService {
         unset($row);
     }
 
-    /** A deleted message takes its own reactions and its thread's. Never throws. */
-    public function deleteForMessage(int $messageId): void {
-        try {
-            $this->reactionMapper->deleteByMessageId($messageId);
-        } catch (\Throwable $e) {
-            $this->logger->warning('[TeamHub][ReactionService] deleteForMessage failed', [
-                'messageId' => $messageId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
-            ]);
-        }
-    }
-
     /** Never throws. */
     public function deleteForComment(int $commentId): void {
         try {

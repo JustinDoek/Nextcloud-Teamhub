@@ -3042,7 +3042,7 @@ class TalkService {
      *
      * @return object|null the Talk Participant
      */
-    private function resolveParticipant(object $room, string $token, string $uid): ?object {
+    public function resolveParticipant(object $room, string $token, string $uid): ?object {
         $participantService = $this->container->get(\OCA\Talk\Service\ParticipantService::class);
 
         // 1. Direct attendee row — the common case, and unchanged behaviour.

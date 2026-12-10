@@ -4,7 +4,9 @@ declare(strict_types=1);
 namespace OCA\TeamHub\Controller;
 
 use OCA\TeamHub\Service\DateContextService;
+use OCA\TeamHub\Service\LicensedFeatures;
 use OCA\TeamHub\Service\MemberService;
+use OCA\TeamHub\Service\SetupTaskService;
 use OCP\App\IAppManager;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -24,6 +26,9 @@ class PageController extends Controller {
         private DateContextService $dateContext,
         private IInitialState $initialState,
         private IAppManager $appManager,
+        private SetupTaskService $setupTasks,
+        private \OCP\IUserSession $userSession,
+        private LicensedFeatures $licensedFeatures,
     ) {
         parent::__construct($appName, $request);
     }
@@ -39,6 +44,22 @@ class PageController extends Controller {
         // `TaskService::isTasksAppAvailable()`, asked directly so rendering the
         // page does not construct the task service and everything behind it.
         $this->initialState->provideInitialState('tasksAvailable', $this->appManager->isInstalled('tasks'));
+        // v4.21.10 — the setup tasks of a fresh installation (DESIGN §2.298):
+        // whether the app should record today as their due date (a POST, since
+        // this GET must not write), and how many are open, which decides
+        // whether somebody with no teams lands on Today or the welcome screen.
+        $uid = (string)($this->userSession->getUser()?->getUID() ?? '');
+        $this->initialState->provideInitialState('setupTasks', [
+            'seed' => $uid !== '' && $this->setupTasks->needsSeed($uid),
+            'open' => $uid !== '' ? $this->setupTasks->openCount($uid) : 0,
+        ]);
+
+        // v4.21.52 (DESIGN §2.314) — whether People is available, known
+        // before any team opens. The store had it only from a team's layout,
+        // so on Today the settings dialog left out the People sections (My
+        // workplace among them) until a team had been visited. The same check
+        // the layout and the personal settings page use.
+        $this->initialState->provideInitialState('presenceModuleEnabled', $this->licensedFeatures->isPresenceAvailable());
 
         return new TemplateResponse('teamhub', 'main');
     }

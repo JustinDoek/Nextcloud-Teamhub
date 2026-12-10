@@ -34,6 +34,23 @@
                      there is no "new" button above the list. -->
                 <div v-if="!canCreateTeam && !canRequestTeam" class="teamhub-nav-spacer" />
 
+                <!-- v4.21.6 — the way back to the home screen's Today
+                     overview once a team is open (DESIGN §2.295). First in
+                     the list: it is where TeamHub opens. Licensed only, like
+                     Today itself; on an unlicensed instance the home screen is
+                     the welcome message and needs no entry (CLAUDE.md §
+                     Permissions). Opening it leaves the team loaded, so going
+                     back to the team is instant. -->
+                <NcAppNavigationItem
+                    v-if="homeShowsToday"
+                    :name="t('teamhub', 'Today')"
+                    :active="todayNavActive"
+                    @click="showToday">
+                    <template #icon>
+                        <CalendarToday :size="ICON_BODY" />
+                    </template>
+                </NcAppNavigationItem>
+
                 <NcAppNavigationItem
                     :name="t('teamhub', 'Browse teams')"
                     :active="activeView === 'browse'"
@@ -371,7 +388,8 @@
             <NcAppSettingsSection id="teamhub-personal" :name="t('teamhub', 'Personal')">
                 <PersonalSettingsPanel
                     :presence-module-enabled="presenceModuleEnabled"
-                    :initial-getting-started-hint="gettingStartedHint" />
+                    :initial-getting-started-hint="gettingStartedHint"
+                    :focus-section="settingsFocus" />
             </NcAppSettingsSection>
         </NcAppSettingsDialog>
 
@@ -450,9 +468,11 @@
                  While the team list is still loading we fall through to the
                  neutral "select a team" branch rather than flashing the
                  onboarding copy and then replacing it. -->
-            <template v-else-if="!currentTeamId">
+            <!-- v4.21.6 — also when Today is asked for from the sidebar or
+                 ?today while a team stays open in the store. -->
+            <template v-else-if="showsHome">
                 <NcEmptyContent
-                    v-if="!loading.teams && teams.length === 0"
+                    v-if="!loading.teams && teams.length === 0 && !setupTasksLeadToToday"
                     :name="t('teamhub', 'Welcome to TeamHub')"
                     :description="canCreateTeam
                         ? t('teamhub', 'Teams are shared spaces for messages, files, calendars and tasks. Create your first team, or browse the ones you can join.')
@@ -522,6 +542,26 @@
                     </template>
                 </NcEmptyContent>
 
+                <!-- v4.21.5 — the licence answer is not in yet: draw nothing
+                     rather than one home screen and then the other. -->
+                <div v-else-if="!licenseChecked" />
+
+                <!-- v4.21.5 — a licensed instance: the Today day overview,
+                     with the administrators' welcome message under its
+                     greeting (DESIGN §2.294). It moved here from My Work. -->
+                <TodayHome
+                    v-else-if="homeShowsToday"
+                    :welcome-message="welcomeMessage"
+                    @open-item="onOpenMyWorkItem"
+                    @open-team="selectTeamFromSidebar"
+                    @show-overdue="showMyWorkOverdue"
+                    @show-upcoming="showMyWorkUpcoming"
+                    @show-whats-new="showView('feed')"
+                    @license-gated="todayGated = true"
+                    @changed="refreshMyWorkCount"
+                    @open-roster="openTeamRoster"
+                    @open-workplace-settings="openWorkplaceSettings" />
+
                 <!-- v4.13.56 — the subline here can be written by a Nextcloud
                      administrator (Admin → TeamHub → Team creation → Welcome
                      page message). Only this branch: the one above is
@@ -529,6 +569,8 @@
                      explains the two buttons under it, so replacing it with
                      an instance message would leave those buttons unexplained
                      on the one screen where they matter most.
+                     v4.21.5 — this is the unlicensed home screen; a licensed
+                     one shows TodayHome above, which carries the message.
 
                      `description` is left out when a message is set, because
                      NcEmptyContent renders that prop as text and the message
@@ -651,8 +693,9 @@ import { translate as t, translatePlural as n } from '@nextcloud/l10n'
 import { emit } from '@nextcloud/event-bus'
 import { generateUrl, getRootUrl } from '@nextcloud/router'
 import { readTabLink } from './lib/pageLink.js'
-import { normaliseTab } from './lib/myWorkTabs.js'
+import { MY_WORK_TAB, TODO_BAND, normaliseTab } from './lib/myWorkTabs.js'
 import axios from '@nextcloud/axios'
+import { loadState } from '@nextcloud/initial-state'
 import logger from './logger.js'
 import { NcContent, NcAppNavigation, NcAppNavigationNew, NcAppNavigationItem, NcAppNavigationCaption, NcAppSettingsDialog, NcAppSettingsSection, NcAppContent, NcEmptyContent, NcCounterBubble, NcButton, NcNoteCard } from '@nextcloud/vue'
 import { showSuccess, showError, showWarning } from '@nextcloud/dialogs'
@@ -661,6 +704,7 @@ import Plus from 'vue-material-design-icons/Plus.vue'
 import AccountMultiplePlusOutline from 'vue-material-design-icons/AccountMultiplePlusOutline.vue'
 import Magnify from 'vue-material-design-icons/Magnify.vue'
 import Rss from 'vue-material-design-icons/Rss.vue'
+import CalendarToday from 'vue-material-design-icons/CalendarToday.vue'
 import HelpCircleOutlineIcon from 'vue-material-design-icons/HelpCircleOutline.vue'
 import CogOutline from 'vue-material-design-icons/CogOutline.vue'
 import Close from 'vue-material-design-icons/Close.vue'
@@ -713,6 +757,7 @@ import BrowseTeamsView from './components/BrowseTeamsView.vue'
 import ManageTeamView from './components/ManageTeamView.vue'
 import CreateTeamView from './components/CreateTeamView.vue'
 import WhatsHappeningView from './components/WhatsHappeningView.vue'
+import TodayHome from './components/TodayHome.vue'
 import AnnouncementView from './components/AnnouncementView.vue'
 import AnnouncementDialog from './components/AnnouncementDialog.vue'
 import ComplimentComposeDialog from './components/ComplimentComposeDialog.vue'
@@ -731,17 +776,17 @@ import TeamNavItem from './components/TeamNavItem.vue'
 import PersonalSettingsPanel from './components/PersonalSettingsPanel.vue'
 import { loadClaimStatus } from './api/serviceTeams.js'
 import { ICON_NAV, ICON_HERO, ICON_BODY, ICON_INLINE, ICON_XL } from './constants/uiTokens.js'
-import { OPEN_KIND, TEAMHUB_VIEW_TARGETS } from './constants/myWork.js'
+import { OPEN_KIND, OPEN_PAGE, TEAMHUB_VIEW_TARGETS } from './constants/myWork.js'
 
 export default {
     name: 'App',
     components: {
         NcContent, NcAppNavigation, NcAppNavigationNew, NcAppNavigationItem, NcAppNavigationCaption, NcAppSettingsDialog, NcAppSettingsSection, NcAppContent, NcEmptyContent, NcCounterBubble, NcButton, NcNoteCard,
         PersonalSettingsPanel,
-        AccountGroup, Plus, Magnify, Rss, HelpCircleOutlineIcon,
+        AccountGroup, Plus, Magnify, Rss, CalendarToday, HelpCircleOutlineIcon,
         CogOutline, Close, EmailOutline,
         ClipboardCheckOutline,
-        TeamView, RemoteTeamView, BrowseTeamsView, ManageTeamView, CreateTeamView, WhatsHappeningView, AnnouncementView, AnnouncementDialog,
+        TeamView, RemoteTeamView, BrowseTeamsView, ManageTeamView, CreateTeamView, WhatsHappeningView, TodayHome, AnnouncementView, AnnouncementDialog,
         ComplimentComposeDialog, ComplimentPartyDialog, BirthdayPartyDialog, AnniversaryPartyDialog,
         MyWorkView, ServiceCatalogueView, ViewGridOutline,
         TeamGroupPickerModal, TeamJoinView, TeamNavGroup, TeamNavItem,
@@ -759,6 +804,11 @@ export default {
             // v4.20.19 — the meeting being wrapped up, as
             // { teamId, objectId, start }. Null whenever the dialog is shut.
             wrapUp: null,
+            // v4.21.10 — the setup tasks of a fresh installation (DESIGN
+            // §2.298), from the page's initial state: whether to record today
+            // as their due date, and how many are open. Open tasks put a
+            // person with no teams on Today instead of the welcome screen.
+            setupTasks: loadState('teamhub', 'setupTasks', { seed: false, open: 0 }),
             // v4.13.2 — the person being complimented, as
             // { uid, displayName }, set by the contacts-menu entry. Null
             // whenever the composer is shut.
@@ -810,6 +860,15 @@ export default {
             // isLicensed computed treats null as licensed=true so the brand
             // block on licensed instances never flashes before hiding.
             licenseEntitlements: null,
+            // v4.21.5 — true once the entitlements answered (or failed). The
+            // home screen draws Today or the welcome message by that answer
+            // and neither before it, so a licensed user never sees the
+            // welcome screen flash and turn into Today.
+            licenseChecked: false,
+            // v4.21.5 — Today answered the licence gate while open (a licence
+            // that lapsed mid-session): the home falls back to the welcome
+            // message until the next reload.
+            todayGated: false,
             // v4.4.12 — per-user "Getting started" callout above the help
             // button. Starts FALSE and is switched on by the preferences
             // fetch, so a user who turned it off never sees it flash back on
@@ -818,6 +877,9 @@ export default {
             // after the user opted out.
             gettingStartedHint: false,
             settingsOpen: false,
+            // v4.21.51 — the section the settings dialog scrolls to when it is
+            // opened from somewhere that names one (Today's People card).
+            settingsFocus: null,
             // v4.4.12 — the X closes the callout for the rest of the browser
             // session. Deliberately NOT the same thing as the personal-settings
             // switch: the callout's own copy points the user at that switch for
@@ -944,6 +1006,57 @@ export default {
             return level === 'none' || level === 'grace'
         },
 
+        /**
+         * v4.21.5 — the home screen shows Today (DESIGN §2.294). Licensed
+         * only, and an unknown answer counts as unlicensed: Today's five
+         * reads would each answer 403, so it is hidden rather than left to
+         * fail (CLAUDE.md § Permissions). The server gates every one of them.
+         */
+        /**
+         * v4.21.6 — the home branch's condition: no team open, or Today asked
+         * for by name (its sidebar entry, `?today`). Only reached in the
+         * template after every named view above it, so a view those branches
+         * could not draw (Manage team without a team) still falls through to
+         * the home screen, as before.
+         */
+        showsHome() {
+            return this.activeView === 'today' || !this.currentTeamId
+        },
+
+        /**
+         * v4.21.6 — the Today sidebar entry is highlighted only when the home
+         * screen is what is on screen, not when My Work or another named view
+         * is open without a team.
+         */
+        todayNavActive() {
+            if (this.activeView === 'today') {
+                return true
+            }
+            const named = ['create', 'browse', 'feed', 'mywork', 'services']
+            return !this.currentTeamId && !named.includes(this.activeView)
+                && !(this.activeView === 'announcement' && this.announcementFilename)
+                && !(this.activeView === 'join' && this.joinTeamId)
+                && !(this.activeView === 'manage' && this.currentTeam)
+        },
+
+        /**
+         * v4.21.10 — somebody with no teams but open setup tasks gets Today,
+         * where the tasks are, instead of the welcome screen (Justin,
+         * 2026-12-04, DESIGN §2.298). While the licence answer is still out
+         * the welcome screen is held back too, so it does not flash before
+         * Today; without a licence there is no Today and the welcome screen
+         * stays.
+         */
+        setupTasksLeadToToday() {
+            return (Number(this.setupTasks?.open) || 0) > 0
+                && (!this.licenseChecked || this.homeShowsToday)
+        },
+
+        homeShowsToday() {
+            const level = this.licenseEntitlements?.enforcementLevel
+            return this.licenseChecked && !this.todayGated && (level === 'none' || level === 'grace')
+        },
+
         // v4.4.17 — sidebar envelope visibility. The server already filters
         // by license state, but keep the frontend guard so the envelope
         // never renders on a licensed instance if the /announcements call
@@ -1024,6 +1137,12 @@ export default {
         },
     },
     watch: {
+        /** v4.21.51 — a plain open of the dialog lands at the top again. */
+        settingsOpen(open) {
+            if (!open) {
+                this.settingsFocus = null
+            }
+        },
         /**
          * v4.5.21 — refresh the My Work badge whenever the user leaves the
          * view. A watcher rather than a hook inside showView(), because
@@ -1040,6 +1159,9 @@ export default {
     },
 
     async mounted() {
+        // v4.21.52 — People's availability from the page, so Today's settings
+        // dialog shows My workplace before any team's layout has set it.
+        this.$store.commit('SET_PRESENCE_MODULE_ENABLED', loadState('teamhub', 'presenceModuleEnabled', false) === true)
         // Detect viewport states where NC's sidebar renders as an overlay.
         // We auto-close it after the user selects a team / action, matching
         // expected mobile nav behaviour without building a custom drawer.
@@ -1079,6 +1201,12 @@ export default {
             // In this batch and not after the deep link: the popup is about
             // them, not about whichever team the URL happens to open.
             this.fetchUnseenCompliments(),
+            // v4.21.5 — in the first batch, not after the deep link: the home
+            // screen shows Today or the welcome message by this answer, and
+            // draws neither until it is in.
+            this.fetchLicenseEntitlements(),
+            // v4.21.10 — record today as the setup tasks' due date, once.
+            this.seedSetupTasks(),
         ])
 
         // Birthday party waits until the compliments check has completed. If
@@ -1117,23 +1245,10 @@ export default {
             }
         }, 60000)
 
-        // v4.2.6 — one-shot license entitlements fetch for the sidebar
-        // footer's brand + help gate. Member-callable endpoint (no admin).
-        // Errors are swallowed silently — the sidebar just keeps its
-        // fails-open "assume unlicensed" state.
-        try {
-            const { data } = await axios.get(generateUrl('/apps/teamhub/api/v1/license/entitlements'))
-            this.licenseEntitlements = data || null
-        } catch (e) {
-            this.licenseEntitlements = null
-        }
-        // v4.20.8 — licensed meeting features (recurring meetings, attendee
-        // replies, room details, Free room now) read this from the store.
-        // Unlike isLicensed above, an unknown answer counts as unlicensed.
-        {
-            const level = this.licenseEntitlements?.enforcementLevel
-            this.$store.commit('SET_LICENSED', level === 'none' || level === 'grace')
-        }
+        // v4.2.6 — the licence entitlements: since v4.21.5 fetched in the
+        // first batch above (fetchLicenseEntitlements), because the home
+        // screen waits on the answer to choose between Today and the
+        // welcome message.
 
         // v4.4.12 — per-user preferences for the sidebar "Getting started"
         // callout. Fetched after the entitlements call because the callout
@@ -1772,6 +1887,13 @@ export default {
                     this.activeView = params.has('feed') ? 'feed' : 'browse'
                     return
                 }
+                // v4.21.6 — the home screen's Today, from a bookmark or a link.
+                // An unlicensed instance lands on the welcome message, which is
+                // that instance's home screen.
+                if (params.has('today')) {
+                    this.activeView = 'today'
+                    return
+                }
 
                 if (!teamId) return
 
@@ -2016,8 +2138,92 @@ export default {
             }
         },
 
+        /**
+         * v4.2.6 — one-shot license entitlements fetch for the sidebar
+         * footer's brand + help gate. Member-callable endpoint (no admin).
+         * Errors are swallowed silently — the sidebar just keeps its
+         * fails-open "assume unlicensed" state.
+         *
+         * v4.21.5 — its own method so mounted() can run it with the first
+         * batch; `licenseChecked` tells the home screen the answer is in.
+         */
+        async fetchLicenseEntitlements() {
+            try {
+                const { data } = await axios.get(generateUrl('/apps/teamhub/api/v1/license/entitlements'))
+                this.licenseEntitlements = data || null
+            } catch (e) {
+                this.licenseEntitlements = null
+            }
+            // v4.20.8 — licensed meeting features (recurring meetings, attendee
+            // replies, room details, Free room now) read this from the store.
+            // Unlike isLicensed above, an unknown answer counts as unlicensed.
+            const level = this.licenseEntitlements?.enforcementLevel
+            this.$store.commit('SET_LICENSED', level === 'none' || level === 'grace')
+            this.licenseChecked = true
+        },
+
+        /**
+         * v4.21.6 — a team name in Today's Shifts widget: that team's
+         * Roster tab, as the `?team=…&roster` deep link opens it.
+         */
+        async openTeamRoster(teamId) {
+            this.activeView = 'team'
+            if (this.currentTeamId !== teamId) {
+                await this.selectTeam(teamId)
+            }
+            // Somebody clicked elsewhere while the team was loading.
+            if (this.currentTeamId !== teamId || this.activeView !== 'team') {
+                return
+            }
+            this.SET_VIEW('roster')
+            this.closeSidebarIfOverlay()
+        },
+
+        /**
+         * v4.21.5 — the Missed number on the home screen's Today: My Work on
+         * To do, with its Overdue band open (it starts open; this undoes a
+         * collapse the person made earlier, for this visit only).
+         */
+        showMyWorkOverdue() {
+            const collapsed = this.$store.state.myWork.collapsedGroups || []
+            if (collapsed.includes(TODO_BAND.OVERDUE)) {
+                this.$store.commit('SET_MYWORK_COLLAPSED_GROUPS', collapsed.filter(key => key !== TODO_BAND.OVERDUE))
+            }
+            this.$store.commit('SET_MYWORK_TAB', MY_WORK_TAB.TODO)
+            this.showMyWork()
+        },
+
+        /**
+         * v4.21.21 — the Due tomorrow number on Today: My Work on To do,
+         * scrolled to its Upcoming section, which MyWorkView opens for this
+         * visit if the person had folded it (`myWork.focusGroup`).
+         */
+        /**
+         * v4.21.51 (DESIGN §2.314) — Today's People card: open TeamHub
+         * settings at the person's usual workplace week.
+         */
+        openWorkplaceSettings() {
+            this.settingsFocus = 'my-workplace'
+            this.settingsOpen = true
+        },
+
+        showMyWorkUpcoming() {
+            this.$store.commit('SET_MYWORK_FOCUS_GROUP', 'upcoming')
+            this.$store.commit('SET_MYWORK_TAB', MY_WORK_TAB.TODO)
+            this.showMyWork()
+        },
+
         showView(view) {
             this.activeView = view
+            this.closeSidebarIfOverlay()
+        },
+
+        /**
+         * v4.21.6 — back to the home screen's Today. The team stays selected
+         * in the store; `showsHome` draws the home screen over it.
+         */
+        showToday() {
+            this.activeView = 'today'
             this.closeSidebarIfOverlay()
         },
 
@@ -2073,6 +2279,13 @@ export default {
          * opening a new tab would leave the user wondering where TeamHub went.
          */
         async onOpenMyWorkItem(item) {
+            // v4.21.10 — a page outside any team (the setup tasks): no team
+            // to select first.
+            if (item?.openTarget?.kind === OPEN_KIND.PAGE) {
+                this.openMyWorkPage(item, item.openTarget.page)
+                this.closeSidebarIfOverlay()
+                return
+            }
             if (!item?.teamId) {
                 return
             }
@@ -2306,6 +2519,47 @@ export default {
         startCreateTeam() {
             this.activeView = 'create'
             this.closeSidebarIfOverlay()
+        },
+
+        /**
+         * v4.21.10 — the first time a person opens TeamHub on a fresh
+         * installation, their setup tasks become due today. A POST, because
+         * the page load (a GET) must not write. Silent: until it lands the
+         * tasks are due today anyway.
+         */
+        async seedSetupTasks() {
+            if (!this.setupTasks?.seed) {
+                return
+            }
+            try {
+                await axios.post(generateUrl('/apps/teamhub/api/v1/setup-tasks/seed'))
+            } catch (e) {
+                logger.warn('[TeamHub][App] Setup tasks seed failed', { error: e?.message })
+            }
+        },
+
+        /**
+         * v4.21.10 — a row that opens a page outside any team: the setup
+         * tasks (OpenTarget::PAGE). The set of pages is closed; anything
+         * else falls back to the row's own URL.
+         */
+        openMyWorkPage(item, page) {
+            switch (page) {
+            case OPEN_PAGE.CREATE_TEAM:
+                this.startCreateTeam()
+                return
+            case OPEN_PAGE.DOCS:
+                this.openDocs()
+                return
+            case OPEN_PAGE.ADMIN_SETTINGS:
+                window.location.assign(generateUrl('/settings/admin/teamhub'))
+                return
+            case OPEN_PAGE.PERSONAL_SETTINGS:
+                window.location.assign(generateUrl('/settings/user/teamhub'))
+                return
+            default:
+                this.openMyWorkItemExternally(item)
+            }
         },
 
         selectTeamFromSidebar(teamId) {

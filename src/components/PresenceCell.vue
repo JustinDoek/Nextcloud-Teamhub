@@ -26,6 +26,7 @@
 import { translate as t } from '@nextcloud/l10n'
 import { NcLoadingIcon } from '@nextcloud/vue'
 import { ICON_INLINE } from '../constants/uiTokens.js'
+import { presenceFill } from '../lib/presenceColor.js'
 
 /**
  * Single cell in the 7×2 week template grid.
@@ -82,10 +83,12 @@ export default {
         },
         cellStyle() {
             if (!this.typeInfo) return {}
-            return {
-                backgroundColor: this.typeInfo.color || 'var(--color-background-dark)',
-                borderColor: this.typeInfo.color || 'var(--color-border)',
-                color: this.textColor(this.typeInfo.color),
+            // v4.21.47 — a tint of the type colour, not the colour itself (DESIGN §2.310).
+            const fill = presenceFill(this.typeInfo.color)
+            return fill.backgroundColor ? fill : {
+                backgroundColor: 'var(--color-background-dark)',
+                borderColor: 'var(--color-border)',
+                color: 'var(--color-main-text)',
             }
         },
         ariaLabel() {
@@ -105,20 +108,6 @@ export default {
     },
     methods: {
         t,
-        /**
-         * Determine whether to use black or white text based on the
-         * background luminance (WCAG relative luminance approximation).
-         */
-        textColor(hex) {
-            if (!hex || !hex.startsWith('#')) return 'var(--color-main-text)'
-            let h = hex.slice(1)
-            if (h.length === 3) h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2]
-            const r = parseInt(h.slice(0,2), 16) / 255
-            const g = parseInt(h.slice(2,4), 16) / 255
-            const b = parseInt(h.slice(4,6), 16) / 255
-            const lum = 0.299 * r + 0.587 * g + 0.114 * b
-            return lum > 0.55 ? '#000000' : '#ffffff'
-        },
     },
 }
 </script>

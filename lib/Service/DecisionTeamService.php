@@ -31,6 +31,8 @@ class DecisionTeamService {
         private DecisionCategoryService  $categoryService,
         private IConfig                  $config,
         private LoggerInterface          $logger,
+        // v4.21.9 — People and Decisions are licensed (docs/licensing-model-2026-12.md).
+        private \OCA\TeamHub\Service\LicensedFeatures $licensedFeatures,
     ) {}
 
     /**
@@ -48,7 +50,7 @@ class DecisionTeamService {
      * whether a module is on.
      */
     public function isModuleEnabledGlobally(): bool {
-        return $this->config->getAppValue(Application::APP_ID, 'decisions_module_enabled', '1') === '1';
+        return $this->licensedFeatures->isDecisionsAvailable();
     }
 
     /**

@@ -804,7 +804,82 @@ class Notifier implements INotifier {
                 }
                 return $notification;
 
+            case 'morning_briefing': {
+                // v4.21.48 (DESIGN §2.311) — the 07:00 briefing from
+                // MorningBriefingService: Today's numbers, each sentence left
+                // out when its number is zero, and a link to Today.
+                $params = $notification->getSubjectParameters();
+                $l      = $this->l10nFactory->get('teamhub', $languageCode);
+                $action = max(0, (int)($params['action'] ?? 0));
+                $due    = max(0, (int)($params['due'] ?? 0));
+                $unread = max(0, (int)($params['unread'] ?? 0));
+
+                $parts = [];
+                if ($action > 0) {
+                    // TRANSLATORS: morning notification; tasks, approvals and requests that wait for this person
+                    $parts[] = $l->n('%n item needs your action.', '%n items need your action.', $action);
+                }
+                if ($due > 0) {
+                    // TRANSLATORS: morning notification; work with a deadline today
+                    $parts[] = $l->n('%n item is due today.', '%n items are due today.', $due);
+                }
+                if ($unread > 0) {
+                    // TRANSLATORS: morning notification; team messages this person has not read yet
+                    $parts[] = $l->n('%n unread message.', '%n unread messages.', $unread);
+                }
+                // TRANSLATORS: title of the morning notification that sums up what needs this person today
+                $subject = $l->t('Today in TeamHub');
+                $body    = implode(' ', $parts);
+
+                $notification->setRichSubject($subject, []);
+                $notification->setParsedSubject($subject);
+                if ($body !== '') {
+                    $notification->setRichMessage($body, []);
+                    $notification->setParsedMessage($body);
+                }
+                $notification->setIcon($this->urlGenerator->getAbsoluteURL(
+                    $this->urlGenerator->imagePath('teamhub', 'app.svg')
+                ));
+                // `?today` opens the Today home screen (PAGE_WORDS in src/lib/pageLink.js).
+                $notification->setLink($this->urlGenerator->linkToRouteAbsolute('teamhub.page.index') . '?today');
+                return $notification;
+            }
+
+            case 'license_trial_two_weeks':
             case 'license_expiring_trial':
+                // v4.21.9 — the two notices of the six-week trial
+                // (docs/licensing-model-2026-12.md), to every Nextcloud
+                // administrator: week four (two weeks left, what the free
+                // product keeps) and week five (contact sales). In the
+                // recipient's language, unlike the paid notice below.
+                $params = $notification->getSubjectParameters();
+                $days   = max(0, (int)($params['daysRemaining'] ?? 0));
+                $l      = $this->l10nFactory->get('teamhub', $languageCode);
+
+                $subject = $l->n('Your TeamHub trial ends in %n day', 'Your TeamHub trial ends in %n days', $days);
+                $body = $notification->getSubject() === 'license_trial_two_weeks'
+                    // TRANSLATORS: sent to Nextcloud administrators two weeks before the automatic TeamHub trial ends.
+                    ? $l->t('After the trial, TeamHub continues as the free version: teams with Deck, Talk, Files and Calendar. Licensed modules are hidden, and their data is kept until a license is installed.')
+                    // TRANSLATORS: sent to Nextcloud administrators one week before the TeamHub trial ends.
+                    : $l->t('To keep the full product, request a quote or contact sales from the License tab in the TeamHub administration settings. Without a license, licensed modules are hidden when the trial ends; their data is kept.');
+
+                $notification->setRichSubject($subject, []);
+                $notification->setParsedSubject($subject);
+                $notification->setRichMessage($body, []);
+                $notification->setParsedMessage($body);
+                $notification->setIcon($this->urlGenerator->getAbsoluteURL(
+                    $this->urlGenerator->imagePath('teamhub', 'app.svg')
+                ));
+                try {
+                    $notification->setLink($this->urlGenerator->linkToRouteAbsolute(
+                        'settings.AdminSettings.index',
+                        ['section' => 'teamhub']
+                    ));
+                } catch (\Throwable $e) {
+                    $notification->setLink($this->urlGenerator->linkToRouteAbsolute('teamhub.page.index'));
+                }
+                return $notification;
+
             case 'license_expiring_paid':
                 // Fired by LicenseExpiryNotificationJob. Both variants share
                 // the same shape and target audience; the copy differs so

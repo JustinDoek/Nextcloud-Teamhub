@@ -6,8 +6,12 @@ namespace OCA\TeamHub\Controller;
 use OCA\TeamHub\AppInfo\Application;
 use OCA\TeamHub\MyWork\ActionType;
 use OCA\TeamHub\Service\LicenseService;
+use OCA\TeamHub\Service\MyWorkAgendaService;
 use OCA\TeamHub\Service\MyWorkConfigService;
 use OCA\TeamHub\Service\MyWorkService;
+use OCA\TeamHub\Service\MyWorkShiftsService;
+use OCA\TeamHub\Service\MyWorkWorkplaceService;
+use OCA\TeamHub\Service\TodayLayoutService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -39,10 +43,17 @@ use Psr\Log\LoggerInterface;
  */
 class MyWorkController extends Controller {
 
+    /** v4.21.2 — the widest window the agenda answers, in seconds. */
+    private const AGENDA_MAX_SPAN = 4 * 86400;
+
     public function __construct(
         string $appName,
         IRequest $request,
         private MyWorkService $myWorkService,
+        private MyWorkAgendaService $agendaService,
+        private MyWorkWorkplaceService $workplaceService,
+        private MyWorkShiftsService $shiftsService,
+        private TodayLayoutService $todayLayout,
         private MyWorkConfigService $configService,
         private LicenseService $licenseService,
         private IUserSession $userSession,
@@ -143,6 +154,172 @@ class MyWorkController extends Controller {
             ]);
             return new JSONResponse(['error' => 'Failed to load counts'], Http::STATUS_INTERNAL_SERVER_ERROR);
         }
+    }
+
+    /**
+     * GET /api/v1/mywork/agenda?from=&to= — v4.21.2, the Today tab.
+     *
+     * The viewer's events in [from, to): their default calendar, plus the
+     * team calendars' events they are invited to (`MyWorkAgendaService`).
+     * `from` and `to` are Unix seconds chosen by the browser, so "today" is
+     * the viewer's own day; the span is capped at four days (two days plus
+     * room for a daylight-saving change and a timezone edge). No team id:
+     * the teams are the session user's own memberships, as everywhere here.
+     *
+     * Not `#[NoCSRFRequired]`: only TeamHub's own page calls it, and that
+     * sends the request token.
+     */
+    #[NoAdminRequired]
+    public function getAgenda(): JSONResponse {
+        $uid = $this->requireUser();
+        if ($uid instanceof JSONResponse) {
+            return $uid;
+        }
+        $gate = $this->licenseGate();
+        if ($gate !== null) {
+            return $gate;
+        }
+
+        $from = $this->intOrNull($this->request->getParam('from'));
+        $to   = $this->intOrNull($this->request->getParam('to'));
+        if ($from === null || $to === null || $to <= $from || ($to - $from) > self::AGENDA_MAX_SPAN) {
+            return new JSONResponse(['error' => 'from and to must be Unix seconds, to after from, at most four days apart'], Http::STATUS_BAD_REQUEST);
+        }
+
+        try {
+            return new JSONResponse($this->agendaService->agenda($uid, $from, $to));
+        } catch (\Throwable $e) {
+            $this->logger->error('[TeamHub][MyWorkController] getAgenda failed', [
+                'exception' => $e, 'app' => Application::APP_ID,
+            ]);
+            return new JSONResponse(['error' => 'Failed to load the agenda'], Http::STATUS_INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    /**
+     * GET /api/v1/mywork/workplace?date=YYYY-MM-DD — v4.21.3, the Today tab.
+     *
+     * Where the viewer works on `date` (the browser's today) and the day
+     * after, per half-day, and which teammates are at the same place
+     * (`MyWorkWorkplaceService`). Only teams with People on and reasons
+     * shown contribute colleagues, so nothing here is more than those teams'
+     * People tab shows. `available: false` when People is off.
+     */
+    #[NoAdminRequired]
+    public function getWorkplace(): JSONResponse {
+        $uid = $this->requireUser();
+        if ($uid instanceof JSONResponse) {
+            return $uid;
+        }
+        $gate = $this->licenseGate();
+        if ($gate !== null) {
+            return $gate;
+        }
+
+        try {
+            return new JSONResponse($this->workplaceService->workplace($uid, (string)$this->request->getParam('date', '')));
+        } catch (\InvalidArgumentException) {
+            return new JSONResponse(['error' => 'date must be YYYY-MM-DD'], Http::STATUS_BAD_REQUEST);
+        } catch (\Throwable $e) {
+            $this->logger->error('[TeamHub][MyWorkController] getWorkplace failed', [
+                'exception' => $e, 'app' => Application::APP_ID,
+            ]);
+            return new JSONResponse(['error' => 'Failed to load the workplace'], Http::STATUS_INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    /**
+     * GET /api/v1/mywork/shifts?date=YYYY-MM-DD — v4.21.6, Today's Shifts widget.
+     *
+     * The viewer's published shifts today and tomorrow, and the open
+     * hand-over requests in their teams they could take over
+     * (`MyWorkShiftsService`). `available: false` when none of their teams
+     * has Shifts. Taking one over is the roster's own route.
+     */
+    #[NoAdminRequired]
+    public function getShifts(): JSONResponse {
+        $uid = $this->requireUser();
+        if ($uid instanceof JSONResponse) {
+            return $uid;
+        }
+        $gate = $this->licenseGate();
+        if ($gate !== null) {
+            return $gate;
+        }
+
+        try {
+            return new JSONResponse($this->shiftsService->today($uid, (string)$this->request->getParam('date', '')));
+        } catch (\InvalidArgumentException) {
+            return new JSONResponse(['error' => 'date must be YYYY-MM-DD'], Http::STATUS_BAD_REQUEST);
+        } catch (\Throwable $e) {
+            $this->logger->error('[TeamHub][MyWorkController] getShifts failed', [
+                'exception' => $e, 'app' => Application::APP_ID,
+            ]);
+            return new JSONResponse(['error' => 'Failed to load the shifts'], Http::STATUS_INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    /**
+     * GET /api/v1/mywork/today-layout — v4.21.6.
+     *
+     * The session user's own arrangement of the Today widgets, or
+     * `{layout: null}` when they never saved one (the browser draws its
+     * default). Licence-gated: Today is a licensed surface.
+     */
+    #[NoAdminRequired]
+    public function getTodayLayout(): JSONResponse {
+        $uid = $this->requireUser();
+        if ($uid instanceof JSONResponse) {
+            return $uid;
+        }
+        $gate = $this->licenseGate();
+        if ($gate !== null) {
+            return $gate;
+        }
+        return new JSONResponse(['layout' => $this->todayLayout->get($uid)]);
+    }
+
+    /**
+     * PUT /api/v1/mywork/today-layout — v4.21.6.
+     * Body: `{items: [{i, x, y, w, h}], hidden: [id]}`
+     *
+     * Stored for the session user only, cleaned by `TodayLayoutService`
+     * (unknown widgets, cells off the grid and duplicates are dropped).
+     * Answers what was stored. CSRF-checked.
+     */
+    #[NoAdminRequired]
+    public function saveTodayLayout(): JSONResponse {
+        $uid = $this->requireUser();
+        if ($uid instanceof JSONResponse) {
+            return $uid;
+        }
+        $gate = $this->licenseGate();
+        if ($gate !== null) {
+            return $gate;
+        }
+        $items  = $this->request->getParam('items');
+        $hidden = $this->request->getParam('hidden', []);
+        if (!is_array($items) || !is_array($hidden)) {
+            return new JSONResponse(['error' => 'items and hidden must be lists'], Http::STATUS_BAD_REQUEST);
+        }
+        return new JSONResponse(['layout' => $this->todayLayout->save($uid, ['items' => $items, 'hidden' => $hidden])]);
+    }
+
+    /**
+     * DELETE /api/v1/mywork/today-layout — v4.21.6. Back to the default.
+     */
+    #[NoAdminRequired]
+    public function resetTodayLayout(): JSONResponse {
+        $uid = $this->requireUser();
+        if ($uid instanceof JSONResponse) {
+            return $uid;
+        }
+        $gate = $this->licenseGate();
+        if ($gate !== null) {
+            return $gate;
+        }
+        $this->todayLayout->reset($uid);
+        return new JSONResponse(['layout' => null]);
     }
 
     /**

@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace OCA\TeamHub\Controller;
 
+use OCA\TeamHub\Attribute\RequiresLicence;
 use OCA\TeamHub\Exception\AccessDeniedException;
 use OCA\TeamHub\Exception\PresenceConflictException;
 use OCA\TeamHub\Service\PresenceHolidayService;
@@ -32,6 +33,7 @@ use Psr\Log\LoggerInterface;
  *   PresenceConflictException    → 409 (with affectedCount when present)
  *   anything else                → 500
  */
+#[RequiresLicence('People')]
 class PresenceAdminController extends Controller {
 
     public function __construct(

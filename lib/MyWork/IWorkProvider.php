@@ -53,6 +53,17 @@ namespace OCA\TeamHub\MyWork;
  * checking on its behalf, so the provider MUST establish for itself, in both
  * `fetchItems()` and `getItem()`, that the caller is entitled to what it
  * returns. `TeamExpiryAdminWorkProvider` is the reference implementation.
+ *
+ * ## Optional: personal rows (v4.21.10)
+ *
+ *     public function isPersonal(): bool;
+ *
+ * Returning true (while `isAvailable()`) lets this provider's rows **with no
+ * team** through MyWorkService's membership filter, for any viewer, unless the
+ * viewer narrowed to particular teams. The provider owes the guarantee that
+ * every such row is `$query->userId`'s own, in `fetchItems()` and `getItem()`.
+ * A row that names a team gets no exemption. `SetupTaskWorkProvider` is the
+ * reference implementation (DESIGN §2.298).
  */
 interface IWorkProvider {
 

@@ -1,7 +1,10 @@
 <template>
-    <div class="my-presence-panel">
+    <!-- v4.21.51 (DESIGN §2.314) — `my-workplace` is the anchor Today's
+         People card opens TeamHub settings at; it also works as
+         /settings/user/teamhub#my-workplace. -->
+    <div id="my-workplace" class="my-presence-panel">
         <div class="my-presence-panel__header">
-            <h2 class="my-presence-panel__title">{{ t('teamhub', 'My workplace') }}</h2>
+            <h2 ref="title" class="my-presence-panel__title" tabindex="-1">{{ t('teamhub', 'My workplace') }}</h2>
             <p class="my-presence-panel__desc">
                 {{ t('teamhub', 'Set where you normally work. Nextcloud manages your working hours and absences; workplace choices apply across all your teams.') }}
             </p>
@@ -282,6 +285,7 @@ import { buildTemplatePayload, isDefaultTemplate } from '../lib/presenceTemplate
 export default {
     name: 'MyPresencePanel',
     components: { NcButton, NcLoadingIcon, NcDialog, NcNoteCard, NcSelect, CheckIcon, AutosaveStatus, PresenceCell, PresenceCalendarView },
+    emits: ['loaded'],
     data() {
         return {
             ICON_BODY,
@@ -415,6 +419,9 @@ export default {
             } finally {
                 this.loading = false
             }
+            // v4.21.51 — the section is now its full height: a settings page
+            // opened at it can scroll it into place.
+            this.$nextTick(() => this.$emit('loaded'))
             this.loadSlots()
         },
 

@@ -348,6 +348,9 @@ export default createStore({
             sortBy: 'deadline',
             page: 1,
             scrollTop: 0,
+            // v4.21.21 — one-shot: the section My Work scrolls to when it
+            // next mounts (Today's Due tomorrow sends `upcoming`), then ''.
+            focusGroup: '',
             // v4.5.39 — keys of the sections the user has folded shut, in the
             // main column. A list of *collapsed* keys, not expanded ones, so
             // the default (empty) is a queue that arrives open. Replaces the
@@ -360,7 +363,8 @@ export default createStore({
             providers: [],
             loadedAt: 0,
             // v4.20.31 — the open tab (src/lib/myWorkTabs.js). In memory for
-            // the session, never written to preferences.
+            // the session, never written to preferences. v4.21.5 — To do
+            // again; the Today tab moved to the home screen.
             tab: 'todo',
         },
         loading: {
@@ -1068,6 +1072,8 @@ export default createStore({
         SET_MYWORK_SORT_BY(state, sortBy) { state.myWork.sortBy = sortBy },
         SET_MYWORK_PAGE(state, page) { state.myWork.page = page },
         SET_MYWORK_TAB(state, tab) { state.myWork.tab = tab },
+        // v4.21.21 — a section My Work scrolls to once, then clears.
+        SET_MYWORK_FOCUS_GROUP(state, key) { state.myWork.focusGroup = typeof key === 'string' ? key : '' },
         SET_MYWORK_SCROLL(state, top) { state.myWork.scrollTop = top },
         SET_MYWORK_COLLAPSED_GROUPS(state, keys) {
             state.myWork.collapsedGroups = Array.isArray(keys) ? keys.map(String) : []
@@ -1990,6 +1996,21 @@ export default createStore({
                 generateUrl(`/apps/teamhub/api/v1/teams/${teamId}/messages/${messageId}/unpin`)
             )
             commit('UNPIN_MESSAGE', data)
+        },
+
+        /**
+         * v4.21.24 — What's new opened: every team read at once, so Today's
+         * Unread messages count and the sidebar badges clear. Cleared here
+         * first; a failed write leaves the next 60-second poll to bring the
+         * numbers back.
+         */
+        async markAllTeamsSeen({ state, commit }) {
+            ;(state.teams || []).forEach(team => commit('MARK_TEAM_SEEN', team.id))
+            try {
+                await axios.post(generateUrl('/apps/teamhub/api/v1/messages/feed/seen'))
+            } catch (e) {
+                // Not worth a toast: the counts return on the next poll.
+            }
         },
 
         async markTeamSeen(_, teamId) {

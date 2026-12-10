@@ -95,6 +95,7 @@ class RoomAvailabilityService {
         private IUserManager $userManager,
         ICacheFactory $cacheFactory,
         private LoggerInterface $logger,
+        private LicensedFeatures $licensedFeatures,
     ) {
         try {
             $this->cache = $cacheFactory->createLocal(Application::APP_ID . '-rooms');
@@ -133,6 +134,13 @@ class RoomAvailabilityService {
             }
 
             $source = (string)($room['source'] ?? '');
+            // v4.21.9 — RoomVox is a licensed integration. Unlicensed, its
+            // rooms are left out of the catalogue, and with them out of every
+            // availability check and booking that reads it; rooms from
+            // Nextcloud's own room backend stay.
+            if ($source === 'roomvox' && !$this->licensedFeatures->areIntegrationsLicensed()) {
+                continue;
+            }
             $kind   = (string)($room['kind'] ?? 'room');
             $id     = (string)($room['id'] ?? '');
 

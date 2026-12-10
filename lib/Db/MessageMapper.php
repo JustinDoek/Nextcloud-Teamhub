@@ -225,10 +225,15 @@ class MessageMapper {
 
     /**
      * Create a new message.
+     *
+     * v4.21.11 — `$createdAt` (unix seconds) keeps the original date of a
+     * message the Microsoft 365 import brings in (`docs/m365-backup-sync.md`
+     * § 5.3); it sets `updated_at` too, since the import wrote nothing later.
+     * Null, or anything not positive, means now: every other caller.
      */
-    public function create(string $teamId, string $authorId, string $subject, string $message, string $priority = 'normal', string $messageType = 'normal', ?array $pollOptions = null, bool $isPublic = false, bool $isSystem = false): array {
+    public function create(string $teamId, string $authorId, string $subject, string $message, string $priority = 'normal', string $messageType = 'normal', ?array $pollOptions = null, bool $isPublic = false, bool $isSystem = false, ?int $createdAt = null): array {
         $qb = $this->db->getQueryBuilder();
-        $now = time();
+        $now = ($createdAt !== null && $createdAt > 0) ? $createdAt : time();
 
         $values = [
             'team_id'      => $qb->createNamedParameter($teamId),
@@ -274,19 +279,25 @@ class MessageMapper {
      * decision reaches a terminal state; that is the app re-rendering its
      * own text, not somebody editing a post, and labelling it "Edited by
      * Inge" would be a false statement about a record people rely on.
+     *
+     * v4.21.15 — `$editedAt` (unix seconds) is when the edit happened, for
+     * an edit the Microsoft 365 import brings in (`docs/m365-backup-sync.md`
+     * § 5.3): it stamps `edited_at` and `updated_at` instead of now. Null,
+     * or anything not positive, means now: every other caller.
      */
-    public function update(int $id, string $subject, string $message, ?string $editorId = null): array {
-        $qb = $this->db->getQueryBuilder();
+    public function update(int $id, string $subject, string $message, ?string $editorId = null, ?int $editedAt = null): array {
+        $qb   = $this->db->getQueryBuilder();
+        $when = ($editedAt !== null && $editedAt > 0) ? $editedAt : time();
 
         $qb->update('teamhub_messages')
             ->set('subject', $qb->createNamedParameter($subject))
             ->set('message', $qb->createNamedParameter($message))
-            ->set('updated_at', $qb->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
+            ->set('updated_at', $qb->createNamedParameter($when, IQueryBuilder::PARAM_INT))
             ->where($qb->expr()->eq('id', $qb->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
 
         if ($editorId !== null) {
             $qb->set('edited_by', $qb->createNamedParameter($editorId))
-               ->set('edited_at', $qb->createNamedParameter(time(), IQueryBuilder::PARAM_INT));
+               ->set('edited_at', $qb->createNamedParameter($when, IQueryBuilder::PARAM_INT));
         }
 
         $qb->executeStatement();
@@ -295,13 +306,27 @@ class MessageMapper {
     }
 
     /**
-     * Delete a message.
+     * Delete a message row, and only that row. What hangs off it goes through
+     * {@see \OCA\TeamHub\Service\MessagePurgeService::purgeDependents()}.
      */
     public function delete(int $id): void {
         $qb = $this->db->getQueryBuilder();
 
         $qb->delete('teamhub_messages')
             ->where($qb->expr()->eq('id', $qb->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
+
+        $qb->executeStatement();
+    }
+
+    /**
+     * Every vote on a poll message. `teamhub_poll_votes` has no mapper of its
+     * own; votes are written by `MessageService::votePoll()`.
+     */
+    public function deletePollVotesByMessageId(int $messageId): void {
+        $qb = $this->db->getQueryBuilder();
+
+        $qb->delete('teamhub_poll_votes')
+            ->where($qb->expr()->eq('message_id', $qb->createNamedParameter($messageId, IQueryBuilder::PARAM_INT)));
 
         $qb->executeStatement();
     }

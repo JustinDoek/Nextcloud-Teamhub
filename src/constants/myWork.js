@@ -455,7 +455,18 @@ export const OPEN_KIND = {
 	// v4.20.19 — the wrap-up dialog of a finished meeting, over the team.
 	// Mirror of OpenTarget::MEETING_WRAP_UP.
 	MEETING_WRAP_UP: 'meeting_wrap_up',
+	// v4.21.10 — a page outside any team (the setup tasks). Key: `page`, one
+	// of OPEN_PAGE. Mirror of OpenTarget::PAGE.
+	PAGE: 'page',
 	EXTERNAL: 'external',
+}
+
+/** The pages OPEN_KIND.PAGE may name. Mirror of OpenTarget::PAGES. */
+export const OPEN_PAGE = {
+	DOCS: 'docs',
+	ADMIN_SETTINGS: 'admin_settings',
+	PERSONAL_SETTINGS: 'personal_settings',
+	CREATE_TEAM: 'create_team',
 }
 
 /**
@@ -934,6 +945,9 @@ export const RESOURCE_TYPE_ICONS = {
 	// v4.13.17 — a membership recertification. People, with a check: the row
 	// asks somebody to confirm a list of people.
 	member_review: 'AccountCheckOutline',
+	// v4.21.10 — a setup task of a new installation. A rocket: getting
+	// started, which a plain checkbox (a team task) would not say.
+	setup_task: 'RocketLaunchOutline',
 }
 
 /** Same glyphs, keyed by provider, for the source chip. */
@@ -955,6 +969,8 @@ export const PROVIDER_ICONS = {
 	openproject: 'BriefcaseOutline',
 	// v4.10.1 — team spaces (Nextcloud 35), the second Administration source.
 	teamspace_admin: 'FolderAccountOutline',
+	// v4.21.10 — the setup tasks.
+	setup: 'RocketLaunchOutline',
 }
 
 export const FALLBACK_ICON = 'Puzzle'
@@ -973,6 +989,9 @@ export function resourceTypeLabel(type) {
 	case 'task':
 		// TRANSLATORS: the kind of thing a My Work row is — a task on a team calendar
 		return t('teamhub', 'Task')
+	case 'setup_task':
+		// TRANSLATORS: the kind of thing a My Work row is, a step in setting up a new TeamHub installation
+		return t('teamhub', 'Setup task')
 	case 'team_resource':
 		// TRANSLATORS: the kind of thing a My Work row is — an app resource connected to a team
 		return t('teamhub', 'Team resource')
@@ -1070,6 +1089,13 @@ export function statusLabel(status) {
 	case 'task_done':
 		// TRANSLATORS: My Work status filter option — a finished task
 		return t('teamhub', 'Completed tasks')
+	// v4.21.10 — the setup tasks of a new installation.
+	case 'setup_open':
+		// TRANSLATORS: My Work status filter option, a setup task not done yet
+		return t('teamhub', 'Setup to do')
+	case 'setup_done':
+		// TRANSLATORS: My Work status filter option, a setup task marked as done
+		return t('teamhub', 'Setup done')
 	// v4.10.1 — the team-space administrator source.
 	case 'shared_folder':
 		// TRANSLATORS: My Work status filter option — a team's files still sit in an old shared folder

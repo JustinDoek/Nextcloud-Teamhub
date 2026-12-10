@@ -15,6 +15,7 @@ use OCA\TeamHub\Db\TeamAppMapper;
 use OCA\TeamHub\Db\TeamAppPresenceMapper;
 use OCA\TeamHub\Db\TeamTemplateMapper;
 use OCA\TeamHub\Db\TeamTypeMapper;
+use OCA\TeamHub\Exception\AccessDeniedException;
 use OCP\App\IAppManager;
 use OCP\IUserManager;
 use OCP\IUserSession;
@@ -1504,6 +1505,86 @@ class TeamService {
             throw new \Exception('Only the team owner can delete a team.');
         }
 
+        // The caller when they are the owner — which is every delete that is
+        // not a parent admin reaching into a sub-team, and keeps that path
+        // exactly as it was. Otherwise the team's own owner, for the reason
+        // destroyActorFor() gives: a parent admin may hold no row on the
+        // sub-team they are entitled to delete, and Circles authorises the
+        // destroy against the initiator's rights on that circle.
+        $this->destroyTeamAndSubTeams(
+            $teamId,
+            $user,
+            $level >= 9 ? $user : $this->destroyActorFor($db, $teamId, $user),
+            $db,
+        );
+    }
+
+    /**
+     * Permanently delete a team **and its sub-teams** when nobody signed in
+     * owns it (v4.21.44): the end of a deletion grace period.
+     *
+     * {@see deleteTeam()} requires a signed-in owner, and until this version
+     * it was what every grace-period path called. `PendingDeletionJob` runs
+     * from cron with nobody signed in, so it failed with "User not
+     * authenticated" every night and no soft-deleted team was ever removed;
+     * an administrator's Force delete failed with "Only the team owner can
+     * delete a team", and `ArchiveService::purgePendingDeletion()` then
+     * marked the row completed anyway, which is what made a "deleted" team
+     * reappear. This acts as the team's own owner instead, the technique
+     * {@see destroyActorFor()} already uses for a cascading parent admin.
+     *
+     * **No authorisation of its own.** The callers are where the gate is:
+     * `PendingDeletionJob` (a due pending-deletion row) and `ArchiveService`'s
+     * admin paths (Nextcloud administrator, checked by their controller).
+     * Do not give this method a route.
+     *
+     * A circle that is already gone is not an error: there is nothing left to
+     * destroy, and the caller can close its row.
+     *
+     * @return string[] the ids of the sub-teams destroyed with it, so the
+     *                  caller can close their pending-deletion rows too
+     * @throws \RuntimeException when the team has no owner to act as
+     */
+    public function purgeTeamAsSystem(string $teamId): array {
+        $db = $this->container->get(\OCP\IDBConnection::class);
+
+        if (!$this->circleExists($db, $teamId)) {
+            return [];
+        }
+        if (!$this->teamRegistry->isTeamHubTeam($teamId)) {
+            throw new \RuntimeException('Not a TeamHub team, so TeamHub does not delete it.');
+        }
+
+        $owner = $this->findOwner($db, $teamId);
+        if ($owner === null) {
+            // An ownerless team is Maintenance's business (destroyActorFor()
+            // says the same): assigning an owner there makes this work.
+            throw new \RuntimeException('The team has no owner to delete it on behalf of. Assign an owner in Maintenance, then delete it again.');
+        }
+
+        return $this->destroyTeamAndSubTeams($teamId, $owner, $owner, $db);
+    }
+
+    /**
+     * Destroy a team's sub-teams, then the team, then its link rows: the body
+     * {@see deleteTeam()} and {@see purgeTeamAsSystem()} share, so the
+     * §2.179 cascade has one place to live whoever started the delete.
+     *
+     * @param \OCP\IUser $actor           accountable for every destroy (audit,
+     *                                    Collectives); destroyTeamInternal()
+     * @param \OCP\IUser $destroyAsParent who Circles acts as for the team
+     *                                    itself; each child resolves its own
+     * @return string[] the sub-team ids that were destroyed
+     */
+    private function destroyTeamAndSubTeams(
+        string $teamId,
+        \OCP\IUser $actor,
+        \OCP\IUser $destroyAsParent,
+        \OCP\IDBConnection $db,
+    ): array {
+        $user      = $actor;
+        $destroyed = [];
+
         // ── Step 0: the sub-teams this team governs (v4.12.5) ────────────────
         //
         // Children first, and **abort the whole delete when one of them
@@ -1515,7 +1596,7 @@ class TeamService {
         // state an administrator can look at and retry.
         //
         // {@see destroyTeamInternal()} rather than a recursive `deleteTeam()`:
-        // the authority for a child is the parent's, proven immediately above,
+        // the authority for a child is the parent's, proven by the caller,
         // and re-checking it per child would refuse exactly the case this
         // exists for — an admin of the parent who is not the child's owner.
         // Depth is one, so there is no recursion to guard against.
@@ -1524,6 +1605,7 @@ class TeamService {
             try {
                 $this->destroyTeamInternal($childId, $user, $this->destroyActorFor($db, $childId, $user), $db);
                 $this->subTeams->delete($childId);
+                $destroyed[] = $childId;
             } catch (\Throwable $e) {
                 $this->logger->error('[TeamHub][TeamService] deleteTeam: a sub-team could not be destroyed; the team was left in place', [
                     'teamId'    => $teamId,
@@ -1538,18 +1620,7 @@ class TeamService {
             }
         }
 
-        // The caller when they are the owner — which is every delete that is
-        // not a parent admin reaching into a sub-team, and keeps that path
-        // exactly as it was. Otherwise the team's own owner, for the reason
-        // destroyActorFor() gives: a parent admin may hold no row on the
-        // sub-team they are entitled to delete, and Circles authorises the
-        // destroy against the initiator's rights on that circle.
-        $this->destroyTeamInternal(
-            $teamId,
-            $user,
-            $level >= 9 ? $user : $this->destroyActorFor($db, $teamId, $user),
-            $db,
-        );
+        $this->destroyTeamInternal($teamId, $user, $destroyAsParent, $db);
 
         // The link rows, after the circle is gone: this team's own (it may be
         // a sub-team itself) and any child row a failed unlink left behind.
@@ -1560,6 +1631,49 @@ class TeamService {
             $this->subTeams->deleteByParent($teamId);
         } catch (\Throwable $e) {
             $this->logger->warning('[TeamHub][TeamService] deleteTeam: sub-team link rows not cleaned up', [
+                'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
+            ]);
+        }
+
+        return $destroyed;
+    }
+
+    /** Does a circle with this id exist at all? */
+    private function circleExists(\OCP\IDBConnection $db, string $teamId): bool {
+        $qb  = $db->getQueryBuilder();
+        $res = $qb->select('unique_id')
+            ->from('circles_circle')
+            ->where($qb->expr()->eq('unique_id', $qb->createNamedParameter($teamId)))
+            ->setMaxResults(1)
+            ->executeQuery();
+        $found = $res->fetchOne();
+        $res->closeCursor();
+        return $found !== false && $found !== null;
+    }
+
+    /**
+     * Delete a sub-team on behalf of a Nextcloud administrator who is in
+     * neither it nor its parent (v4.21.14): the Microsoft 365 import removing
+     * a channel that is gone (`docs/m365-backup-sync.md` § 5.2). The same
+     * destroy as {@see deleteTeam()}, acting as the sub-team's own owner.
+     * Refuses anything that is not a sub-team: a top-level team is never
+     * deleted by the import (decision 8).
+     */
+    public function adminDeleteSubTeam(string $teamId): void {
+        $user = $this->userSession->getUser();
+        if (!$user) {
+            throw new \Exception('User not authenticated');
+        }
+        $this->requireNcAdminForTeamWrite($user->getUID());
+        if ($this->subTeams->parentOf($teamId) === null) {
+            throw new \InvalidArgumentException('Only a sub-team can be deleted this way.');
+        }
+        $db = $this->container->get(\OCP\IDBConnection::class);
+        $this->destroyTeamInternal($teamId, $user, $this->destroyActorFor($db, $teamId, $user), $db);
+        try {
+            $this->subTeams->delete($teamId);
+        } catch (\Throwable $e) {
+            $this->logger->warning('[TeamHub][TeamService] adminDeleteSubTeam: link row not cleaned up', [
                 'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
             ]);
         }
@@ -1596,6 +1710,11 @@ class TeamService {
      * outcome rather than something to paper over.
      */
     private function destroyActorFor(\OCP\IDBConnection $db, string $teamId, \OCP\IUser $fallback): \OCP\IUser {
+        return $this->findOwner($db, $teamId) ?? $fallback;
+    }
+
+    /** The team's owner (level 9, a local user), or null when it has none. */
+    private function findOwner(\OCP\IDBConnection $db, string $teamId): ?\OCP\IUser {
         $qb  = $db->getQueryBuilder();
         $res = $qb->select('user_id')
             ->from('circles_member')
@@ -1608,9 +1727,9 @@ class TeamService {
         $uid = $res->fetchOne();
         $res->closeCursor();
         if ($uid === false || $uid === null || (string)$uid === '') {
-            return $fallback;
+            return null;
         }
-        return $this->userManager->get((string)$uid) ?? $fallback;
+        return $this->userManager->get((string)$uid);
     }
 
     /**
@@ -1620,8 +1739,9 @@ class TeamService {
      * v4.12.5 so the sub-team cascade can reach it: a child is destroyed on
      * the authority already proven for its parent, and running the owner check
      * again per child would refuse the one case the cascade exists for.
-     * `deleteTeam()` is the only caller and it is where the gate lives — keep
-     * it that way, and in particular do not give this method a route.
+     * `deleteTeam()` and, since v4.21.14, `adminDeleteSubTeam()` are the only
+     * callers, and each is where its gate lives — keep it that way, and in
+     * particular do not give this method a route.
      *
      * @param \OCP\IUser $actor     who is accountable: the audit line, the
      *                              Collectives cascade and the service-team
@@ -1930,12 +2050,30 @@ class TeamService {
      * here, because no name may ever be written without it.
      */
     public function renameTeam(string $teamId, string $name): void {
+        $this->renameTeamAs($teamId, $name, false);
+    }
+
+    /**
+     * v4.21.13 — the same rename for a Nextcloud administrator who is not a
+     * member of the team: the Microsoft 365 import (`docs/m365-backup-sync.md`
+     * decision 12). Gated on the administrator instead of the team level.
+     * The caller still owns the uniqueness rule, as for `renameTeam()`.
+     */
+    public function adminRenameTeam(string $teamId, string $name): void {
+        $this->renameTeamAs($teamId, $name, true);
+    }
+
+    private function renameTeamAs(string $teamId, string $name, bool $asNcAdmin): void {
 
         $user = $this->userSession->getUser();
         if (!$user) {
             throw new \Exception('User not authenticated');
         }
-        $this->memberService->requireAdminLevel($teamId);
+        if ($asNcAdmin) {
+            $this->requireNcAdminForTeamWrite($user->getUID());
+        } else {
+            $this->memberService->requireAdminLevel($teamId);
+        }
         $this->assertValidTeamName($name);
 
         $trimmed = trim($name);
@@ -2000,6 +2138,25 @@ class TeamService {
      * since some Circles versions do not expose updateCircle().
      */
     public function updateTeamDescription(string $teamId, string $description): void {
+        $this->updateTeamDescriptionAs($teamId, $description, false);
+    }
+
+    /**
+     * v4.21.13 — the same update for a Nextcloud administrator who is not a
+     * member of the team (the Microsoft 365 import, decision 12).
+     */
+    public function adminUpdateTeamDescription(string $teamId, string $description): void {
+        $this->updateTeamDescriptionAs($teamId, $description, true);
+    }
+
+    /** Refuses anybody who is not a Nextcloud administrator. */
+    private function requireNcAdminForTeamWrite(string $uid): void {
+        if (!$this->container->get(\OCP\IGroupManager::class)->isAdmin($uid)) {
+            throw new AccessDeniedException('Nextcloud administrator privilege required');
+        }
+    }
+
+    private function updateTeamDescriptionAs(string $teamId, string $description, bool $asNcAdmin): void {
 
         $user = $this->userSession->getUser();
         if (!$user) {
@@ -2017,7 +2174,11 @@ class TeamService {
         // row — DESIGN §2.182. It mattered because a sub-team's description is
         // set at creation and a parent admin who did not create it has no row
         // at all, so the description was frozen for everyone but its author.
-        $this->memberService->requireModeratorLevel($teamId);
+        if ($asNcAdmin) {
+            $this->requireNcAdminForTeamWrite($user->getUID());
+        } else {
+            $this->memberService->requireModeratorLevel($teamId);
+        }
 
         // Capture old description for the audit diff. Best-effort — falls back to ''.
         $oldDescription = '';
@@ -2660,6 +2821,9 @@ class TeamService {
             // key keep their stored value (getAppValue only uses the default
             // when the key is unset).
             'presenceModuleEnabled'  => $config->getAppValue(Application::APP_ID, 'presence_module_enabled', '1') === '1',
+            // v4.21.13 — "Microsoft 365 manages imported teams", default OFF
+            // (docs/m365-backup-sync.md § 5.4). Key in M365TeamLock.
+            'm365ManagesTeams'       => $config->getAppValue(Application::APP_ID, \OCA\TeamHub\Service\Sync\M365TeamLock::CONFIG_KEY, '0') === '1',
             // Decisions module — default ON (v3.75.4). Same rationale as above.
             'decisionsModuleEnabled' => $config->getAppValue(Application::APP_ID, 'decisions_module_enabled', '1') === '1',
             // OpenProject module — default OFF (v4.9.16): useless without an
@@ -3056,6 +3220,13 @@ class TeamService {
             );
 
             $config->setAppValue(Application::APP_ID, 'createTeamGroup', implode(',', $gids));
+        }
+        if (array_key_exists('m365ManagesTeams', $settings)) {
+            $config->setAppValue(
+                Application::APP_ID,
+                \OCA\TeamHub\Service\Sync\M365TeamLock::CONFIG_KEY,
+                filter_var($settings['m365ManagesTeams'], FILTER_VALIDATE_BOOLEAN) ? '1' : '0'
+            );
         }
         if (isset($settings['presenceModuleEnabled'])) {
             $config->setAppValue(

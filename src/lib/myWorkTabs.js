@@ -19,6 +19,9 @@
  */
 
 export const MY_WORK_TAB = Object.freeze({
+    // The default tab. v4.21.2 put a Today tab before it; v4.21.5 moved
+    // Today to the home screen (DESIGN §2.294), so `?mywork=today` from those
+    // releases lands here.
     TODO: 'todo',
     WAITING: 'waiting',
     COMPLETED: 'completed',
@@ -31,15 +34,19 @@ export const MY_WORK_TABS = Object.freeze([MY_WORK_TAB.TODO, MY_WORK_TAB.WAITING
  * The categories each tab shows. `today` is in To do although nothing assigns
  * it any more: the server derives the Today group from Action required and
  * Upcoming, and a provider that still sets it directly must not vanish.
+ * The home screen's Today overview reads To do's categories too
+ * (`categoriesParam(MY_WORK_TAB.TODO)` in MyWorkToday).
  */
+const TODO_CATEGORIES = Object.freeze(['action_required', 'today', 'upcoming'])
 export const TAB_CATEGORIES = Object.freeze({
-    [MY_WORK_TAB.TODO]: Object.freeze(['action_required', 'today', 'upcoming']),
+    [MY_WORK_TAB.TODO]: TODO_CATEGORIES,
     [MY_WORK_TAB.WAITING]: Object.freeze(['waiting_for_others']),
     [MY_WORK_TAB.COMPLETED]: Object.freeze(['completed']),
 })
 
 /**
- * A tab key, or To do for anything else (an old link, a typo).
+ * A tab key, or To do for anything else (an old link, a typo, the retired
+ * `today` tab of 4.21.2 to 4.21.4).
  *
  * @param {unknown} value
  * @return {string}

@@ -3,6 +3,8 @@ declare(strict_types=1);
 
 namespace OCA\TeamHub\Controller;
 
+use OCA\TeamHub\Attribute\RequiresLicence;
+use OCA\TeamHub\Attribute\LicenceFree;
 use OCA\TeamHub\Exception\AccessDeniedException;
 use OCA\TeamHub\Service\DecisionCategoryService;
 use OCA\TeamHub\Service\DecisionExternalLinkService;
@@ -52,6 +54,7 @@ use Psr\Log\LoggerInterface;
  * because both mean "this resource is not accessible from your scope" — the
  * frontend treats them the same way (route the user back to the team home).
  */
+#[RequiresLicence('Decisions')]
 class DecisionController extends Controller {
     use ExceptionResponseTrait;
 
@@ -79,6 +82,7 @@ class DecisionController extends Controller {
     // Config — Session A endpoints
     // =========================================================================
 
+    #[LicenceFree]
     #[NoAdminRequired]
     #[NoCSRFRequired]
     public function getConfig(string $teamId): JSONResponse {

@@ -489,4 +489,33 @@ class TeamImportMapper {
             'payload' => $payload,
         ];
     }
+
+    /**
+     * v4.21.13 — did a bulk import create this team from a row of this name?
+     * The Microsoft 365 import links a team it has no ledger row for only
+     * when this is true (`docs/m365-backup-sync.md` § 4), so a team somebody
+     * made by hand under the same name is never taken over.
+     *
+     * Bounded by what `TeamImportJob` keeps: runs and their rows are pruned
+     * 30 days after they end, and an administrator can clear the history.
+     */
+    public function wasCreatedByImport(string $teamId, string $name): bool {
+        $qb = $this->db->getQueryBuilder();
+        $qb->select('payload')
+            ->from('teamhub_team_import_rows')
+            ->where($qb->expr()->eq('team_id', $qb->createNamedParameter($teamId)))
+            ->andWhere($qb->expr()->eq('status', $qb->createNamedParameter('created')));
+        $result = $qb->executeQuery();
+        $wanted = mb_strtolower(trim($name));
+        $found  = false;
+        while ($row = $result->fetch()) {
+            $payload = json_decode((string)($row['payload'] ?? ''), true);
+            if (is_array($payload) && mb_strtolower(trim((string)($payload['name'] ?? ''))) === $wanted) {
+                $found = true;
+                break;
+            }
+        }
+        $result->closeCursor();
+        return $found;
+    }
 }

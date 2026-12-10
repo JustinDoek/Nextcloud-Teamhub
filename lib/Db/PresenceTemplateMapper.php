@@ -22,6 +22,29 @@ class PresenceTemplateMapper extends QBMapper {
     }
 
     /**
+     * v4.21.3 — which of these users have at least one template row. The
+     * batch form of `findByUser() !== []`, for PresenceDefaultService.
+     *
+     * @param string[] $userIds
+     * @return string[]
+     */
+    public function findUserIdsWithRows(array $userIds): array {
+        $out = [];
+        foreach (array_chunk(array_values(array_unique($userIds)), 500) as $chunk) {
+            $qb = $this->db->getQueryBuilder();
+            $qb->selectDistinct('user_id')
+                ->from($this->getTableName())
+                ->where($qb->expr()->in('user_id', $qb->createNamedParameter($chunk, IQueryBuilder::PARAM_STR_ARRAY)));
+            $res = $qb->executeQuery();
+            while ($row = $res->fetch()) {
+                $out[] = (string)$row['user_id'];
+            }
+            $res->closeCursor();
+        }
+        return $out;
+    }
+
+    /**
      * Return all 14 template rows for a user (or fewer if not all cells set).
      * Ordered by day_of_week then half_day for predictable iteration.
      *

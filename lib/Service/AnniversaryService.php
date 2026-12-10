@@ -27,6 +27,8 @@ class AnniversaryService {
         private TeamService $teams,
         private TeamTypeService $types,
         private PresenceTeamService $presenceTeams,
+        // v4.21.9 — People and Decisions are licensed (docs/licensing-model-2026-12.md).
+        private \OCA\TeamHub\Service\LicensedFeatures $licensedFeatures,
     ) {}
 
     /** @return array{celebrations:list<array{teamId:string,teamName:string,displayName:string,years:int}>} */
@@ -102,7 +104,7 @@ class AnniversaryService {
 
     private function enabledForDepartment(string $teamId): bool {
         return $this->types->getType($teamId) === 'department'
-            && $this->config->getAppValue(Application::APP_ID, 'presence_module_enabled', '1') === '1'
+            && $this->licensedFeatures->isPresenceAvailable()
             && $this->presenceTeams->getConfig($teamId)['presence_enabled']
             && $this->config->getAppValue(Application::APP_ID, 'people_anniversary_enabled_' . $teamId, '1') === '1';
     }

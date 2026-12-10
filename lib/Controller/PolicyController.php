@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace OCA\TeamHub\Controller;
 
+use OCA\TeamHub\Attribute\RequiresLicence;
 use OCA\TeamHub\Service\PolicyApplyService;
 use OCA\TeamHub\Service\PolicyPropagationService;
 use OCA\TeamHub\Service\PolicyService;
@@ -149,6 +150,7 @@ class PolicyController extends Controller {
      *
      * @param array<string,mixed> $values
      */
+    #[RequiresLicence('Templates and policy profiles')]
     #[AuthorizedAdminSetting(settings: \OCA\TeamHub\Settings\AdminSettings::class)]
     public function createProfile(
         string  $profileKey = '',
@@ -178,6 +180,7 @@ class PolicyController extends Controller {
      *
      * @param array<string,mixed>|null $values
      */
+    #[RequiresLicence('Templates and policy profiles')]
     #[AuthorizedAdminSetting(settings: \OCA\TeamHub\Settings\AdminSettings::class)]
     public function updateProfile(
         string  $profileKey,
@@ -198,6 +201,7 @@ class PolicyController extends Controller {
     }
 
     /** DELETE /api/v1/admin/policy/profiles/{profileKey} */
+    #[RequiresLicence('Templates and policy profiles')]
     #[AuthorizedAdminSetting(settings: \OCA\TeamHub\Settings\AdminSettings::class)]
     public function destroyProfile(string $profileKey): JSONResponse {
         try {
@@ -250,6 +254,7 @@ class PolicyController extends Controller {
      * tell a first rollout from a remediation (§8.1). It is not a different
      * operation and does not relax anything.
      */
+    #[RequiresLicence('Templates and policy profiles')]
     #[AuthorizedAdminSetting(settings: \OCA\TeamHub\Settings\AdminSettings::class)]
     public function applyProfile(string $teamId, string $profileKey = '', bool $reapply = false): JSONResponse {
         try {
@@ -268,6 +273,7 @@ class PolicyController extends Controller {
      * Back to unclassified. **Writes no team setting** — the team keeps whatever
      * values it has and stops being compared (§4.3, last paragraph).
      */
+    #[RequiresLicence('Templates and policy profiles')]
     #[AuthorizedAdminSetting(settings: \OCA\TeamHub\Settings\AdminSettings::class)]
     public function clearProfile(string $teamId): JSONResponse {
         try {
@@ -371,6 +377,7 @@ class PolicyController extends Controller {
      * @param list<string> $apps
      * @param list<string> $modules
      */
+    #[RequiresLicence('Templates and policy profiles')]
     #[AuthorizedAdminSetting(settings: \OCA\TeamHub\Settings\AdminSettings::class)]
     public function createTemplate(
         string  $templateKey = '',
@@ -405,6 +412,7 @@ class PolicyController extends Controller {
      * from the template keep everything they were created with; the response
      * carries how many there are so the panel can say so.
      */
+    #[RequiresLicence('Templates and policy profiles')]
     #[AuthorizedAdminSetting(settings: \OCA\TeamHub\Settings\AdminSettings::class)]
     public function destroyTemplate(string $templateKey): JSONResponse {
         try {
@@ -416,6 +424,7 @@ class PolicyController extends Controller {
         }
     }
 
+    #[RequiresLicence('Templates and policy profiles')]
     #[AuthorizedAdminSetting(settings: \OCA\TeamHub\Settings\AdminSettings::class)]
     public function updateTemplate(
         string  $templateKey,
@@ -481,6 +490,7 @@ class PolicyController extends Controller {
      *
      * @param list<string> $teamIds
      */
+    #[RequiresLicence('Templates and policy profiles')]
     #[AuthorizedAdminSetting(settings: \OCA\TeamHub\Settings\AdminSettings::class)]
     public function propagateProfile(string $profileKey, array $teamIds = []): JSONResponse {
         try {
@@ -504,6 +514,7 @@ class PolicyController extends Controller {
      *
      * @param list<string> $teamIds
      */
+    #[RequiresLicence('Templates and policy profiles')]
     #[AuthorizedAdminSetting(settings: \OCA\TeamHub\Settings\AdminSettings::class)]
     public function propagateTemplate(string $templateKey, array $teamIds = []): JSONResponse {
         try {

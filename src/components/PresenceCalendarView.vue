@@ -95,6 +95,7 @@ import { translate as t } from '@nextcloud/l10n'
 import { todayIso, formatIsoDate, shiftIsoDate } from '../lib/localDate.js'
 import LockIcon from 'vue-material-design-icons/Lock.vue'
 import { ICON_INLINE } from '../constants/uiTokens.js'
+import { presenceFill } from '../lib/presenceColor.js'
 
 /**
  * Two-month calendar showing materialised presence slots.
@@ -211,8 +212,8 @@ export default {
 
         slotStyle(iso, half) {
             const s = this.slotFor(iso, half)
-            if (!s || !s.presence_type_color) return {}
-            return { backgroundColor: s.presence_type_color }
+            // v4.21.47 — a tint of the type colour, not the colour itself (DESIGN §2.310).
+            return presenceFill(s?.presence_type_color)
         },
 
         slotTitle(iso, half, halfLabel) {

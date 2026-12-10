@@ -265,6 +265,37 @@ class MessageController extends Controller {
         }
     }
 
+    /**
+     * POST /api/v1/messages/feed/seen — v4.21.24.
+     *
+     * Opening What's new marks every team of the caller seen, which clears
+     * Today's Unread messages count and the sidebar badges (Justin,
+     * 2026-12-08). Licensed like the feed. Writes only the caller's own
+     * last-seen rows, for teams they are in. CSRF-checked: it writes.
+     */
+    #[NoAdminRequired]
+    public function markFeedSeen(): JSONResponse {
+        try {
+            $level = $this->licenseService->getEnforcementLevel();
+            if ($level !== 'none' && $level !== 'grace') {
+                return new JSONResponse([
+                    'error'            => "What’s new requires an active TeamHub license.",
+                    'licenseGate'      => true,
+                    'enforcementLevel' => $level,
+                ], Http::STATUS_FORBIDDEN);
+            }
+            if ($this->userSession->getUser() === null) {
+                return new JSONResponse(['error' => 'Not authenticated'], Http::STATUS_UNAUTHORIZED);
+            }
+            return new JSONResponse(['teams' => $this->messageService->markAllTeamsSeen()]);
+        } catch (\Throwable $e) {
+            $this->logger->error('[TeamHub][MessageController] markFeedSeen failed', [
+                'exception' => $e, 'app' => Application::APP_ID,
+            ]);
+            return new JSONResponse(['error' => 'Failed to mark the feed seen'], Http::STATUS_INTERNAL_SERVER_ERROR);
+        }
+    }
+
     private function parseBoolParam(string $name, bool $default): bool {
         $raw = $this->request->getParam($name, null);
         if ($raw === null) return $default;

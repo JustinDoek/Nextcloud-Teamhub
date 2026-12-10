@@ -34,6 +34,7 @@ class DecisionReviewJob extends TimedJob {
         ITimeFactory                           $time,
         private readonly DecisionReviewService $reviews,
         private readonly LoggerInterface       $logger,
+        private readonly \OCA\TeamHub\Service\LicensedFeatures $licensedFeatures,
     ) {
         parent::__construct($time);
         $this->setInterval(24 * 60 * 60);
@@ -42,6 +43,11 @@ class DecisionReviewJob extends TimedJob {
     }
 
     protected function run(mixed $argument): void {
+        // v4.21.9 — Decisions is licensed: no review notices for a module
+        // nobody can open. Due reviews are found again once a key is in.
+        if (!$this->licensedFeatures->isDecisionsAvailable()) {
+            return;
+        }
         try {
             $result = $this->reviews->sweepDueReviews();
             if ($result['scanned'] > 0 || $result['errors'] > 0) {

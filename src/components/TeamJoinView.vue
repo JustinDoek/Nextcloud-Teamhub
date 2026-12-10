@@ -59,6 +59,16 @@
                     <p>{{ t('teamhub', 'Accept the invitation to become a member of {team}.', { team: team.name }) }}</p>
                 </NcNoteCard>
 
+                <!-- v4.21.13 — Microsoft 365 manages this team's membership
+                     (docs/m365-backup-sync.md § 5.4). The server reports it
+                     as closed; this names where to ask instead. -->
+                <NcNoteCard
+                    v-else-if="isClosed && team.m365Managed"
+                    type="info"
+                    :heading="t('teamhub', 'Membership is managed in Microsoft 365')">
+                    <p>{{ t('teamhub', 'You cannot join {team} in TeamHub. Ask your administrator to add you in Microsoft 365.', { team: team.name }) }}</p>
+                </NcNoteCard>
+
                 <NcNoteCard
                     v-else-if="isClosed"
                     type="info"

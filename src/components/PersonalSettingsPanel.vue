@@ -63,6 +63,31 @@
             </p>
         </section>
 
+        <!-- v4.21.48 (DESIGN §2.311) — the 07:00 briefing in the bell.
+             Only on a licensed instance: Today, which it links to and
+             whose numbers it carries, is licensed, so elsewhere nothing is
+             ever sent and the switch would do nothing. -->
+        <section v-if="briefingAvailable" class="th-personal__section">
+            <h2 class="th-personal__title">{{ t('teamhub', 'Morning briefing') }}</h2>
+            <p class="th-personal__desc">
+                {{ t('teamhub', 'At 7:00 in your timezone, a notification says how many items need your action, how many are due today and how many messages are unread, with a link to Today. Nothing is sent when there is nothing to report or on a day you do not work.') }}
+            </p>
+
+            <NcCheckboxRadioSwitch
+                :model-value="morningBriefing"
+                :disabled="!briefingPrefLoaded || briefingSaving"
+                type="switch"
+                @update:model-value="onBriefingToggle">
+                {{ t('teamhub', 'Send me a morning briefing') }}
+            </NcCheckboxRadioSwitch>
+
+            <AutosaveStatus
+                :saving="briefingSaving"
+                :saved="briefingSaved"
+                :error="briefingSaveError"
+                @retry="onBriefingToggle(!morningBriefing)" />
+        </section>
+
         <!-- v4.13.5 — the viewer's own OpenProject account. Hidden entirely
              unless an administrator has configured a connection: a member
              on an instance with no OpenProject has no use for a section
@@ -120,7 +145,7 @@
         <!-- People contains the former Presence schedules and the new optional collaboration profile. -->
         <template v-if="presenceModuleEnabled">
             <PeopleProfilePanel />
-            <MyPresencePanel />
+            <MyPresencePanel ref="workplace" @loaded="onWorkplaceLoaded" />
             <!-- v4.13.71 — when this person can be put on a shift. Shown with
                  the People module rather than behind the Shifts licence: it is
                  a statement about their own week, it costs nothing to keep,
@@ -157,6 +182,15 @@ export default {
             type: Boolean,
             default: true,
         },
+        /**
+         * v4.21.51 (DESIGN §2.314) — a section to open at: `my-workplace`
+         * (Today's People card). Without it, `#my-workplace` in the URL does
+         * the same on the Nextcloud settings page.
+         */
+        focusSection: {
+            type: String,
+            default: null,
+        },
     },
     data() {
         return {
@@ -177,6 +211,15 @@ export default {
             busySaved: false,
             busySaveError: '',
             busySavedTimer: null,
+            // v4.21.48 — the morning briefing. Default on, as on the server;
+            // shown once the licence answered, enabled once the GET did.
+            briefingAvailable: false,
+            morningBriefing: true,
+            briefingPrefLoaded: false,
+            briefingSaving: false,
+            briefingSaved: false,
+            briefingSaveError: '',
+            briefingSavedTimer: null,
             // v4.13.5 — the viewer's own OpenProject connection.
             opConn: {
                 configured: false,
@@ -220,19 +263,61 @@ export default {
             return this.opConn.configured || this.opViaIntegrationApp
         },
     },
+    watch: {
+        /** The dialog stays mounted between opens: a new request scrolls again. */
+        focusSection(section) {
+            if (section) {
+                this.focusOnSection()
+            }
+        },
+    },
     mounted() {
+        this.focusOnSection()
         this.loadBusyPreference()
+        this.loadBriefingAvailability()
         this.loadOpenProjectConnection()
         this.readOpenProjectCallbackResult()
     },
     beforeUnmount() {
         clearTimeout(this.savedTimer)
         clearTimeout(this.busySavedTimer)
+        clearTimeout(this.briefingSavedTimer)
     },
     methods: {
         t,
         n,
         integrationAppSettingsUrl,
+
+        /** The section asked for, by prop or by URL hash; only ones we know. */
+        requestedSection() {
+            const wanted = this.focusSection || (window.location.hash || '').slice(1)
+            return wanted === 'my-workplace' && this.presenceModuleEnabled ? wanted : null
+        },
+
+        /**
+         * Scroll the requested section to the top and move focus to its
+         * heading, so a keyboard or screen-reader user lands there too. Run
+         * at once and again when the workplace panel has loaded, because the
+         * panel only reaches its full height then.
+         */
+        focusOnSection() {
+            if (!this.requestedSection()) {
+                return
+            }
+            this.$nextTick(() => {
+                const panel = this.$refs.workplace
+                const el = panel?.$el
+                if (!el || typeof el.scrollIntoView !== 'function') {
+                    return
+                }
+                el.scrollIntoView({ block: 'start' })
+                panel.$refs?.title?.focus?.({ preventScroll: true })
+            })
+        },
+
+        onWorkplaceLoaded() {
+            this.focusOnSection()
+        },
 
         async onToggle(value) {
             const previous = this.gettingStartedHint
@@ -256,6 +341,40 @@ export default {
             }
         },
 
+        // ── Morning briefing (v4.21.48) ──────────────────────────────────
+
+        /** Licensed as App decides it: `none` or `grace`; an unknown answer is not. */
+        async loadBriefingAvailability() {
+            try {
+                const { data } = await axios.get(generateUrl('/apps/teamhub/api/v1/license/entitlements'))
+                const level = data?.enforcementLevel
+                this.briefingAvailable = level === 'none' || level === 'grace'
+            } catch (error) {
+                this.briefingAvailable = false
+            }
+        },
+
+        async onBriefingToggle(value) {
+            const previous = this.morningBriefing
+            this.morningBriefing = value
+            this.briefingSaving = true
+            this.briefingSaved = false
+            this.briefingSaveError = ''
+            try {
+                await axios.put(generateUrl('/apps/teamhub/api/v1/preferences'), {
+                    morningBriefing: value,
+                })
+                this.briefingSaved = true
+                clearTimeout(this.briefingSavedTimer)
+                this.briefingSavedTimer = setTimeout(() => { this.briefingSaved = false }, 2000)
+            } catch (error) {
+                this.morningBriefing = previous
+                this.briefingSaveError = t('teamhub', 'Could not save the setting. Try again.')
+            } finally {
+                this.briefingSaving = false
+            }
+        },
+
         // ── Busy times on team calendars (v4.20.15) ──────────────────────
 
         async loadBusyPreference() {
@@ -263,6 +382,9 @@ export default {
                 const { data } = await axios.get(generateUrl('/apps/teamhub/api/v1/preferences'))
                 this.showBusy = data?.showBusyOnTeamCalendars !== false
                 this.busyPrefLoaded = true
+                // v4.21.48 — the same answer carries the briefing switch.
+                this.morningBriefing = data?.morningBriefing !== false
+                this.briefingPrefLoaded = true
             } catch (error) {
                 // Left disabled: a switch whose position is a guess must not
                 // be the one somebody flips.

@@ -18,7 +18,12 @@ use Psr\Log\LoggerInterface;
  * Two independent checks per tick:
  *
  * 1. Expiry approaching
- *    - Trial licenses: fire 7 days before paid_until (== exp for trials).
+ *    - Trial licenses, two notices (v4.21.9, docs/licensing-model-2026-12.md):
+ *        14 days before paid_until (week four of six): two weeks left, and
+ *           what the free product keeps (`license_trial_two_weeks`);
+ *         7 days before (week five): contact sales to keep the full product
+ *           (`license_expiring_trial`).
+ *      Only the more urgent one fires when a tick finds both due.
  *    - Paid  licenses: fire 14 days before paid_until (the moment the
  *                      customer's entitlement ends; grace still runs after).
  *
@@ -56,6 +61,12 @@ class LicenseExpiryNotificationJob extends TimedJob {
 
     /** Days before paid_until at which we fire for trial licenses. */
     private const TRIAL_DAYS_THRESHOLD = 7;
+
+    /** v4.21.9 — the week-four notice of a six-week trial. */
+    private const TRIAL_TWO_WEEKS_THRESHOLD = 14;
+
+    /** appconfig key holding the (licenseId@paidUntil) of the last week-four notice. */
+    private const CFG_TWO_WEEKS_NOTIFIED = 'license_trial_two_weeks_notified_for';
 
     /** Days before paid_until at which we fire for paid licenses. */
     private const PAID_DAYS_THRESHOLD = 14;
@@ -126,11 +137,24 @@ class LicenseExpiryNotificationJob extends TimedJob {
         // Past expiry — nothing helpful to say via notification; the
         // in-app banner already covers grace / soft-lock messaging.
         if ($daysRemaining < 0) return;
+
+        $licenseId  = (string)($status['licenseId'] ?? '');
+        $marker     = $licenseId . '@' . $paidUntil;
+
+        // v4.21.9 — week four of a trial: two weeks left. Its own marker, so
+        // the week-five notice still fires a week later.
+        if ($isTrial && $daysRemaining > $threshold && $daysRemaining <= self::TRIAL_TWO_WEEKS_THRESHOLD) {
+            if ($this->config->getAppValue(Application::APP_ID, self::CFG_TWO_WEEKS_NOTIFIED, '') === $marker) {
+                return;
+            }
+            $this->notifyTrialTwoWeeksAdmins($daysRemaining, $paidUntil, $licenseId);
+            $this->config->setAppValue(Application::APP_ID, self::CFG_TWO_WEEKS_NOTIFIED, $marker);
+            return;
+        }
+
         if ($daysRemaining > $threshold) return;
 
         // Debounce per (license, expiry-timestamp).
-        $licenseId  = (string)($status['licenseId'] ?? '');
-        $marker     = $licenseId . '@' . $paidUntil;
         $lastMarker = $this->config->getAppValue(
             Application::APP_ID,
             self::CFG_LAST_NOTIFIED,
@@ -284,6 +308,29 @@ class LicenseExpiryNotificationJob extends TimedJob {
                 ->setDateTime(new \DateTime('@' . time()))
                 ->setObject('license', $objectId)
                 ->setSubject($subject, [
+                    'daysRemaining' => $daysRemaining,
+                    'paidUntil'     => $paidUntil,
+                ]);
+            $this->notificationManager->notify($notification);
+        }
+    }
+
+    private function notifyTrialTwoWeeksAdmins(int $daysRemaining, int $paidUntil, string $licenseId): void {
+        $adminGroup = $this->adminGroupOrLog();
+        if ($adminGroup === null) return;
+
+        // A distinct object-id from the week-five notice, which uses
+        // licenseId@paidUntil: NC deduplicates on the object as well as the
+        // subject, and the two must both be delivered.
+        $objectId = ($licenseId !== '' ? $licenseId : 'lic') . '@' . $paidUntil . '-two-weeks';
+
+        foreach ($adminGroup->getUsers() as $admin) {
+            $notification = $this->notificationManager->createNotification();
+            $notification->setApp(Application::APP_ID)
+                ->setUser($admin->getUID())
+                ->setDateTime(new \DateTime('@' . time()))
+                ->setObject('license', $objectId)
+                ->setSubject('license_trial_two_weeks', [
                     'daysRemaining' => $daysRemaining,
                     'paidUntil'     => $paidUntil,
                 ]);

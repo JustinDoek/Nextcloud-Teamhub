@@ -138,6 +138,8 @@ class DecisionService {
         // the mapper, not `DecisionReviewService` — that one depends on this
         // service, and the cycle is the whole reason the read is done here.
         private DecisionReviewMapper $reviewMapper,
+        // v4.21.9 — People and Decisions are licensed (docs/licensing-model-2026-12.md).
+        private \OCA\TeamHub\Service\LicensedFeatures $licensedFeatures,
     ) {}
 
     // =========================================================================
@@ -145,11 +147,7 @@ class DecisionService {
     // =========================================================================
 
     public function assertModuleEnabledGlobally(): void {
-        $globalEnabled = $this->config->getAppValue(
-            Application::APP_ID,
-            'decisions_module_enabled',
-            '1'
-        ) === '1';
+        $globalEnabled = $this->licensedFeatures->isDecisionsAvailable();
         if (!$globalEnabled) {
             throw new \RuntimeException('Decisions module is not enabled');
         }

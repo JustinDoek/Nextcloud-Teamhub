@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace OCA\TeamHub\Controller;
 
+use OCA\TeamHub\Attribute\RequiresLicence;
 use OCA\TeamHub\Service\PeopleProfileService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
@@ -13,6 +14,7 @@ use OCP\IRequest;
 use OCP\IUserSession;
 
 /** Self-service profile only. There is deliberately no endpoint for other users. */
+#[RequiresLicence('People')]
 class PeopleProfileController extends Controller {
     public function __construct(
         string $appName,

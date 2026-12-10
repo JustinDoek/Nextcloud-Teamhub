@@ -149,12 +149,23 @@ class MaintenanceService {
             $result->closeCursor();
 
 
+            // ── Step 1b: teams pending deletion (v4.21.44) ───────────────────
+            // A team its owner deleted is gone for everyone but the
+            // administrator, who restores or force-deletes it from the
+            // pending-deletions list. Listing it here as well invited deleting
+            // it a second time, with its sub-teams one by one.
+            $pendingIds = $this->pendingDeletionIds();
+
             // ── Step 2: filter to real user teams + apply search/orphan filter ─
             $lowerSearch = $search !== '' ? mb_strtolower($search) : '';
 
             $filtered = [];
             foreach ($rawRows as $row) {
                 $name = $row['name'] ?? '';
+
+                if (isset($pendingIds[$row['unique_id']])) {
+                    continue;
+                }
 
                 // Skip all known system/auto-generated circle types.
                 // Real user-created teams are anything that does NOT carry one of
@@ -548,6 +559,24 @@ class MaintenanceService {
         }
         $adminUid = $adminUser->getUID();
 
+        // ── Step 0: the team's sub-teams first (v4.21.44) ────────────────────
+        // The same rule as TeamService::deleteTeam() (DESIGN §2.179): a
+        // sub-team that outlives its parent has no administrator at all, so
+        // the children go first and one that fails stops the delete before
+        // the parent is touched. Depth is one: a sub-team has no sub-teams.
+        $subTeams = $this->container->get(\OCA\TeamHub\Db\SubTeamMapper::class);
+        foreach ($subTeams->childrenOf($teamId) as $child) {
+            try {
+                $this->deleteOrphanedTeam((string)$child['team_id']);
+            } catch (\Throwable $e) {
+                $this->logger->error('[TeamHub][MaintenanceService] deleteOrphanedTeam: a sub-team could not be deleted; the team was left in place', [
+                    'teamId' => $teamId, 'subTeamId' => $child['team_id'],
+                    'exception' => $e, 'app' => Application::APP_ID,
+                ]);
+                throw new \Exception('A sub-team of this team could not be deleted, so the team itself was left in place: ' . $e->getMessage());
+            }
+        }
+
 
         // ── Step 1: Delete all team resources ────────────────────────────────
         foreach (['talk', 'files', 'calendar', 'deck', 'intravox'] as $app) {
@@ -748,6 +777,47 @@ class MaintenanceService {
                 throw new \Exception('Failed to delete team: ' . $e->getMessage());
             }
         }
+
+        // ── Step 7: the rows that pointed at the team (v4.21.44) ─────────────
+        // Its sub-team link (it may be a sub-team itself, or a parent whose
+        // children went in step 0), and a pending-deletion row, which would
+        // otherwise keep the nightly purge looking for a team that is gone.
+        // Non-fatal: the team is already destroyed.
+        try {
+            $subTeams->delete($teamId);
+            $subTeams->deleteByParent($teamId);
+            $this->container->get(\OCA\TeamHub\Db\PendingDeletionMapper::class)->markCompleted([$teamId]);
+        } catch (\Throwable $e) {
+            $this->logger->warning('[TeamHub][MaintenanceService] deleteOrphanedTeam: link rows not cleaned up', [
+                'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
+            ]);
+        }
+    }
+
+    /**
+     * Ids of the teams pending deletion, as a set (v4.21.44). Empty when the
+     * table cannot be read: the grid then shows every team, as it did before.
+     *
+     * @return array<string, true>
+     */
+    private function pendingDeletionIds(): array {
+        $ids = [];
+        try {
+            $qb  = $this->db->getQueryBuilder();
+            $res = $qb->select('team_id')
+                ->from('teamhub_pending_dels')
+                ->where($qb->expr()->eq('status', $qb->createNamedParameter('pending')))
+                ->executeQuery();
+            while ($row = $res->fetch()) {
+                $ids[(string)$row['team_id']] = true;
+            }
+            $res->closeCursor();
+        } catch (\Throwable $e) {
+            $this->logger->warning('[TeamHub][MaintenanceService] Pending deletions could not be read for the teams grid', [
+                'error' => $e->getMessage(), 'app' => Application::APP_ID,
+            ]);
+        }
+        return $ids;
     }
 
     /**
@@ -2783,6 +2853,67 @@ class MaintenanceService {
         usort($out, fn ($a, $b) => strcasecmp($a['teamName'], $b['teamName']));
 
         return $out;
+    }
+
+    /**
+     * v4.21.13 — add a local user to a team on behalf of an NC admin who is
+     * not a member of it: the Microsoft 365 import (`docs/m365-backup-sync.md`
+     * decisions 12 and 13). The counterpart of `adminRemoveUserFromTeam()`.
+     *
+     * Circles refuses an add whose initiator is not at least a moderator of
+     * the circle, and its super session has no initiator at all, so it cannot
+     * add (`SingleMemberAdd::verify()`, read on Circles 35.0.0). The add is
+     * therefore made through Circles' own app API with the team's **owner**
+     * as initiator, `CirclesManager::startOccSession('', …, $teamId)`, the
+     * route Circles' `occ circles:members:add` takes. TeamHub's audit log
+     * records the administrator who asked.
+     *
+     * The member lands as a confirmed `Member` at `$level` (1 or 8), never
+     * `Invited`, whatever the team's invite setting: membership comes from
+     * Microsoft 365 (decision 13). A user already in the team only has their
+     * level and status set.
+     *
+     * @throws \Exception when the caller is not an NC admin or Circles refuses.
+     */
+    public function adminAddUserToTeam(string $teamId, string $userId, int $level = 1): void {
+        $this->requireNcAdmin();
+
+        if ($teamId === '' || $userId === '') {
+            throw new \InvalidArgumentException('teamId and userId are required');
+        }
+        if (!in_array($level, [1, 8], true)) {
+            throw new \InvalidArgumentException('Invalid level. Must be 1 (Member) or 8 (Admin)');
+        }
+
+        $manager = $this->container->get(\OCA\Circles\CirclesManager::class);
+        try {
+            $manager->startOccSession('', \OCA\Circles\Model\Member::TYPE_SINGLE, $teamId);
+            $manager->addMember($teamId, $manager->getLocalFederatedUser($userId));
+        } catch (\OCA\Circles\Exceptions\MemberAlreadyExistsException) {
+            // Already a row: the level and status are set below.
+        } catch (\Throwable $e) {
+            if (!str_contains($e->getMessage(), 'already a member') && !str_contains($e->getMessage(), 'Already invited')) {
+                throw $e;
+            }
+        } finally {
+            $manager->stopSession();
+        }
+
+        // Confirms the row (Invited → Member) and sets the level; it also
+        // rebuilds the membership cache when the status changed.
+        if (!$this->adminSetMemberLevel($teamId, $userId, $level, false)) {
+            throw new \RuntimeException('The member row did not appear after the add.');
+        }
+
+        $actor = $this->userSession->getUser();
+        $this->auditService->log(
+            $teamId,
+            'member.added_by_admin',
+            $actor !== null ? $actor->getUID() : null,
+            'user',
+            $userId,
+            ['source' => 'admin', 'level' => $level],
+        );
     }
 
     /**

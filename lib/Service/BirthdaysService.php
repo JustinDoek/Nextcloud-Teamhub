@@ -28,6 +28,8 @@ class BirthdaysService {
         private PresenceTeamService $presenceTeams,
         private IUserSession $session,
         private LoggerInterface $logger,
+        // v4.21.9 — People and Decisions are licensed (docs/licensing-model-2026-12.md).
+        private \OCA\TeamHub\Service\LicensedFeatures $licensedFeatures,
     ) {}
 
     /** @return array{birthdays:list<array{userId:string,displayName:string,monthDay:string,today:bool}>} */
@@ -74,6 +76,53 @@ class BirthdaysService {
         return ['birthdays' => $rows];
     }
 
+    /**
+     * v4.21.23 — the birthdays on Today's People widget (Justin,
+     * 2026-12-08): teammates whose birthday falls on `$date` (the browser's
+     * today) or in the six days after it, across every team of the viewer
+     * where the department birthday widget would show them. The same rules
+     * as that widget, person by person (`permittedBirthday`): their own
+     * sharing choice, the account scope, profile visibility. Once each, the
+     * viewer left out (their own day is the celebration), soonest first.
+     *
+     * @return list<array{userId:string,displayName:string,date:string,today:bool}>
+     */
+    public function thisWeek(string $viewerUid, string $date, int $limit = 10): array {
+        $today = \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+        if ($today === false) {
+            return [];
+        }
+        $last = $today->modify('+6 days')->format('Y-m-d');
+        $seen = [$viewerUid => true];
+        $rows = [];
+        foreach ($this->teams->getUserTeams() as $team) {
+            $teamId = (string)($team['id'] ?? '');
+            if ($teamId === '' || !$this->isEnabledDepartment($teamId)) {
+                continue;
+            }
+            foreach ($this->members->getEffectiveMemberIds($teamId) as $uid) {
+                if (isset($seen[$uid])) {
+                    continue;
+                }
+                $seen[$uid] = true;
+                $candidate = $this->permittedBirthday($uid);
+                $next = $candidate === null ? null : self::nextOccurrence($candidate['monthDay'], $today);
+                if ($next === null || $next->format('Y-m-d') > $last) {
+                    continue;
+                }
+                $rows[] = [
+                    'userId'      => $uid,
+                    'displayName' => $candidate['displayName'],
+                    'date'        => $next->format('Y-m-d'),
+                    'today'       => $next->format('Y-m-d') === $date,
+                ];
+            }
+        }
+        usort($rows, static fn (array $a, array $b): int =>
+            strcmp($a['date'], $b['date']) ?: strcasecmp($a['displayName'], $b['displayName']));
+        return array_slice($rows, 0, $limit);
+    }
+
     /** @return array{celebrate:bool,displayName?:string} */
     public function myCelebration(string $userId): array {
         $birthday = $this->permittedBirthday($userId, true);
@@ -111,7 +160,7 @@ class BirthdaysService {
 
     private function isEnabledDepartment(string $teamId): bool {
         if ($this->types->getType($teamId) !== 'department'
-            || $this->config->getAppValue(Application::APP_ID, 'presence_module_enabled', '1') !== '1'
+            || !$this->licensedFeatures->isPresenceAvailable()
             || !$this->presenceTeams->getConfig($teamId)['presence_enabled']) {
             return false;
         }

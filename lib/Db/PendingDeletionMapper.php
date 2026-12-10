@@ -107,6 +107,25 @@ class PendingDeletionMapper extends QBMapper {
     }
 
     /**
+     * Close the pending rows of teams that were destroyed with another one
+     * (v4.21.44): the sub-teams a parent's purge took with it. Only `pending`
+     * rows change, so a sub-team's older failed or restored row is left alone.
+     *
+     * @param string[] $teamIds
+     */
+    public function markCompleted(array $teamIds): void {
+        $ids = array_values(array_unique(array_filter($teamIds, static fn ($id) => $id !== '')));
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $qb = $this->db->getQueryBuilder();
+            $qb->update($this->getTableName())
+                ->set('status', $qb->createNamedParameter('completed'))
+                ->where($qb->expr()->in('team_id', $qb->createNamedParameter($chunk, IQueryBuilder::PARAM_STR_ARRAY)))
+                ->andWhere($qb->expr()->eq('status', $qb->createNamedParameter('pending')));
+            $qb->executeStatement();
+        }
+    }
+
+    /**
      * Delete the pending-deletion row for a team.
      * Used on restore: removes the marker so the team becomes visible again.
      */

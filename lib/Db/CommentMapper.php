@@ -53,15 +53,20 @@ class CommentMapper {
         return (int)($row['count'] ?? 0);
     }
 
-    public function create(int $messageId, string $authorId, string $comment): array {
-        $now = time();
+    /**
+     * v4.21.11 — `$createdAt` (unix seconds) keeps the original date of a
+     * reply the Microsoft 365 import brings in (`docs/m365-backup-sync.md`
+     * § 5.3). Null, or anything not positive, means now.
+     */
+    public function create(int $messageId, string $authorId, string $comment, ?int $createdAt = null): array {
+        $now = ($createdAt !== null && $createdAt > 0) ? $createdAt : time();
         $qb = $this->db->getQueryBuilder();
         $qb->insert('teamhub_comments')
             ->values([
                 'message_id' => $qb->createNamedParameter($messageId),
                 'author_id'  => $qb->createNamedParameter($authorId),
                 'comment'    => $qb->createNamedParameter($comment),
-                'created_at' => $qb->createNamedParameter($now),
+                'created_at' => $qb->createNamedParameter($now, IQueryBuilder::PARAM_INT),
             ])
             ->executeStatement();
 
@@ -96,13 +101,17 @@ class CommentMapper {
      *
      * `$editorId` is the person making the change, not necessarily the
      * author.
+     *
+     * v4.21.15 — `$editedAt` (unix seconds) is when an edit the Microsoft
+     * 365 import brings in happened. Null, or anything not positive, means
+     * now.
      */
-    public function update(int $id, string $editorId, string $comment): array {
+    public function update(int $id, string $editorId, string $comment, ?int $editedAt = null): array {
         $qb = $this->db->getQueryBuilder();
         $qb->update('teamhub_comments')
             ->set('comment', $qb->createNamedParameter($comment))
             ->set('edited_by', $qb->createNamedParameter($editorId))
-            ->set('edited_at', $qb->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
+            ->set('edited_at', $qb->createNamedParameter(($editedAt !== null && $editedAt > 0) ? $editedAt : time(), IQueryBuilder::PARAM_INT))
             ->where($qb->expr()->eq('id', $qb->createNamedParameter($id)))
             ->executeStatement();
 

@@ -9,6 +9,7 @@
 			     chip behind it removed. Two things on a row that belong to the
 			     same team now say so in the same colour. -->
 			<span
+				v-if="!brief"
 				class="mywork-row__glyph"
 				aria-hidden="true">
 				<component :is="resourceIcon" :size="iconToolbar" />
@@ -22,7 +23,7 @@
 					variant="tertiary">
 					{{ item.title }}
 				</NcButton>
-				<span class="mywork-row__sub">
+				<span v-if="!brief" class="mywork-row__sub">
 					<!-- Which source this came from, as a real chip rather
 					     than trailing grey text. With three providers this is
 					     the fastest way to tell a Deck card from a decision,
@@ -133,7 +134,9 @@
 
 		<!-- ── Column 2: team badge ─────────────────────────────────────── -->
 		<div class="mywork-row__cell mywork-row__cell--team">
+			<!-- v4.21.10 — a personal row (a setup task) has no team to open. -->
 			<NcButton
+				v-if="item.teamId"
 				class="mywork-row__team"
 				:title="t('teamhub', 'Open team {team}', { team: item.teamName })"
 				@click="$emit('open-team', item)"
@@ -149,7 +152,7 @@
 		</div>
 
 		<!-- ── Column 3: why is this here, and who is it on ─────────────── -->
-		<div class="mywork-row__cell mywork-row__cell--reason">
+		<div v-if="!brief" class="mywork-row__cell mywork-row__cell--reason">
 			<NcAvatar
 				v-if="reasonAvatarUid"
 				:user="reasonAvatarUid"
@@ -165,7 +168,7 @@
 		</div>
 
 		<!-- ── Column 4: deadline ───────────────────────────────────────── -->
-		<div class="mywork-row__cell mywork-row__cell--due">
+		<div v-if="!brief" class="mywork-row__cell mywork-row__cell--due">
 			<span
 				v-if="due.text"
 				class="mywork-row__due"
@@ -193,7 +196,7 @@
 			     one thing that says itself. Open goes back into the menu,
 			     which `visibleMenuActions` handles, so no row loses it. -->
 			<NcButton
-				v-if="compact"
+				v-if="compact && !brief"
 				class="mywork-row__primary"
 				variant="secondary"
 				:disabled="busy"
@@ -375,6 +378,7 @@ import Calendar from 'vue-material-design-icons/Calendar.vue'
 // v4.11.15 — team tasks. A ticked checkbox: a plain Calendar would read
 // as a meeting, and tasks sit next to meetings in the queue.
 import CheckboxMarkedOutline from 'vue-material-design-icons/CheckboxMarkedOutline.vue'
+import RocketLaunchOutline from 'vue-material-design-icons/RocketLaunchOutline.vue'
 import Puzzle from 'vue-material-design-icons/Puzzle.vue'
 // v4.13.17 — a membership recertification: people, with a check.
 import AccountCheckOutline from 'vue-material-design-icons/AccountCheckOutline.vue'
@@ -418,6 +422,7 @@ export default {
 		Close, CommentEditOutline, CommentOutline, AccountArrowRight,
 		InformationOutline, OpenInNew, VideoOutline, FileDocumentOutline, EmailOutline,
 		CardText, Folder, FolderAccountOutline, Gavel, Calendar, CheckboxMarkedOutline, Puzzle, ShieldAccountOutline, CalendarClock,
+		RocketLaunchOutline,
 		AccountCheckOutline,
 		AccountPlusOutline, FileEyeOutline, ArchiveCheckOutline, BriefcaseOutline, FlagOutline, HelpCircleOutline,
 		ChevronDown, ChevronUp, SourceBranch,
@@ -435,6 +440,12 @@ export default {
 		 * all three are on the item itself once it is open.
 		 */
 		compact: { type: Boolean, default: false },
+		/**
+		 * v4.21.21 — the home screen's Due today (Justin, 2026-12-08): the
+		 * subject, the team, Open and the menu, on one line. Everything
+		 * else is on My Work, which this overview leads to.
+		 */
+		brief: { type: Boolean, default: false },
 	},
 	emits: ['open', 'open-team', 'action', 'snooze'],
 
@@ -465,6 +476,7 @@ export default {
 				'mywork-row--snoozed': this.isSnoozed,
 				'mywork-row--completed': this.item.category === CATEGORY.COMPLETED,
 				'mywork-row--compact': this.compact,
+				'mywork-row--brief': this.brief,
 			}
 		},
 
@@ -880,6 +892,30 @@ export default {
 	}
 }
 
+/* ── The brief row (v4.21.21) ─────────────────────────────────────────────
+   Today's Due today: subject, team, Open and the menu. The glyph, the second
+   line, the reason and the deadline are not rendered at all (v-if), so the
+   grid has three tracks: the subject takes the slack, the team its own
+   width up to the column My Work gives it. */
+.mywork-row--brief {
+	grid-template-columns: minmax(0, 1fr) minmax(0, max-content) auto;
+	padding-block: var(--th-space-xs);
+
+	.mywork-row__main {
+		align-items: center;
+	}
+
+	.mywork-row__title {
+		flex: 0 1 auto;
+		min-width: 0;
+		white-space: nowrap;
+	}
+
+	.mywork-row__cell--team {
+		max-width: var(--th-mywork-col-team, 128px);
+	}
+}
+
 /* ── Roster panel (v4.8.19) ──────────────────────────────────────────────
    `grid-column: 1 / -1` is what puts it under the whole row rather than in
    one cell: the row is a five-column grid, and a sixth child would otherwise
@@ -1266,5 +1302,18 @@ export default {
 	   compressible of the three. */
 	.mywork-row__cell--reason { order: 4; flex: 1 1 auto; min-width: 0; }
 	.mywork-row__cell--due    { order: 5; }
+
+	/* The brief row stays one line: no break before the team. */
+	.mywork-row--brief {
+		flex-wrap: nowrap;
+		align-items: center;
+	}
+
+	.mywork-row--brief::after {
+		display: none;
+	}
+
+	.mywork-row--brief .mywork-row__cell--team { order: 1; flex: 0 1 auto; min-width: 0; }
+	.mywork-row--brief .mywork-row__actions    { order: 2; }
 }
 </style>

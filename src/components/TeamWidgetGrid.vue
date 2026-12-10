@@ -287,7 +287,7 @@
                         <AccountGroup :size="ICON_LARGE" />
                         <h2 class="teamhub-widget-title">{{ t('teamhub', 'Members') }} ({{ effectiveMemberCount }})</h2>
                         <NcButton
-                            v-if="isTeamModerator && !editMode"
+                            v-if="canInviteMembers && !editMode"
                             class="teamhub-widget-invite-btn"
                             :aria-label="t('teamhub', 'Invite members')"
                             :title="t('teamhub', 'Invite members')"
@@ -1189,7 +1189,7 @@
                             <ChevronDown :size="ICON_BODY" class="teamhub-tablet-widget__chevron" :class="{ 'teamhub-tablet-widget__chevron--collapsed': isCollapsed('widget-members') }" />
                         </button>
                         <NcButton
-                            v-if="isTeamModerator"
+                            v-if="canInviteMembers"
                             class="teamhub-tablet-widget__action-icon"
                             :aria-label="t('teamhub', 'Invite members')"
                             :title="t('teamhub', 'Invite members')"
@@ -2195,6 +2195,15 @@ export default {
             if (!uid) return false
             const m = this.members.find(m => m.userId === uid)
             return m && m.level >= 4
+        },
+
+        /**
+         * v4.21.13 — Invite members, from moderator up, unless Microsoft 365
+         * manages this team's membership (docs/m365-backup-sync.md § 5.4):
+         * then the button is hidden, as the server refuses the invite.
+         */
+        canInviteMembers() {
+            return this.isTeamModerator && this.currentTeam?.m365Managed !== true
         },
     },
 

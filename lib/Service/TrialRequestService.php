@@ -21,7 +21,8 @@ use Psr\Log\LoggerInterface;
  * License tab then offers to ask for an extended trial, which is the same call
  * with `extension` set: no key, a request filed with sales.
  *
- * The key is a one-month, 100-seat trial, signed by the portal with the same
+ * The key is a six-week trial with no seat cap (the portal's standard since
+ * 2026-12-04; it was one month, 100 seats), signed by the portal with the same
  * function every other key is signed with (`lic_sign_version()`), and it goes
  * through `LicenseService::saveKey()` like a pasted one, so it is verified
  * against the embedded public key and this instance's UUID before it is
@@ -84,10 +85,46 @@ class TrialRequestService {
         if (!$fields['extension'] && $this->blockedByPaidKey()) {
             throw new LicensingRequestException('licensed');
         }
+        return $this->post($this->buildPayload($fields), $fields['extension']);
+    }
 
+    /**
+     * The automatic trial (v4.21.9, `docs/licensing-model-2026-12.md`):
+     * the same call the button makes, sent by `AutomaticTrialService` with
+     * nobody at the keyboard. So no address and no comment, and
+     * `automatic: true`, on which the portal files no enquiry and mails
+     * nobody (contract, *By hand or automatic*).
+     *
+     * Stricter than the button about what is installed already: **any**
+     * stored key refuses, not only a paid one in force. An instance with an
+     * expired trial or a lapsed paid key has had its chance or is a customer;
+     * either way the portal would answer `trial_used`, and asking is a call
+     * the instance has no reason to make.
+     *
+     * @return array{status: 'issued', expiresAt: ?int}
+     * @throws LicensingRequestException
+     */
+    public function sendAutomatic(): array {
+        if ($this->licenseService->hasLicenseKey()) {
+            throw new LicensingRequestException('licensed');
+        }
+        $payload = $this->buildPayload(['email' => '', 'extension' => false, 'message' => '']);
+        unset($payload['email']);
+        $payload['automatic'] = true;
+        return $this->post($payload, false);
+    }
+
+    /**
+     * Send one trial request and read the answer. Shared by the button and
+     * the automatic request, so both install a key the same way.
+     *
+     * @return array{status: 'issued', expiresAt: ?int}|array{status: 'extension_requested', reference: string}
+     * @throws LicensingRequestException
+     */
+    private function post(array $payload, bool $extension): array {
         $answer = $this->portal->post(
             $this->portal->url(self::REQUEST_URL, self::CFG_URL_OVERRIDE),
-            $this->buildPayload($fields),
+            $payload,
         );
         $code = $answer['code'];
         $json = $answer['json'];
@@ -98,10 +135,10 @@ class TrialRequestService {
 
         if ($json !== null && in_array($code, [200, 201], true)) {
             $status = $json['status'] ?? '';
-            if ($status === 'issued' && is_string($json['jwt'] ?? null) && !$fields['extension']) {
+            if ($status === 'issued' && is_string($json['jwt'] ?? null) && !$extension) {
                 return $this->install($json['jwt']);
             }
-            if ($status === 'extension_requested' && is_string($json['reference'] ?? null) && $fields['extension']) {
+            if ($status === 'extension_requested' && is_string($json['reference'] ?? null) && $extension) {
                 return ['status' => 'extension_requested', 'reference' => substr($json['reference'], 0, 32)];
             }
         }

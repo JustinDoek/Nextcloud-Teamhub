@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace OCA\TeamHub\Controller;
 
+use OCA\TeamHub\Attribute\RequiresLicence;
 use OCA\TeamHub\AppInfo\Application;
 use OCA\TeamHub\Service\TeamImportService;
 use OCP\AppFramework\Controller;
@@ -80,6 +81,7 @@ class TeamImportController extends Controller {
      * Multipart upload, file field `file`. Parses, normalises and persists the
      * run, then returns its preview. Nothing is created until `start()`.
      */
+    #[RequiresLicence('Bulk import from CSV')]
     #[AuthorizedAdminSetting(settings: \OCA\TeamHub\Settings\AdminSettings::class)]
     public function validate(): JSONResponse {
         $file = $this->request->getUploadedFile('file');
@@ -141,6 +143,7 @@ class TeamImportController extends Controller {
      * Confirm a validated run. Idempotent — a second call reports the run's
      * current state rather than restarting it.
      */
+    #[RequiresLicence('Bulk import from CSV')]
     #[AuthorizedAdminSetting(settings: \OCA\TeamHub\Settings\AdminSettings::class)]
     public function start(int $id): JSONResponse {
         try {

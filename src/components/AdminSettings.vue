@@ -334,12 +334,11 @@
                             label-outside
                             @update:model-value="onWelcomeMessageInput" />
                     </div>
-                    <!-- TRANSLATORS: "Welcome to TeamHub" is the heading on
-                         the TeamHub start page and is itself translated.
-                         Translate it here the same way, or the sentence will
-                         name a heading the reader cannot find. -->
+                    <!-- v4.21.20 — names no heading: on Today the message is
+                         headed Admin message, without Today it sits under
+                         Welcome to TeamHub. -->
                     <p v-if="hintOpen('welcome')" id="admin-welcome-hint" class="admin-grid__hint">
-                        {{ t('teamhub', 'Shown under "Welcome to TeamHub" on the TeamHub start page, to every user on this server. Markdown works here, the same way it does in a team message. Leave empty to show the standard line, which this field shows as its placeholder.') }}
+                        {{ t('teamhub', 'Shown on the TeamHub start page, to every user on this server. Markdown works here, the same way it does in a team message. Leave empty to show the standard line, which this field shows as its placeholder.') }}
                     </p>
                 </div>
             </NcSettingsSection>
@@ -812,18 +811,24 @@
             <NcSettingsSection
                 :name="t('teamhub', 'Bulk team import')"
                 :description="t('teamhub', 'Create many teams at once from a CSV file, each with its own owner and team admins.')">
-                <TeamImportPanel v-if="activeTab === 'importexport'" />
+                <!-- v4.21.9 — import is licensed too (Justin, 2026-12-04,
+                     docs/licensing-model-2026-12.md): it can be run during the
+                     trial. An import already running finishes; only starting
+                     one is refused. Same banner as export below. -->
+                <TeamImportPanel v-if="licenseActive && activeTab === 'importexport'" />
+                <NcNoteCard v-else-if="!licenseActive" type="info">
+                    {{ licenseRequiredNotice(t('teamhub', 'Bulk team import')) }}
+                </NcNoteCard>
             </NcSettingsSection>
 
             <!-- v4.6.14 — export sits below import deliberately: the two share
                  one CSV contract, and the column reference the importer renders
                  is the documentation for both.
 
-                 v4.6.28 — export is a licensed feature; import is not. Getting
-                 data *in* must keep working on a lapsed instance, and a customer
-                 who cannot export is a customer who can still leave — the CSV is
-                 the same file either way, so the gate is on the side that is a
-                 convenience, not the side that is a lock-in. The banner rather
+                 v4.6.28 — export is a licensed feature. Until v4.21.9 import
+                 was not, on the reasoning that getting data in must keep
+                 working on a lapsed instance; the 2026-12 licensing model made
+                 both licensed. The banner rather
                  than a hidden section: this is the admin who buys the license,
                  and telling them the feature exists is the point (SKILLS.md's
                  hide-it rule is about roles, not licenses). -->
@@ -842,6 +847,29 @@
                      cannot drift apart again. -->
                 <NcNoteCard v-else-if="!licenseActive" type="info">
                     {{ licenseRequiredNotice(t('teamhub', 'Bulk team export')) }}
+                </NcNoteCard>
+            </NcSettingsSection>
+
+            <!-- v4.21.13 — the Microsoft 365 import (docs/m365-backup-sync.md
+                 § 5.4). The import itself runs from a script against
+                 /api/v1/admin/sync/runs; this is the one setting it has. Off
+                 by default. Licensed like the import beside it, so the same
+                 banner when no licence is active. -->
+            <NcSettingsSection
+                :name="t('teamhub', 'Microsoft 365 import')"
+                :description="t('teamhub', 'Keep teams in step with Microsoft 365 from export files that a script uploads.')">
+                <NcCheckboxRadioSwitch
+                    v-if="licenseActive"
+                    :model-value="form.m365ManagesTeams"
+                    type="checkbox"
+                    @update:model-value="form.m365ManagesTeams = $event; save()">
+                    {{ t('teamhub', 'Microsoft 365 manages imported teams') }}
+                    <template #description>
+                        {{ t('teamhub', 'Members of imported teams are changed in Microsoft 365 only. TeamHub hides adding, removing and changing roles on those teams, and a channel missing from an import removes its sub-team.') }}
+                    </template>
+                </NcCheckboxRadioSwitch>
+                <NcNoteCard v-else type="info">
+                    {{ licenseRequiredNotice(t('teamhub', 'Microsoft 365 import')) }}
                 </NcNoteCard>
             </NcSettingsSection>
         </div>
@@ -891,7 +919,11 @@
                             </span>
                             <span v-if="hintOpen('modulePeople')" id="admin-modulepeople-hint" class="admin-compact-row__desc">{{ t('teamhub', 'People combines collaboration profiles with shared workplace planning. Working hours and absences are managed in Nextcloud.') }}</span>
                         </div>
+                        <!-- v4.21.9 — People is licensed (docs/licensing-model-2026-12.md):
+                             the switch while a licence is active, "Needs a license" otherwise,
+                             like the OpenProject row. The stored value is kept either way. -->
                         <NcCheckboxRadioSwitch
+                            v-if="licenseActive"
                             class="admin-compact-row__control"
                             :model-value="form.presenceModuleEnabled"
                             type="switch"
@@ -899,6 +931,9 @@
                             @update:model-value="form.presenceModuleEnabled = $event; if (!$event && activeTab === 'presence') { activeTab = 'integrations' } save()">
                             {{ form.presenceModuleEnabled ? t('teamhub', 'Enabled') : t('teamhub', 'Disabled') }}
                         </NcCheckboxRadioSwitch>
+                        <span v-else class="admin-compact-row__control admin-compact-row__derived">
+                            {{ t('teamhub', 'Needs a license') }}
+                        </span>
                     </div>
 
                     <div class="admin-compact-row">
@@ -913,7 +948,9 @@
                             </span>
                             <span v-if="hintOpen('moduleDecisions')" id="admin-moduledecisions-hint" class="admin-compact-row__desc">{{ t('teamhub', 'When enabled, team admins can activate Decisions for their team. Members can record and track decisions through the message stream. When disabled, all Decisions UI is hidden across the app.') }}</span>
                         </div>
+                        <!-- v4.21.9 — Decisions is licensed, as People above. -->
                         <NcCheckboxRadioSwitch
+                            v-if="licenseActive"
                             class="admin-compact-row__control"
                             :model-value="form.decisionsModuleEnabled"
                             type="switch"
@@ -921,6 +958,9 @@
                             @update:model-value="form.decisionsModuleEnabled = $event; save()">
                             {{ form.decisionsModuleEnabled ? t('teamhub', 'Enabled') : t('teamhub', 'Disabled') }}
                         </NcCheckboxRadioSwitch>
+                        <span v-else class="admin-compact-row__control admin-compact-row__derived">
+                            {{ t('teamhub', 'Needs a license') }}
+                        </span>
                     </div>
 
                     <!-- v4.8.31 — File reviews had a switch here and no longer
@@ -2658,6 +2698,7 @@
 
             <PolicyAdminPanel
                 v-if="activeTab === 'policy'"
+                :read-only="!licenseActive"
                 @update:editing="policyEditing = $event" />
 
             <!-- ── Telling people apart (v4.10.7, moved here v4.11.33) ─────
@@ -3654,7 +3695,15 @@
                     </thead>
                     <tbody v-for="row in visiblePendingDels" :key="row.id">
                         <tr>
-                            <td>{{ row.teamName }}</td>
+                            <td>
+                                {{ row.teamName }}
+                                <!-- v4.21.44 — a sub-team in its main team's
+                                     grace period: restored or deleted with it,
+                                     so Restore is hidden on this row. -->
+                                <span v-if="row.heldByParent" class="archive-admin__held">
+                                    {{ t('teamhub', 'Sub-team of {team}. Restored or deleted together with it.', { team: row.parentTeamName }) }}
+                                </span>
+                            </td>
                             <td :title="row.archivedBy">{{ row.archivedByDisplayName || row.archivedBy }}</td>
                             <td>{{ formatUnixDate(row.archivedAt) }}</td>
                             <td>
@@ -3674,6 +3723,7 @@
                                 <!-- pending: Restore + Force delete -->
                                 <template v-if="row.status === 'pending'">
                                     <NcButton
+                                        v-if="!row.heldByParent"
                                         variant="tertiary"
                                         size="small"
                                         :aria-label="t('teamhub', 'Restore team {name}', { name: row.teamName })"
@@ -4719,6 +4769,8 @@ export default {
                 pinMinLevel: 'moderator',
                 intravoxParentPath: 'en/teamhub',
                 presenceModuleEnabled: false,
+                // v4.21.13 - Microsoft 365 manages imported teams (off by default).
+                m365ManagesTeams: false,
                 // v4.14.9 - teams owned by another server (DESIGN 2.253).
                 federatedTeamsEnabled: false,
                 decisionsModuleEnabled: false,
@@ -5311,7 +5363,9 @@ export default {
             // hard-coded index 5 it used before. Inserting the My Work tab
             // above shifted that index and silently moved Presence in front of
             // Compliance; anchoring means the next tab added cannot repeat it.
-            if (this.form.presenceModuleEnabled) {
+            // v4.21.9 — and only while licensed: every route the tab reads
+            // answers 403 without a licence (docs/licensing-model-2026-12.md).
+            if (this.form.presenceModuleEnabled && this.licenseActive) {
                 const archiveIndex = list.findIndex(tab => tab.id === 'archive')
                 const at = archiveIndex === -1 ? list.length : archiveIndex
                 // v4.13.58 — the tab is called "People", not "People module"
@@ -6321,6 +6375,7 @@ export default {
                 this.form.pinMinLevel          = data.pinMinLevel            || 'moderator'
                 this.form.intravoxParentPath   = data.intravoxParentPath     || 'en/teamhub'
                 this.form.presenceModuleEnabled = !!data.presenceModuleEnabled
+                this.form.m365ManagesTeams = !!data.m365ManagesTeams
                 this.form.decisionsModuleEnabled = !!data.decisionsModuleEnabled
                 this.form.openProjectModuleEnabled = !!data.openProjectModuleEnabled
                 this.form.serviceTeamsModuleEnabled = !!data.serviceTeamsModuleEnabled
@@ -6965,6 +7020,7 @@ export default {
             params.set('federatedTeamsEnabled', this.form.federatedTeamsEnabled ? '1' : '0')
             params.set('personSublineFields',  this.sublineFields.join(','))
             params.set('presenceModuleEnabled',  this.form.presenceModuleEnabled ? '1' : '0')
+            params.set('m365ManagesTeams',       this.form.m365ManagesTeams ? '1' : '0')
             params.set('decisionsModuleEnabled', this.form.decisionsModuleEnabled ? '1' : '0')
             params.set('openProjectModuleEnabled', this.form.openProjectModuleEnabled ? '1' : '0')
             params.set('serviceTeamsModuleEnabled', this.form.serviceTeamsModuleEnabled ? '1' : '0')
@@ -8986,9 +9042,11 @@ export default {
         async restorePendingDeletion(id) {
             try {
                 await axios.post(generateUrl(`/apps/teamhub/api/v1/admin/archive/pending/${id}/restore`))
-                // Remove from view immediately — restored teams need no further admin action.
-                this.pendingDels = this.pendingDels.filter(r => r.id !== id)
                 this.failedDetailId = null
+                // v4.21.44 — reloaded rather than filtered: a main team's
+                // sub-teams leave the list with it, and only the server knows
+                // which rows those are.
+                await this.loadPendingDeletions()
             } catch (err) {
                 this.pendingDelsError = this.t('teamhub', 'Failed to restore team: {error}', { error: err.response?.data?.error || err.message })
             }
@@ -8997,8 +9055,8 @@ export default {
         async purgePendingDeletion(id) {
             try {
                 await axios.post(generateUrl(`/apps/teamhub/api/v1/admin/archive/pending/${id}/purge`))
-                this.pendingDels = this.pendingDels.filter(r => r.id !== id)
                 this.failedDetailId = null
+                await this.loadPendingDeletions()
             } catch (err) {
                 this.pendingDelsError = this.t('teamhub', 'Failed to purge team: {error}', { error: err.response?.data?.error || err.message })
             }
@@ -10796,6 +10854,12 @@ a.maint-op-link__name:focus-visible {
     font-size: var(--th-font-meta);
     color: var(--color-text-maxcontrast);
     padding: 8px 0;
+}
+
+.archive-admin__held {
+    display: block;
+    font-size: var(--th-font-meta);
+    color: var(--color-text-maxcontrast);
 }
 
 .archive-admin__table {

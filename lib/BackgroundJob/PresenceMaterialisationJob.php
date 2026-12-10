@@ -23,6 +23,7 @@ class PresenceMaterialisationJob extends TimedJob {
         ITimeFactory                       $time,
         private PresenceMaterialisationService $materialisation,
         private LoggerInterface            $logger,
+        private \OCA\TeamHub\Service\LicensedFeatures $licensedFeatures,
     ) {
         parent::__construct($time);
         // Once per 24 hours.
@@ -31,6 +32,10 @@ class PresenceMaterialisationJob extends TimedJob {
     }
 
     protected function run(mixed $argument): void {
+        // v4.21.9 — People is licensed: nothing to prepare while it is hidden.
+        if (!$this->licensedFeatures->isPresenceAvailable()) {
+            return;
+        }
         try {
             $this->materialisation->materialiseAll();
         } catch (\Throwable $e) {

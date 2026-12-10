@@ -132,6 +132,11 @@ class SubTeamService {
         private IUserSession       $userSession,
         private IDBConnection      $db,
         private LoggerInterface    $logger,
+        // v4.21.14 - the Microsoft 365 import's administrator-side methods
+        // (`admin*` below). Optional so a test that never calls them need not
+        // build one; the container always supplies it, and without it every
+        // admin* method refuses.
+        private ?\OCP\IGroupManager $groupManager = null,
     ) {
     }
 
@@ -366,6 +371,23 @@ class SubTeamService {
      * @return array<string, mixed> the created team, as TeamService describes it
      */
     public function createSubTeam(string $parentTeamId, array $spec): array {
+        return $this->createSubTeamAs($parentTeamId, $spec, false);
+    }
+
+    /**
+     * Create a sub-team on behalf of a Nextcloud administrator who need not
+     * be in the parent: the Microsoft 365 import (v4.21.14,
+     * `docs/m365-backup-sync.md` § 5.2, decision 12). Every rule of
+     * {@see createSubTeam()} holds except the parent-admin gate, which is
+     * replaced by the administrator check. The administrator is the new
+     * sub-team's owner, as any creator is; the import hands it to the
+     * parent's owner straight after.
+     */
+    public function adminCreateSubTeam(string $parentTeamId, array $spec): array {
+        return $this->createSubTeamAs($parentTeamId, $spec, true);
+    }
+
+    private function createSubTeamAs(string $parentTeamId, array $spec, bool $asNcAdmin): array {
         // 0. The module. Before authentication even: whether sub-teams exist
         //    on this instance does not depend on who is asking.
         $this->subTeamModule->requireAvailable();
@@ -378,10 +400,15 @@ class SubTeamService {
 
         // 1. Authority — a **direct** admin row on the parent. Deliberately
         //    not requireAdminLevel(), whose v4.12.2 fallback would let a
-        //    sub-team's administrator create a grandchild.
-        $parentLevel = $this->memberService->getMemberLevelFromDb($this->db, $parentTeamId, $actor);
-        if ($parentLevel < 8) {
-            throw new AccessDeniedException('Only an administrator of the main team can create a sub-team.');
+        //    sub-team's administrator create a grandchild. v4.21.14: or a
+        //    Nextcloud administrator, on the import's path only.
+        if ($asNcAdmin) {
+            $this->requireNcAdmin();
+        } else {
+            $parentLevel = $this->memberService->getMemberLevelFromDb($this->db, $parentTeamId, $actor);
+            if ($parentLevel < 8) {
+                throw new AccessDeniedException('Only an administrator of the main team can create a sub-team.');
+            }
         }
 
         // 2. Depth. A sub-team cannot have sub-teams.
@@ -1033,6 +1060,81 @@ class SubTeamService {
         $this->auditService->log($parentTeamId, 'subteam.removed', $this->actorUid(), 'team', $subTeamId, [
             'name' => $name,
         ]);
+    }
+
+    // ------------------------------------------------------------------
+    // Administrator side (v4.21.14, the Microsoft 365 import)
+    //
+    // The twins of rename(), setDescription(), setVisibility() and destroy()
+    // for a Nextcloud administrator who is in neither team (decision 12 of
+    // `docs/m365-backup-sync.md`). Same module check, same child check, same
+    // name rules, same audit lines; only the authority differs.
+    // ------------------------------------------------------------------
+
+    public function adminRename(string $parentTeamId, string $subTeamId, string $name): void {
+        $this->subTeamModule->requireAvailable();
+        $this->requireNcAdmin();
+        $this->assertChildOf($parentTeamId, $subTeamId);
+
+        $trimmed = trim($name);
+        $this->teamService->assertValidTeamName($trimmed);
+        $this->teamService->assertSubTeamNameAvailable($parentTeamId, $trimmed, $subTeamId);
+        $before = $this->teamName($subTeamId);
+        $this->teamService->adminRenameTeam($subTeamId, $trimmed);
+        $this->auditService->log($parentTeamId, 'subteam.renamed', $this->actorUid(), 'team', $subTeamId, [
+            'changed' => ['name' => ['old' => $before, 'new' => $trimmed]],
+        ]);
+    }
+
+    public function adminSetDescription(string $parentTeamId, string $subTeamId, string $description): void {
+        $this->subTeamModule->requireAvailable();
+        $this->requireNcAdmin();
+        $this->assertChildOf($parentTeamId, $subTeamId);
+
+        $this->teamService->adminUpdateTeamDescription($subTeamId, trim($description));
+        $this->auditService->log($parentTeamId, 'subteam.description_changed', $this->actorUid(), 'team', $subTeamId, []);
+    }
+
+    public function adminSetVisibility(string $parentTeamId, string $subTeamId, string $visibility): void {
+        $this->subTeamModule->requireAvailable();
+        $this->requireNcAdmin();
+        $this->assertChildOf($parentTeamId, $subTeamId);
+        if (!in_array($visibility, SubTeamMapper::VISIBILITIES, true)) {
+            throw new \InvalidArgumentException('That is not a visibility a sub-team can have.');
+        }
+        $before = $this->subTeams->find($subTeamId)['visibility'] ?? '';
+        if ($before === $visibility) {
+            return;
+        }
+        $this->subTeams->setVisibility($subTeamId, $visibility);
+        $this->auditService->log($parentTeamId, 'subteam.visibility_changed', $this->actorUid(), 'team', $subTeamId, [
+            'changed' => ['visibility' => ['old' => $before, 'new' => $visibility]],
+        ]);
+    }
+
+    public function adminDestroy(string $parentTeamId, string $subTeamId): void {
+        $this->subTeamModule->requireAvailable();
+        $this->requireNcAdmin();
+        $this->assertChildOf($parentTeamId, $subTeamId);
+
+        $name = '';
+        try {
+            $name = $this->teamName($subTeamId);
+        } catch (\Throwable $e) {
+            // A label for the audit line only.
+        }
+        $this->teamService->adminDeleteSubTeam($subTeamId);
+        $this->auditService->log($parentTeamId, 'subteam.removed', $this->actorUid(), 'team', $subTeamId, [
+            'name' => $name,
+        ]);
+    }
+
+    /** @throws AccessDeniedException */
+    private function requireNcAdmin(): void {
+        $uid = $this->actorUid();
+        if ($uid === '' || $this->groupManager === null || !$this->groupManager->isAdmin($uid)) {
+            throw new AccessDeniedException('Only a Nextcloud administrator can do this.');
+        }
     }
 
     // ------------------------------------------------------------------

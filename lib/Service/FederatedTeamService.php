@@ -30,7 +30,7 @@ use Psr\Log\LoggerInterface;
  * by `TeamService::createTeam()` and by adoption. A copy that arrived over
  * federation goes through neither, so the INNER JOIN dropped it for everybody
  * on this instance (reported by Justin, 2026-11-10, after reproducing it twice
- * between claudius.tldr.host and dev.aaenh.nl).
+ * between claudius.doekworks.eu and dev.aaenh.nl).
  *
  * This service is the registry's answer for that one case: **a circle with no
  * registry row, whose owner lives on another instance, is a TeamHub team on

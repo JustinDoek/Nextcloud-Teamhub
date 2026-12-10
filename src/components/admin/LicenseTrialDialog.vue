@@ -13,7 +13,7 @@
 			<div v-if="step === 'issued' || step === 'extension_sent'" class="trial-dialog">
 				<NcNoteCard v-if="step === 'issued'" type="success">
 					<p class="trial-dialog__note">
-						<!-- TRANSLATORS: {date} is the last day of the one-month trial, formatted for the reader's locale. -->
+						<!-- TRANSLATORS: {date} is the last day of the six-week trial, formatted for the reader's locale. -->
 						{{ expiresAt
 							? t('teamhub', 'Trial key installed. Every licensed module is available until {date}.', { date: expiresLabel })
 							: t('teamhub', 'Trial key installed. Every licensed module is available now.') }}
@@ -34,7 +34,7 @@
 			<div v-if="step !== 'issued' && step !== 'extension_sent'" class="trial-dialog">
 				<template v-if="step === 'form' || step === 'used'">
 					<p v-if="step === 'form'" class="trial-dialog__intro">
-						{{ t('teamhub', 'A trial key unlocks every licensed module for one month and is installed straight away. Each server can have one trial.') }}
+						{{ t('teamhub', 'A trial key unlocks every licensed module for six weeks and is installed straight away. Each server can have one trial.') }}
 					</p>
 					<NcNoteCard v-else type="info">
 						<p class="trial-dialog__note">

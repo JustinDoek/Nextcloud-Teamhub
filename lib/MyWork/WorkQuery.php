@@ -123,6 +123,9 @@ final class WorkQuery {
      *                                  field per source on this class. An
      *                                  item without the key is excluded when
      *                                  the key is filtered on.
+     * @param string[] $personalProviderIds (v4.21.10) providers whose rows
+     *                                  belong to no team and to the viewer
+     *                                  only (`isPersonal()`, DESIGN §2.298)
      */
     public function __construct(
         public readonly string $userId,
@@ -150,6 +153,7 @@ final class WorkQuery {
         public readonly bool $teamFilterActive = false,
         public readonly array $instanceScopedProviderIds = [],
         public readonly array $metadataFilters = [],
+        public readonly array $personalProviderIds = [],
     ) {
     }
 
@@ -206,6 +210,7 @@ final class WorkQuery {
             teamFilterActive:          $this->teamFilterActive,
             instanceScopedProviderIds: $this->instanceScopedProviderIds,
             metadataFilters:           $this->metadataFilters,
+            personalProviderIds:       $this->personalProviderIds,
         );
     }
 
@@ -219,6 +224,19 @@ final class WorkQuery {
         return $this->isInstanceAdmin
             && !$this->teamFilterActive
             && in_array($providerId, $this->instanceScopedProviderIds, true);
+    }
+
+    /**
+     * v4.21.10 — is this a row with no team from a personal provider?
+     *
+     * Such a row is the viewer's own and passes the membership filter, unless
+     * the viewer narrowed to particular teams: they asked to see those teams.
+     * A personal provider's row that does name a team gets no exemption.
+     */
+    public function isPersonalItem(string $providerId, string $teamId): bool {
+        return $teamId === ''
+            && !$this->teamFilterActive
+            && in_array($providerId, $this->personalProviderIds, true);
     }
 
     /** True when the caller asked for this category (or for everything). */

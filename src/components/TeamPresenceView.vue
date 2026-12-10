@@ -229,6 +229,12 @@
                                 <span v-if="!slotFor(member.userId, day.iso, 0).isUnset" class="presence-day-block__label">
                                     {{ slotFor(member.userId, day.iso, 0).label }}
                                 </span>
+                                <!-- v4.21.49 (DESIGN §2.309) — the place the member
+                                     picked, behind an ⓘ (4.21.46 put it on a second
+                                     line, which crowded the grid). -->
+                                <PresencePlaceInfo
+                                    v-if="placeText(slotFor(member.userId, day.iso, 0))"
+                                    :place="placeText(slotFor(member.userId, day.iso, 0))" />
                             </div>
                         </template>
 
@@ -242,6 +248,9 @@
                                 <span v-if="!slotFor(member.userId, day.iso, 0).isUnset" class="presence-day-block__label">
                                     {{ slotFor(member.userId, day.iso, 0).label }}
                                 </span>
+                                <PresencePlaceInfo
+                                    v-if="placeText(slotFor(member.userId, day.iso, 0))"
+                                    :place="placeText(slotFor(member.userId, day.iso, 0))" />
                             </div>
                             <div
                                 class="presence-day-block presence-day-block--half"
@@ -251,6 +260,9 @@
                                 <span v-if="!slotFor(member.userId, day.iso, 1).isUnset" class="presence-day-block__label">
                                     {{ slotFor(member.userId, day.iso, 1).label }}
                                 </span>
+                                <PresencePlaceInfo
+                                    v-if="placeText(slotFor(member.userId, day.iso, 1))"
+                                    :place="placeText(slotFor(member.userId, day.iso, 1))" />
                             </div>
                         </template>
                     </div>
@@ -278,7 +290,10 @@ import ChevronRightIcon from 'vue-material-design-icons/ChevronRight.vue'
 import EyeOffIcon       from 'vue-material-design-icons/EyeOff.vue'
 import { mapGetters } from 'vuex'
 import PresenceGridCell from './PresenceGridCell.vue'
+import PresencePlaceInfo from './PresencePlaceInfo.vue'
 import TogglePill from './TogglePill.vue'
+import { placeParts } from '../lib/myWorkToday.js'
+import { presenceFill } from '../lib/presenceColor.js'
 import { ICON_BODY, ICON_LARGE } from '../constants/uiTokens.js'
 
 /**
@@ -301,7 +316,7 @@ export default {
     components: {
         NcButton, NcLoadingIcon, NcAvatar,
         ChevronLeftIcon, ChevronRightIcon, EyeOffIcon,
-        PresenceGridCell, TogglePill,
+        PresenceGridCell, PresencePlaceInfo, TogglePill,
     },
     props: {
         teamId: { type: String, required: true },
@@ -639,8 +654,8 @@ export default {
         dayBlockStyle(userId, date, half) {
             const slot = this.slotFor(userId, date, half)
             // Team grid API returns 'color' (not 'presence_type_color')
-            if (!slot || !slot.color) return {}
-            return { backgroundColor: slot.color }
+            // v4.21.47 — a tint of the type colour, not the colour itself (DESIGN §2.310).
+            return presenceFill(slot?.color)
         },
 
         blockTitle(userId, date, half) {
@@ -648,14 +663,33 @@ export default {
             const halfLabel = half === 0 ? t('teamhub', 'Morning') : t('teamhub', 'Afternoon')
             if (!slot) return halfLabel
             // Team grid API returns 'label' (not 'presence_type_label')
-            return slot.label || halfLabel
+            return this.slotText(slot) || halfLabel
+        },
+
+        /**
+         * v4.21.46 — where a member is, by name: building, floor, room,
+         * as Today writes a place. Empty when they picked no room, the type
+         * asks for none, or the team hides reasons (the server sends none).
+         */
+        placeText(slot) {
+            return placeParts(slot?.place).join(', ')
+        },
+
+        /** v4.21.46 — the workplace with its place, for tooltips and screen readers. */
+        slotText(slot) {
+            const place = this.placeText(slot)
+            if (!place || !slot?.label) {
+                return slot?.label || ''
+            }
+            // TRANSLATORS: a member's workplace with where it is, e.g. "Office (HQ, 2nd floor, Aquarium)"
+            return t('teamhub', '{workplace} ({place})', { workplace: slot.label, place })
         },
 
         dayAriaLabel(member, day) {
             const am = this.slotFor(member.userId, day.iso, 0)
             const pm = this.slotFor(member.userId, day.iso, 1)
-            const amLabel = am?.label || t('teamhub', 'Not working')
-            const pmLabel = pm?.label || t('teamhub', 'Not working')
+            const amLabel = this.slotText(am) || t('teamhub', 'Not working')
+            const pmLabel = this.slotText(pm) || t('teamhub', 'Not working')
             if (this.sameTypeDay(member.userId, day.iso)) {
                 return t('teamhub', '{who} {day}: {status} all day', {
                     who: member.displayName, day: day.label, status: amLabel,
@@ -964,6 +998,8 @@ export default {
     display: flex;
     align-items: center;
     justify-content: center;
+    /* v4.21.49 — the label and the place's ⓘ side by side. */
+    gap: var(--th-space-xs);
     overflow: hidden;
     padding: 0 4px;
 }
@@ -981,6 +1017,9 @@ export default {
 }
 
 .presence-day-block__label {
+    /* v4.21.49 — gives way to the place's ⓘ rather than pushing it out. */
+    flex: 0 1 auto;
+    min-width: 0;
     font-size: var(--th-font-meta);
     font-weight: 500;
     overflow: hidden;

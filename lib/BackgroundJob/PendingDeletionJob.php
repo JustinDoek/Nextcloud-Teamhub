@@ -5,6 +5,7 @@ namespace OCA\TeamHub\BackgroundJob;
 
 use OCA\TeamHub\AppInfo\Application;
 use OCA\TeamHub\Db\PendingDeletionMapper;
+use OCA\TeamHub\Db\SubTeamMapper;
 use OCA\TeamHub\Service\AuditService;
 use OCA\TeamHub\Service\ResourceService;
 use OCA\TeamHub\Service\TeamService;
@@ -24,9 +25,12 @@ use Psr\Log\LoggerInterface;
  *      Deck board) via ResourceService::deleteTeamResource(). These were
  *      suspended (not deleted) at archive time for soft modes, so the Files
  *      folder and content have been preserved until now.
- *   2. Calls TeamService::deleteTeam() to destroy the Circles circle and all
- *      TeamHub-owned DB data.
- *   3. Marks the row status='completed'.
+ *   2. Calls TeamService::purgeTeamAsSystem() to destroy the Circles circle,
+ *      its sub-teams and all TeamHub-owned DB data. (Until v4.21.44 this was
+ *      deleteTeam(), which needs a signed-in owner; from cron there is none,
+ *      so every due team failed with "User not authenticated", every night.)
+ *   3. Marks the row status='completed', and the rows of the sub-teams
+ *      destroyed with it.
  *   4. Writes a team.deleted audit entry.
  *
  * Failures in individual deletions are caught and logged — one broken team
@@ -45,6 +49,8 @@ class PendingDeletionJob extends TimedJob {
         private AuditService          $auditService,
         private IDBConnection         $db,
         private LoggerInterface       $logger,
+        // v4.21.44 — to leave a sub-team's row to its main team's purge.
+        private SubTeamMapper         $subTeams,
     ) {
         parent::__construct($time);
         // Run once every 24 hours.
@@ -81,6 +87,14 @@ class PendingDeletionJob extends TimedJob {
             $teamId   = $pending->getTeamId();
             $teamName = $pending->getTeamName();
 
+            // v4.21.44 — a sub-team held by its main team's grace period is
+            // destroyed by the main team's purge, whichever row comes first in
+            // this list; purging it on its own first would be harmless but
+            // would log it as a team of its own.
+            if ($this->isHeldByPendingParent($teamId)) {
+                continue;
+            }
+
             try {
                 // ── Step 1: Destroy connected NC app resources ────────────────
                 // At soft-delete time these were suspended (share/ACL row
@@ -104,10 +118,11 @@ class PendingDeletionJob extends TimedJob {
                 }
 
                 // ── Step 2: Destroy the circle and TeamHub DB data ────────────
-                $this->teamService->deleteTeam($teamId);
+                $destroyed = $this->teamService->purgeTeamAsSystem($teamId);
 
                 $pending->setStatus('completed');
                 $this->pendingMapper->update($pending);
+                $this->pendingMapper->markCompleted($destroyed);
 
                 $this->auditService->log(
                     $teamId,
@@ -141,6 +156,16 @@ class PendingDeletionJob extends TimedJob {
                     'app'      => Application::APP_ID,
                 ]);
             }
+        }
+    }
+
+    /** Is this a sub-team whose main team is itself pending deletion? */
+    private function isHeldByPendingParent(string $teamId): bool {
+        try {
+            $parentId = $this->subTeams->parentOf($teamId);
+            return $parentId !== null && $this->pendingMapper->isTeamPendingDeletion($parentId);
+        } catch (\Throwable) {
+            return false;
         }
     }
 

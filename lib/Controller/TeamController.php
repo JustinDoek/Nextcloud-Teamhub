@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace OCA\TeamHub\Controller;
 
+use OCA\TeamHub\Attribute\RequiresLicence;
 use OCA\TeamHub\AppInfo\Application;
 use OCA\TeamHub\Constants\DashboardWidgets;
 use OCA\TeamHub\Constants\LayoutSchema;
@@ -126,6 +127,9 @@ class TeamController extends Controller {
         // v4.20.8 — recurring meetings: the licence gate, the RRULE and the
         // room check on every date of a series.
         private \OCA\TeamHub\Service\MeetingSeriesService $meetingSeries,
+        // v4.21.9 — Timeline, Collectives and IntraVox are licensed
+        // (docs/licensing-model-2026-12.md).
+        private \OCA\TeamHub\Service\LicensedFeatures $licensedFeatures,
         // v4.11.6 — the default issue process a new service team is seeded
         // with, from saveTeamType(). Beside TeamExpiryService for the same
         // reason: it follows from the template being written, not from a
@@ -142,6 +146,11 @@ class TeamController extends Controller {
         // intravoxDiagnostic endpoints.
         private \Psr\Container\ContainerInterface $container,
         private LoggerInterface $logger,
+        // v4.21.13 — "Microsoft 365 manages imported teams": the flag the
+        // sidebar hides membership controls by, and the 403 on the member
+        // endpoints (docs/m365-backup-sync.md § 5.4). A DI leaf (IConfig +
+        // the source ledger).
+        private \OCA\TeamHub\Service\Sync\M365TeamLock $m365Lock,
     ) {
         parent::__construct($appName, $request);
     }
@@ -157,7 +166,7 @@ class TeamController extends Controller {
             // controllers scope themselves off it and nesting would quietly
             // drop every sub-team out of their reach.
             $teams = $this->teamService->getSidebarTeams();
-            return new JSONResponse($teams);
+            return new JSONResponse(array_map(fn ($t) => is_array($t) ? $this->m365Lock->annotate($t) : $t, $teams));
         } catch (\Throwable $e) {
             $this->logger->error('Failed to list teams', [
                 'exception' => $e,
@@ -172,7 +181,7 @@ class TeamController extends Controller {
     public function getTeam(string $teamId): JSONResponse {
         try {
             $team = $this->teamService->getTeam($teamId);
-            return new JSONResponse($team);
+            return new JSONResponse(is_array($team) ? $this->m365Lock->annotate($team) : $team);
         } catch (\Exception $e) {
             return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_NOT_FOUND);
         }
@@ -197,7 +206,7 @@ class TeamController extends Controller {
     #[NoCSRFRequired]
     public function getTeamPreview(string $teamId): JSONResponse {
         try {
-            return new JSONResponse($this->teamService->getTeamPreview($teamId));
+            return new JSONResponse($this->m365Lock->closeJoining($this->teamService->getTeamPreview($teamId)));
         } catch (\Throwable $e) {
             $this->logger->debug('[TeamHub][TeamController] getTeamPreview: no team returned', [
                 'teamId' => $teamId,
@@ -663,6 +672,19 @@ class TeamController extends Controller {
             // resource-backed app, so Manage Team's `row ? row.enabled : true`
             // fallback showed every installed app as switched on for every team.
             $apps = $this->teamService->getTeamAppPresence($teamId);
+            // v4.21.9 — Collectives and IntraVox are licensed integrations.
+            // Unlicensed, the page sees them off and `licensed: false`, so
+            // Manage team can grey the switch with the reason. The resource
+            // itself is untouched and returns with a key.
+            if (!$this->licensedFeatures->areIntegrationsLicensed()) {
+                foreach ($apps as &$app) {
+                    if (in_array($app['app_id'], ['collectives', 'intravox'], true)) {
+                        $app['enabled']  = false;
+                        $app['licensed'] = false;
+                    }
+                }
+                unset($app);
+            }
             return new JSONResponse($apps);
         } catch (\Exception $e) {
             $this->logger->error('[TeamHub][TeamController] getTeamApps failed', [
@@ -705,6 +727,13 @@ class TeamController extends Controller {
 
                 $resourceKey = $this->appIdToResourceKey($appId);
 
+                // v4.21.9 — IntraVox is a licensed integration. Switching it
+                // on needs a licence; switching it off does not, because
+                // that path deletes data and stays the team admin's call.
+                if ($enabled && $resourceKey === 'intravox' && !$this->licensedFeatures->areIntegrationsLicensed()) {
+                    $this->licensedFeatures->requireLicensed('IntraVox needs a TeamHub licence.');
+                }
+
                 if ($enabled) {
                     // All apps including intravox now provision a resource on enable
                     $createResult = $this->resourceService->createTeamResources($teamId, [$resourceKey], $teamName);
@@ -724,6 +753,8 @@ class TeamController extends Controller {
             }
 
             return new JSONResponse(['success' => true, 'results' => $results]);
+        } catch (\OCA\TeamHub\Exception\LicenseGateException $e) {
+            return $this->exceptionResponse($e);
         } catch (\Exception $e) {
             $this->logger->error('[TeamHub][TeamController] updateTeamApps failed', [
                 'teamId' => $teamId,
@@ -771,6 +802,7 @@ class TeamController extends Controller {
         };
     }
 
+    #[RequiresLicence('IntraVox')]
     #[NoAdminRequired]
     #[NoCSRFRequired]
     public function getIntravoxSubPages(string $teamId): JSONResponse {
@@ -784,6 +816,7 @@ class TeamController extends Controller {
         }
     }
 
+    #[RequiresLicence('IntraVox')]
     #[NoAdminRequired]
     #[NoCSRFRequired]
     public function getIntravoxTeamPage(string $teamId): JSONResponse {
@@ -797,6 +830,7 @@ class TeamController extends Controller {
         }
     }
 
+    #[RequiresLicence('IntraVox')]
     #[NoAdminRequired]
     public function createIntravoxPage(string $teamId): JSONResponse {
         try {
@@ -839,6 +873,7 @@ class TeamController extends Controller {
      *
      * No `#[NoCSRFRequired]`: this writes.
      */
+    #[RequiresLicence('IntraVox')]
     #[NoAdminRequired]
     public function createIntravoxSubPage(string $teamId): JSONResponse {
         try {
@@ -858,6 +893,7 @@ class TeamController extends Controller {
         }
     }
 
+    #[RequiresLicence('IntraVox')]
     #[NoAdminRequired]
     public function deleteIntravoxPage(string $teamId): JSONResponse {
         try {
@@ -874,6 +910,7 @@ class TeamController extends Controller {
         }
     }
 
+    #[RequiresLicence('IntraVox')]
     #[NoAdminRequired]
     public function invalidateIntravoxCache(string $teamId): JSONResponse {
         try {
@@ -895,7 +932,9 @@ class TeamController extends Controller {
         try {
             $this->memberService->requireMemberLevel($teamId);
             return new JSONResponse([
-                'collectives_enabled'   => $this->collectivesService->isEnabledForTeam($teamId),
+                // v4.21.9 — a licensed integration: reported off while unlicensed.
+                'collectives_enabled'   => $this->licensedFeatures->areIntegrationsLicensed()
+                    && $this->collectivesService->isEnabledForTeam($teamId),
                 'collectives_installed' => $this->collectivesService->isInstalled(),
             ]);
         } catch (\Exception $e) {
@@ -903,6 +942,7 @@ class TeamController extends Controller {
         }
     }
 
+    #[RequiresLicence('Collectives')]
     #[NoAdminRequired]
     public function saveCollectivesConfig(string $teamId): JSONResponse {
         try {
@@ -1167,6 +1207,7 @@ class TeamController extends Controller {
      * [from, to] can still render as an empty lane. Deck-specific and
      * independently try-caught so a Deck failure never breaks `events`.
      */
+    #[RequiresLicence('Timeline')]
     #[NoAdminRequired]
     #[NoCSRFRequired]
     public function getTimeline(string $teamId): JSONResponse {
@@ -1224,9 +1265,10 @@ class TeamController extends Controller {
     public function getTimelineConfig(string $teamId): JSONResponse {
         try {
             $this->memberService->requireMemberLevel($teamId);
-            $stored = $this->config->getAppValue(Application::APP_ID, 'timeline_enabled_' . $teamId, '1');
+            // v4.21.9 — Timeline is licensed: the stored switch is kept and
+            // reported off while unlicensed, so the tab is hidden.
             return new JSONResponse([
-                'timeline_enabled' => $stored === '1',
+                'timeline_enabled' => $this->licensedFeatures->isTimelineAvailable($teamId),
             ]);
         } catch (\Throwable $e) {
             return $this->exceptionResponse($e, 'Team operation failed');
@@ -1239,6 +1281,7 @@ class TeamController extends Controller {
      * Updates the timeline enabled state. Body: { timeline_enabled: 0|1 }.
      * Team admin required (mirrors the DecisionController saveConfig auth).
      */
+    #[RequiresLicence('Timeline')]
     #[NoAdminRequired]
     public function saveTimelineConfig(string $teamId): JSONResponse {
         try {
@@ -1792,6 +1835,19 @@ class TeamController extends Controller {
      * is the larger regression; moving those throws to `ValidationException`
      * is the change that would let this helper go.
      */
+    /**
+     * v4.21.13 — the member endpoints' refusal on a team Microsoft 365
+     * manages (docs/m365-backup-sync.md § 5.4). Checked before the role
+     * check on purpose: nobody, owner included, changes this membership in
+     * TeamHub, so there is nothing for the role to decide.
+     */
+    private function m365LockedResponse(): JSONResponse {
+        return new JSONResponse([
+            'error' => 'Membership of this team is managed in Microsoft 365.',
+            'code'  => \OCA\TeamHub\Service\Sync\M365TeamLock::ERROR_CODE,
+        ], Http::STATUS_FORBIDDEN);
+    }
+
     private function clientErrorResponse(\Exception $e): JSONResponse {
         if ($e instanceof \OCA\TeamHub\Exception\AccessDeniedException
             || $e instanceof \OCA\TeamHub\Exception\NotFoundException
@@ -2446,7 +2502,7 @@ class TeamController extends Controller {
     public function browseAllTeams(): JSONResponse {
         try {
             $teams = $this->teamService->browseAllTeams();
-            return new JSONResponse($teams);
+            return new JSONResponse(array_map(fn ($t) => is_array($t) ? $this->m365Lock->closeJoining($t) : $t, $teams));
         } catch (\Exception $e) {
             return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_INTERNAL_SERVER_ERROR);
         }
@@ -2454,6 +2510,9 @@ class TeamController extends Controller {
 
     #[NoAdminRequired]
     public function requestJoinTeam(string $teamId): JSONResponse {
+        if ($this->m365Lock->isLocked($teamId)) {
+            return $this->m365LockedResponse();
+        }
         try {
             $this->memberService->requestJoinTeam($teamId);
             return new JSONResponse(['success' => true]);
@@ -2533,6 +2592,9 @@ class TeamController extends Controller {
 
     #[NoAdminRequired]
     public function removeMember(string $teamId, string $userId): JSONResponse {
+        if ($this->m365Lock->isLocked($teamId)) {
+            return $this->m365LockedResponse();
+        }
         try {
             // type=user (default), group, circle or — v4.14.16 — federated,
             // mapped to Circles' user_type. A federated target is removed
@@ -2555,6 +2617,9 @@ class TeamController extends Controller {
 
     #[NoAdminRequired]
     public function updateMemberLevel(string $teamId, string $userId): JSONResponse {
+        if ($this->m365Lock->isLocked($teamId)) {
+            return $this->m365LockedResponse();
+        }
         try {
             $body = $this->request->getParams();
             if (!isset($body['level'])) {
@@ -2595,6 +2660,9 @@ class TeamController extends Controller {
 
     #[NoAdminRequired]
     public function approveRequest(string $teamId, string $userId): JSONResponse {
+        if ($this->m365Lock->isLocked($teamId)) {
+            return $this->m365LockedResponse();
+        }
         try {
             $this->memberService->approveRequest($teamId, $userId);
             return new JSONResponse(['success' => true]);
@@ -2615,6 +2683,9 @@ class TeamController extends Controller {
 
     #[NoAdminRequired]
     public function inviteMembers(string $teamId): JSONResponse {
+        if ($this->m365Lock->isLocked($teamId)) {
+            return $this->m365LockedResponse();
+        }
         try {
             $this->memberService->requireModeratorLevel($teamId);
             $body = $this->request->getParams();
@@ -2913,13 +2984,80 @@ class TeamController extends Controller {
             if ($m->getDeclaringClass()->getName() === $ref->getName()) {
                 $params = [];
                 foreach ($m->getParameters() as $p) {
-                    $type = $p->getType() ? $p->getType()->getName() : 'mixed';
+                    // (string) rather than getName(): a union type has no getName().
+                    $type = $p->getType() !== null ? (string)$p->getType() : 'mixed';
                     $params[] = $type . ' $' . $p->getName();
                 }
                 $methods[] = $m->getName() . '(' . implode(', ', $params) . ')';
             }
         }
         return $methods;
+    }
+
+    /**
+     * The Deck classes the Microsoft 365 Planner import writes through
+     * (v4.21.26, `docs/m365-planner-import.md` § 6 and step 1): mappers and
+     * entities for boards, stacks, cards, labels and assignments.
+     *
+     * Read-only reflection, nothing is instantiated but the entities, whose
+     * constructors only register their column types. For a mapper it lists
+     * every public method with the class that declares it, so the inherited
+     * `insert`/`update`/`delete` of `QBMapper` show too; for an entity its
+     * fields and column types, which name the magic setters. Both names of
+     * the assignment classes are probed: Deck renamed `AssignedUsers` to
+     * `Assignment`. A class that is missing is reported, not fatal.
+     */
+    private function deckPlannerProbe(): array {
+        $out = ['deckVersion' => $this->appManager->getAppVersion('deck')];
+        $mappers = [
+            'BoardMapper', 'StackMapper', 'CardMapper', 'LabelMapper',
+            'AssignmentMapper', 'AssignedUsersMapper', 'AclMapper',
+        ];
+        foreach ($mappers as $short) {
+            $class = 'OCA\\Deck\\Db\\' . $short;
+            if (!class_exists($class)) {
+                $out[$short] = 'missing';
+                continue;
+            }
+            try {
+                $methods = [];
+                foreach ((new \ReflectionClass($class))->getMethods(\ReflectionMethod::IS_PUBLIC) as $m) {
+                    if ($m->isStatic() || str_starts_with($m->getName(), '__')) {
+                        continue;
+                    }
+                    $params = [];
+                    foreach ($m->getParameters() as $p) {
+                        $params[] = ($p->getType() !== null ? (string)$p->getType() : 'mixed') . ' $' . $p->getName()
+                            . ($p->isDefaultValueAvailable() ? ' = ' . var_export($p->getDefaultValue(), true) : '');
+                    }
+                    $declared = $m->getDeclaringClass()->getShortName();
+                    $methods[] = $m->getName() . '(' . implode(', ', $params) . ')'
+                        . ($m->getReturnType() !== null ? ': ' . $m->getReturnType() : '')
+                        . ($declared !== $short ? '  [' . $declared . ']' : '');
+                }
+                sort($methods);
+                $out[$short] = ['class' => $class, 'methods' => $methods];
+            } catch (\Throwable $e) {
+                $out[$short] = 'error: ' . $e->getMessage();
+            }
+        }
+        foreach (['Board', 'Stack', 'Card', 'Label', 'Assignment', 'AssignedUsers'] as $short) {
+            $class = 'OCA\\Deck\\Db\\' . $short;
+            if (!class_exists($class)) {
+                $out[$short] = 'missing';
+                continue;
+            }
+            try {
+                $entity = new $class();
+                $out[$short] = [
+                    'class'  => $class,
+                    'fields' => method_exists($entity, 'getFieldTypes') ? $entity->getFieldTypes() : [],
+                ];
+            } catch (\Throwable $e) {
+                $out[$short] = 'error: ' . $e->getMessage();
+            }
+        }
+        return $out;
     }
 
     // NC admin required — no #[NoAdminRequired] attribute intentionally omitted
@@ -3112,6 +3250,8 @@ class TeamController extends Controller {
             } catch (\Throwable $e) {
                 $info['dependenciesProbeError'] = $e->getMessage();
             }
+
+            $info['plannerImport'] = $this->deckPlannerProbe();
 
             return new JSONResponse($info);
         } catch (\Throwable $e) {

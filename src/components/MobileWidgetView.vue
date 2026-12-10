@@ -440,6 +440,14 @@ export default {
         team() { return this.currentTeam || {} },
 
         /**
+         * v4.21.13 — Invite, from moderator up, unless Microsoft 365 manages
+         * this team's membership (docs/m365-backup-sync.md § 5.4).
+         */
+        canInviteMembers() {
+            return this.isTeamModerator && this.team.m365Managed !== true
+        },
+
+        /**
          * v4.13.26 — whether the widget on screen is a blank canvas, i.e. an
          * iframe whose height has to come from this view rather than from its
          * own content. Only a package capability can be one.
@@ -719,7 +727,7 @@ export default {
                             handler: () => this.$emit('copy-link'),
                         },
                     ]
-                    if (this.isTeamModerator) {
+                    if (this.canInviteMembers) {
                         actions.push({
                             key: 'invite',
                             label: t('teamhub', 'Invite user'),
@@ -753,7 +761,7 @@ export default {
                 }
 
                 case 'widget-members':
-                    if (!this.isTeamModerator) return []
+                    if (!this.canInviteMembers) return []
                     return [{
                         key: 'invite-members',
                         label: t('teamhub', 'Invite members'),

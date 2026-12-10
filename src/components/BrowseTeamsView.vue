@@ -187,6 +187,12 @@
                          SKILLS.md § Permissions an action a role cannot take is
                          hidden, not shown disabled — so there is no button here
                          at all, only the reason there isn't one. -->
+                    <!-- v4.21.13 — Microsoft 365 manages this team's membership
+                         (docs/m365-backup-sync.md § 5.4): the server reports it
+                         as closed, and this says why instead of Invite only. -->
+                    <span v-else-if="team.m365Managed" class="team-card__invite-only">
+                        {{ t('teamhub', 'Managed in Microsoft 365') }}
+                    </span>
                     <span v-else class="team-card__invite-only">
                         {{
                             // TRANSLATORS: status label; this team admits new members by invitation only, so there is nothing to click

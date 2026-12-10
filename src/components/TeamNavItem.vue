@@ -82,7 +82,7 @@
                 {{ t('teamhub', 'Copy link') }}
             </NcActionButton>
             <NcActionButton
-                v-if="(team.level || 0) >= 4 && !isRemote"
+                v-if="(team.level || 0) >= 4 && !isRemote && !team.m365Managed"
                 close-after-click
                 :aria-label="t('teamhub', 'Invite members')"
                 @click="$emit('invite', team.id)">

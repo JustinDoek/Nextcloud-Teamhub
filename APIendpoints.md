@@ -5,6 +5,42 @@
 
 ---
 
+## Setup tasks (added 4.21.10)
+
+DESIGN §2.298. The tasks are My Work rows of the provider `setup`; listing and completing them is `GET /api/v1/mywork` and `POST /api/v1/mywork/action` as for any row.
+
+### `POST /api/v1/setup-tasks/seed` (`setupTask#seed`)
+
+Records today as the caller's setup-task due date, the first time they open TeamHub. `#[NoAdminRequired]`, CSRF-checked, not licence-gated (it shows nothing). Idempotent: `{ "seeded": true }` the first time, `false` after, and `false` on an instance that was upgraded rather than installed fresh. 401 without a session.
+
+### Changed: `GET /api/v1/mywork`
+
+- **Rows with no team.** A row of a personal provider (`setup`) has `teamId: ""` and `teamName: ""`. It is returned to a caller in no team at all, and left out when the caller filters by `teamIds`. Grouped by team or project, such rows sit under *Not in a team*.
+- **`openTarget.kind: "page"`**, with `page` one of `docs`, `admin_settings`, `personal_settings`, `create_team`. Any other page normalises to `external`.
+- Setup rows: `resourceType: "setup_task"`, `status` `setup_open` or `setup_done`, `metadata.actionLabels.complete` *Mark as done*.
+
+### Changed: `POST /api/v1/mywork/action`
+
+A caller in no team may act on a personal provider's row; every other provider still answers 403 *You are not a member of any team.*
+
+### Page initial state
+
+`setupTasks: { seed: bool, open: int }` on the TeamHub page.
+
+## Licensed under the 2026-12 free product (changed 4.21.9)
+
+Under `docs/licensing-model-2026-12.md` these routes answer **`403 { error, licenseGate: true, enforcementLevel }`** without an active licence (enforcement `none` or `grace` passes), before the controller runs (`LicenceMiddleware`, `#[RequiresLicence]`). No route was added or removed; the response is the envelope Sub-teams, My Work and workflows already use. Membership and role checks are unchanged and still answer first where they did.
+
+- **People:** every route of `PresenceAdminController`, `PresenceTeamController`, `PresenceUserController`, `PeopleProfileController`, except `GET /api/v1/teams/{teamId}/presence/config`, which stays free and answers `presence_enabled: false`, `shifts_enabled: false` when unlicensed.
+- **Decisions:** every route of `DecisionController` except its `getConfig`, which stays free and reports the module unavailable.
+- **Timeline:** `teamController#getTimeline`, `#saveTimelineConfig`. `getTimelineConfig` stays free and answers `enabled: false`.
+- **Collectives:** `#saveCollectivesConfig`. `getCollectivesConfig` answers `enabled: false`.
+- **IntraVox:** `#getIntravoxSubPages`, `#getIntravoxTeamPage`, `#createIntravoxPage`, `#createIntravoxSubPage`, `#deleteIntravoxPage`, `#invalidateIntravoxCache`. `getTeamApps` marks `intravox` and `collectives` `enabled: false, licensed: false`; `updateTeamApps` enabling IntraVox answers the gate.
+- **RoomVox:** no route; `RoomAvailabilityService` leaves RoomVox rooms out of the catalogue.
+- **Templates and policies:** `policy#createProfile`, `#updateProfile`, `#destroyProfile`, `#createTemplate`, `#updateTemplate`, `#destroyTemplate`, `#propagateProfile`, `#propagateTemplate`, `#applyProfile`, `#clearProfile`; `layoutDefault#saveTemplateDefault`, `#clearTemplateDefault`; `provisioning#saveBlueprint`, `#resetBlueprint`; `integrationAdmin#includeInTemplate`, `#removeFromTemplate`, `#reconcile`. Reads stay free.
+- **Bulk import from CSV:** `teamImport#validate`, `#start`. The history and an import already running stay free.
+- **Workflows:** `POST /api/v1/teams/{teamId}/workflows/{definitionKey}` answers the gate for every built-in definition (none allows unlicensed use); `capabilities.start_built_in` is false on the basic tier. Finishing a workflow that exists is never refused.
+
 ## Team folders managed by other apps (added 4.20.48)
 
 DESIGN §2.283. Registration itself is in-process only (`developers.md`).
@@ -56,6 +92,7 @@ Read-only. What other apps registered for the team through Nextcloud's Teams API
 - **200:** `{ available, providers: [{ id, name, icon, resources: [{ id, label, url, icon }] }], failed: [{ id, name }] }`. `icon` is `{ type: "emoji" | "svg" | "url", value }` or `null`. `available: false` when Nextcloud has no team support.
 - TeamHub's own provider, every resource TeamHub actively shows (registry status `active`) and, since 4.20.42, every resource a team admin ignored in the resource review (status `ignored`) are left out. Pending resources are shown. A provider that throws is listed in `failed`; the request still answers 200. At most 50 resources per provider; rows with an unsafe URL are dropped.
 - Writes nothing: no registry rows, no `teamhub_team_app_resources` change.
+- **Tables (since 4.21.43).** Tables 2.5.0 registers no provider, so TeamHub registers one for it, `teamhub_tables` (`TablesTeamResourceProvider`, named *Tables*): every table shared with the team's circle and not archived, labelled with its title, its emoji or the Tables glyph as icon, linking to `/apps/tables/#/table/{id}`. Read from Tables' `ShareMapper` and `TableMapper`; nothing when Tables is not installed, and it steps aside when a provider with id `tables` is registered. It is a provider like any other: it appears on Nextcloud's own Teams page too, and an administrator can switch it off.
 
 ---
 
@@ -358,6 +395,8 @@ The write is one transaction: a range either lands or it does not. `part` addres
 **What a colleague sees is `Unavailable`** — never *Sick*, never the reason, and with the team's existing `hide_reasons` setting the label goes too. The reason stays in TeamHub's own rows, which is to say an operator with database access can still read it.
 
 ### Availability comes from the calendar, and only the meeting wizard asks
+
+**Added in 4.21.46: `GET /api/v1/teams/{teamId}/presence` cells carry `place`.** `{ "building": "HQ", "floor": "2nd floor", "room": "Aquarium" }` for the room the member picked, or `null`: when no room was picked or it no longer exists, when the type asks for no location, for time off (`Unavailable`), for holidays, and always when the team hides reasons. Read through `PresencePlaceIndex` (DESIGN §2.309). The People tab shows it in the full-day block, the tooltip and the row's aria-label.
 
 **Changed in 4.13.64: `GET /api/v1/teams/{teamId}/presence` no longer returns `availability` or `availability_samples`.** A client reading either gets nothing; both keys are gone from both branches of the response, including the zero-member one. The grid's sampled dots are removed with them (DESIGN §2.230) — two samples per member per day were fourteen `checkMany()` calls per grid load for a signal that needed a caveat sentence above the table to avoid being misread.
 
@@ -884,6 +923,100 @@ The whole queue for one page.
 The five category counts only — the cheap call behind the sidebar badge.
 
 **Response 200**: `{ "counts": { "action_required": 3, … } }`
+
+### `GET /api/v1/mywork/agenda?from=&to=` (4.21.2)
+
+The agenda of the **Today** overview on TeamHub's home screen (v4.21.5; My Work's Today tab in 4.21.2 to 4.21.4): the session user's calendar events overlapping `[from, to)`. `from` and `to` are Unix seconds chosen by the browser (its own midnights), `to > from`, at most four days apart; anything else is **400**. Licence-gated like the rest of My Work (403 with `licenseGate: true`). `#[NoAdminRequired]`, CSRF-checked (no `#[NoCSRFRequired]`). No team parameter: the teams are the user's own memberships.
+
+Two sources (`MyWorkAgendaService`): the user's **default calendar** (`dav`/`defaultCalendar`, else `personal`, else their first event calendar), every event except an invitation they declined; and every **team calendar** of their teams, filtered by `CalendarEventReader::viewerRelation()` (named attendee or organiser, or no attendee list at all; declined left out). An occurrence in both (an invitation delivered to the default calendar) appears once, as the team's, keyed by UID and start.
+
+**Response 200**:
+
+```json
+{
+  "available": true,
+  "events": [{
+    "id": "12:345:1764496800",
+    "title": "Weekly review",
+    "start": 1764496800, "end": 1764500400,
+    "allDay": false, "startDate": null, "endDate": null,
+    "location": "Room 2",
+    "talkUrl": null,
+    "source": "team", "teamId": "abc…", "teamName": "Marketing",
+    "calendarName": "Marketing",
+    "response": "accepted",
+    "url": "/apps/calendar/timeGridDay/now/edit/sidebar/…/1764496800"
+  }]
+}
+```
+
+`available: false` (and no events) when the Calendar app is not installed. All-day events carry `startDate`/`endDate` as `YYYY-MM-DD`, the end exclusive, so the client places them by date in its own timezone. `response` is `needs_action`, `tentative`, `accepted`, `organiser` or `null` (the user's own event, or a team event without invitations). `location` is empty when the location is a Talk link, which is in `talkUrl` instead. `url` is a path below the web root for `generateUrl()`. All-day first, then by start; at most 300 events, 200 read per calendar.
+
+### `GET /api/v1/mywork/workplace?date=YYYY-MM-DD` (4.21.3)
+
+The top of the **Today** overview on TeamHub's home screen (v4.21.5; My Work's Today tab in 4.21.3 and 4.21.4): where the session user works on `date` (the browser's today) and the day after, per half-day, and which teammates are at the same place today (`MyWorkWorkplaceService`). A malformed `date` is **400**. Licence-gated like the rest of My Work. `#[NoAdminRequired]`, CSRF-checked. `{ "available": false }` when People is off for the instance (`presence_module_enabled`).
+
+Colleagues come only from the user's teams where People is on and reasons are shown (`presence_enabled` and not `hide_reasons`), so the answer never shows more than those teams' People tab. A colleague matches a half-day when they have the same presence type as the user and, when both named one, the same building (a room's floor's building; with a single building on the instance, an office day without a room is in it). On a public holiday nobody matches. When the user is at no meeting place (a type that neither needs a location nor is `office`), `mode` is `office` and the list is teammates at the office; away all day, or no office type, gives `mode: none`.
+
+**Response 200**:
+
+```json
+{
+  "available": true,
+  "today": { "date": "2026-12-01", "halves": [
+    { "typeId": 3, "slug": "office", "label": "Office", "color": "#1E88E5", "away": false, "holiday": false,
+      "meetable": true, "building": "HQ", "buildingId": 1, "floor": "2nd floor", "room": "",
+      "override": false, "roomId": null },
+    null
+  ] },
+  "tomorrow": { "date": "2026-12-02", "halves": [ … ] },
+  "colleagues": {
+    "mode": "together",
+    "people": [{ "userId": "inge", "displayName": "Inge", "halves": [0, 1], "teams": ["Marketing"] }],
+    "total": 1,
+    "truncated": false
+  }
+}
+```
+
+`halves` is `[morning, afternoon]`, `null` where nothing is planned. `override` (4.21.45) is true when that half-day was changed for the date rather than coming from the weekly workplace (time off set for the date is an override too; the client tells the two apart by `away`); `roomId` is the slot's room, or `null`. Today's *Change for today* writes through `PUT /presence/slots/override` and its *Restore usual workplace* through `PUT /presence/slots/override-range` with `restore: true`; no route of its own. `mode` is `together`, `office` or `none`. `people` holds at most 60 (sorted by name), `total` counts them all; `truncated` says more than 500 colleagues were in the user's teams and the rest were not looked at. `birthdays` (4.21.23, Today's People widget): teammates whose birthday is `date` or one of the six days after it, `[{ userId, displayName, date, today }]`, soonest first, at most 10, the user left out. Only teams where the department birthday widget would show them count, with the same per-person rules (`BirthdaysService::thisWeek`: their TeamHub sharing choice, account scope, profile visibility); never a birth year. An error there gives `[]` and leaves the rest of the answer standing.
+
+### `GET /api/v1/mywork/shifts?date=YYYY-MM-DD` (4.21.6)
+
+The **Shifts** widget on Today (DESIGN §2.295): the session user's published shifts and the hand-over requests they could take over (`MyWorkShiftsService`). `date` is the browser's today; a malformed one is **400**. Licence-gated like the rest of My Work. `#[NoAdminRequired]`, CSRF-checked. `{ "available": false }` when the Shifts module is not offerable (People off or no licence) or none of the user's teams has Shifts on.
+
+`mine`: the user's published shifts today and tomorrow in teams with Shifts on, plus yesterday's when it runs past midnight (`endsNextDay`), with `handoverRequestId` when the user has an open request on it. `requests`: other members' open hand-over requests on published shifts from today to the end of this ISO week (`weekEnd`, the Sunday; 4.21.22, until then today and tomorrow) in those teams, leaving out the user's own and shifts the user is already on, sorted by date and start time, at most 20 (`truncated`). `open` (4.21.22): published shifts in the same window with places left (`openCount` = `requiredCount` minus assignments) that the user is not on, same order, at most 20 (`openTruncated`). Taking over and withdrawing go through `POST /teams/{teamId}/roster/handovers/{requestId}/claim|withdraw`, taking an open place through `POST /teams/{teamId}/roster/shifts/{shiftId}/claim`, which check everything again. The client leaves out a shift of today that has already ended, and shows tomorrow's `mine` in the Tomorrow widget.
+
+**Response 200**:
+
+```json
+{
+  "available": true,
+  "mine": [{
+    "id": 12, "teamId": "t1", "teamName": "Front desk", "date": "2026-12-02", "day": "today",
+    "typeLabel": "Early", "color": "#123456", "startTime": "07:00", "endTime": "15:00",
+    "endsNextDay": false, "role": "", "handoverRequestId": 77
+  }],
+  "requests": [{
+    "id": 2, "teamId": "t1", "teamName": "Front desk", "requesterUid": "inge", "requesterName": "Inge",
+    "reason": "Dentist", "shift": { "id": 21, "day": "today", "typeLabel": "Early", "startTime": "07:00", "endTime": "15:00", "…": "…" }
+  }],
+  "truncated": false,
+  "open": [{ "id": 33, "date": "2026-12-05", "day": "later", "typeLabel": "Night", "openCount": 1, "…": "…" }],
+  "openTruncated": false,
+  "weekEnd": "2026-12-06"
+}
+```
+
+`day` is `yesterday`, `today`, `tomorrow` or (4.21.22) `later`, a day further into this week. `role` is the shift's notes (the roster card shows it instead of the type when set). A shift whose type was deleted carries the translated *Removed shift type*.
+
+### `GET|PUT|DELETE /api/v1/mywork/today-layout` (4.21.6)
+
+The session user's arrangement of Today's widgets (DESIGN §2.295), in `oc_preferences` (`teamhub` / `today_layout_v1`), through `TodayLayoutService`. Licence-gated like the rest of My Work. `#[NoAdminRequired]`, CSRF-checked. Only ever the caller's own layout.
+
+- **GET** → `{ "layout": { "items": [...], "hidden": [...] } }`, or `{ "layout": null }` when none is saved (the client uses the shipped default).
+- **PUT** body `{ "items": [{ "i": "due", "x": 0, "y": 0, "w": 8, "h": 5 }], "hidden": ["tomorrow"] }`. Both must be arrays, else **400**. Answers `{ "layout": … }` as stored after cleaning: known widget ids (`where`, `appointments`, `due`, `tomorrow`, `shifts`) once each, integer cells on the 12-column grid (`x + w ≤ 12`, `h ≤ 20`, `y ≤ 200`), known hidden ids without repeats. Anything else is dropped, not refused.
+- **DELETE** removes the preference → `{ "layout": null }`.
 
 ### `GET /api/v1/mywork/providers`
 
@@ -2072,6 +2205,10 @@ The personal "What’s new" feed. Combines team messages from every team the cal
 
 ---
 
+### `POST /api/v1/messages/feed/seen`  *(added 4.21.24)*
+
+Opening **What's new** marks every team of the caller seen (`MessageService::markAllTeamsSeen`, the same `teamhub_last_seen` rows `POST /teams/{teamId}/seen` writes), which clears Today's **Unread messages** count and the sidebar's unread badges. Only the caller's own rows, for the teams the feed resolves for them. Licence-gated like the feed (**403** with `licenseGate`). `#[NoAdminRequired]`, CSRF-checked. **Response 200**: `{ "teams": 4 }`, the number of teams marked.
+
 ### `GET|PUT /api/v1/messages/feed/preferences`  *(added 4.5.26)*
 
 The viewer's saved Feed control defaults — the "Save as default" button on the rail. Personal, no team scope; stored as one JSON blob in `oc_preferences` under the `teamhub` app id, the same shape My Work's personal preferences use.
@@ -2483,17 +2620,18 @@ User-scoped UI preferences stored in `oc_preferences` under the `teamhub` app id
 
 **Response 200**:
 ```json
-{ "gettingStartedHint": true, "showBusyOnTeamCalendars": true }
+{ "gettingStartedHint": true, "showBusyOnTeamCalendars": true, "morningBriefing": true }
 ```
 
 - `showBusyOnTeamCalendars` (4.20.15) — whether the team calendar may show this user's busy times to their teammates (`busy_on_team_calendars` in `oc_preferences`, default `true`). Read by `GET …/calendar/busy-people` below. Not a security boundary: Nextcloud's own free/busy answers anyone who invites this user in Calendar. DESIGN §2.267.
+- `morningBriefing` (4.21.48) — whether this user gets the 07:00 morning briefing notification (`morning_briefing` in `oc_preferences`, default `true`; `'0'` is off). Read by `MorningBriefingService`. Only meaningful on a licensed instance, where the personal settings show the switch. DESIGN §2.311.
 - `gettingStartedHint` — whether to render the "Need help getting started?" callout above the sidebar help button. Defaults to `true` for every user including existing ones. The callout is additionally gated on the instance being unlicensed, since the help button it points at is itself licence-gated.
 
 ### `PUT /api/v1/preferences`
 
 **Auth**: any logged-in user (`#[NoAdminRequired]`). CSRF-protected — no `#[NoCSRFRequired]`.
 
-**Body**: `{ "gettingStartedHint"?: bool, "showBusyOnTeamCalendars"?: bool }`. Only keys present in the body are written, so a future preference can be added without every caller sending the whole set. A non-boolean value returns `400`; `true`/`false`/`1`/`0`/`"true"`/`"false"` are all accepted.
+**Body**: `{ "gettingStartedHint"?: bool, "showBusyOnTeamCalendars"?: bool, "morningBriefing"?: bool }`. Only keys present in the body are written, so a future preference can be added without every caller sending the whole set. A non-boolean value returns `400`; `true`/`false`/`1`/`0`/`"true"`/`"false"` are all accepted.
 
 **Response 200**: the same envelope as the GET, reflecting the stored state.
 
@@ -3662,7 +3800,9 @@ Admin-only diagnostic — lists `\OCA\Deck\Db\CardMapper`'s public method signat
 
 **Auth**: NC **server admin** required (`IGroupManager::isAdmin`). Read-only — creates, modifies, and deletes nothing.
 
-**Response 200**: `{ installed, CardMapper?: { class, methods }, CardMapper_error?, AssignedUsersMapper?: {...}, AssignedUsersMapper_error?, CardService?: {...}, CardService_error?, AssignmentService?: {...}, AssignmentService_error? }`.
+**Response 200**: `{ installed, CardMapper?: { class, methods }, CardMapper_error?, AssignedUsersMapper?: {...}, AssignedUsersMapper_error?, CardService?: {...}, CardService_error?, AssignmentService?: {...}, AssignmentService_error?, dependencies?, plannerImport? }`.
+
+**`plannerImport`** (4.21.26, step 1 of `docs/m365-planner-import.md`): `{ deckVersion, <Mapper>: { class, methods } | "missing" | "error: …", <Entity>: { class, fields } | "missing" | "error: …" }` for the mappers `BoardMapper`, `StackMapper`, `CardMapper`, `LabelMapper`, `AssignmentMapper`, `AssignedUsersMapper`, `AclMapper` and the entities `Board`, `Stack`, `Card`, `Label`, `Assignment`, `AssignedUsers`. A mapper's `methods` include inherited ones, each marked `[DeclaringClass]` when it is not the mapper's own, with parameter defaults and return types; an entity's `fields` are its column types (`Entity::getFieldTypes()`), which name its setters. Union types render as `string|int` (the older lists above used `getName()`, which failed on a union type; fixed in the same version).
 
 ---
 
@@ -4139,6 +4279,112 @@ Clears the *Recent imports* list: deletes every run that is over, and its rows.
 A run whose status is `running` is **left alone** — it is in flight, and dropping it would take work off somebody's screen and orphan the button that reopens it. Every other status goes, `validated` included: an unconfirmed preview cannot be reopened from the panel, so it is history like any other row. So `removed` can be lower than the number of rows the list showed, and `0` is a normal answer. If a `validated` run is cleared while another administrator has that preview open, their confirm fails with `404` rather than importing part of a file that no longer exists. The teams a cleared run created are untouched — the run row is bookkeeping about an operation, not the operation's result.
 
 **Failures**: `403` not an admin.
+
+---
+
+## Microsoft 365 import endpoints (added 4.21.12)
+
+The API the client's own script calls to keep TeamHub in step with Microsoft 365 (standby) or to migrate once. Design record: `docs/m365-backup-sync.md` § 6. Backed by `SyncRunController`, `SyncRunService`, `SyncFileReader` and `SyncRunJob`.
+
+**Who:** Nextcloud administrators only. `#[AuthorizedAdminSetting]` on every method, and the service checks `isAdmin()` again. The script authenticates with an app password.
+
+**Licence:** checked in the service with `LicenseService::allowsAdvancedCreation()`, not by `#[RequiresLicence]`, so the refusal carries a code: `403 {"error", "code": "licence_required", "licenseGate": true}`.
+
+**Refusals** are always `{"error": "<English message>", "code": "<stable code>"}` with a 4xx status. The code is the contract; the message may change.
+
+| Code | Status | Meaning |
+|---|---|---|
+| `forbidden` | 403 | not a Nextcloud administrator |
+| `licence_required` | 403 | no licence for this |
+| `invalid_kind` | 400 | `kind` is not `teams`, `channels`, `content`, `planner`, `calendar` or `lists` (`planner` since 4.21.28, `calendar` since 4.21.35, `lists` since 4.21.39) |
+| `invalid_file` | 400 | no file, unreadable, empty, a CSV missing a required column, invalid JSON |
+| `schema_unknown` | 400 | the content file's `schema` is not `teamhub-content/1` or `/2`, or the planner file's is not `teamhub-planner/1`, or the calendar file's is not `teamhub-calendar/1`, or the lists file's is not `teamhub-lists/1` |
+| `kind_not_supported` | 400 | this version cannot process that kind: `planner` in 4.21.28 and 4.21.29 (read and validated, not processed); teams, channels and content can be processed since 4.21.15, planner since 4.21.30; `calendar` in 4.21.35 and 4.21.36 (read and validated, not processed), processed since 4.21.37; `lists` in 4.21.39 and 4.21.40 (read and validated, not processed), processed since 4.21.41 |
+| `file_too_large` | 413 | over 5 MB for a CSV, 32 MB for content, planner or calendar, more than 20,000 messages, 50,000 tasks or 50,000 events, or over PHP's upload limit |
+| `run_in_progress` | 409 | a run of the same kind is queued or running |
+| `run_started` | 409 | discard asked for a run that has started |
+| `not_found` | 404 | no run with this id |
+| `write_failed` | 500 | unexpected; the detail is in the Nextcloud log only |
+
+**Processing** is done by the uploader's script through `POST …/runs/{id}/work` (4.21.16, below) and, as the fallback, by `SyncRunJob` on every cron run (system cron recommended): one run at a time across all kinds, oldest first, at most 200 items or 20 (work call) or 25 (job) seconds per chunk, under a lease on the run (`lease_until`, 300 seconds) so the two never work on the same run at once, under the uploading administrator's session (re-checked: still exists, still an administrator, licence still valid; otherwise the run ends `failed` with `forbidden` or `licence_required`). Finished and failed runs are pruned after 30 days, a validated run never started after a day.
+
+**A teams run (4.21.13)** creates unknown teams as the bulk import does, members confirmed; brings known teams in line with their row (name, description, owner, admins, members), undoing changes made in TeamHub; makes a team deleted in TeamHub again; and after the last row reports each team that was in the previous finished teams run and is not in this one (`team_absent`, nothing changed). Item problem codes: `account_not_found`, `invalid_row`, `name_conflict`, `write_failed`, `team_absent`.
+
+**A channels run (4.21.14)** finds each channel's team through the ledger (`team_source_id`; unknown is `team_not_found`), creates the sub-team and hands it to the team's owner, brings a known one's name, description and visibility in line, follows a filled member cell (an empty one leaves membership alone), and remakes a sub-team deleted in TeamHub. With *Microsoft 365 manages imported teams* on, it then removes the sub-team of every channel missing from the file whose team has channels in it (counted as `deleted`); a `source_type` of `general` is never removed. Item problem codes: `team_not_found`, `account_not_found`, `name_conflict`, `write_failed`.
+
+**A content run (4.21.15)** files each stream in the team (`target: team`, by `teamSourceId`) or sub-team (`target: subTeam`, by `channelSourceId`) the ledger names; creates messages and replies with their original author and date, without notifications; replaces subject and body when they changed, stamped with Microsoft's edit time; replaces each reaction set; deletes a message marked `deleted` with everything under it; and, for a stream marked `complete`, deletes every imported message of that channel the stream no longer holds. Item problem codes: `team_not_found`, `author_unresolved`, `write_failed`.
+
+**Since 4.21.17 a sub-team stream (`target: subTeam`) goes to the sub-team's Talk conversation** instead of Messages: each post is a plain message with its subject in bold (since 4.21.25; 4.21.17 to 4.21.24 started a thread per post), each reply a Talk reply quoting its post, all silent with the original author and date; edits and deletes are Talk's own; messages more than a day older than the run are marked read once per chunk. A sub-team without a Talk conversation is `talk_room_missing` and is tried again on the next run. The team's own stream stays in Messages. `docs/m365-backup-sync.md` § 5.3 has the rules.
+
+**The membership lock (4.21.13).** With the admin setting *Microsoft 365 manages imported teams* on (`m365ManagesTeams` in `GET/POST /api/v1/admin/settings`, app config `m365_manages_teams`, default off), a team or sub-team with a ledger row carries `"m365Managed": true` in `GET /api/v1/teams` (also on nested `sub_teams`) and `GET /api/v1/teams/{teamId}`, and these answer `403 {"error", "code": "m365_managed"}` before any role check: `POST /api/v1/teams/{teamId}/invite-members`, `DELETE /api/v1/teams/{teamId}/members/{userId}`, `PUT /api/v1/teams/{teamId}/members/{userId}/level`, `POST /api/v1/teams/{teamId}/join`, `POST /api/v1/teams/{teamId}/approve/{userId}`, `POST` and `DELETE /api/v1/teams/{teamId}/sub-teams/{subTeamId}/members[/{userId}]` (checked on the sub-team). Since 4.21.14 each row of `GET /api/v1/teams/{teamId}/sub-teams` carries the flag too. `GET /api/v1/teams/browse` and `GET /api/v1/teams/{teamId}/preview` carry the same flag and report a managed team's `joinPolicy` as `closed` (and `requiresApproval` as `false`); the team's own config is not changed. With the setting off, `m365Managed` is always `false` and nothing is rewritten.
+
+### `POST /api/v1/admin/sync/runs`
+
+Multipart upload. Fields: `file` (the file), `kind` (`teams`, `channels`, `content`, `planner` or `calendar`), optional `autostart=1`.
+
+Reads the file into work items and stores a `validated` run. With `autostart=1` the run is queued in the same call; when it cannot be started (`kind_not_supported`, `run_in_progress`) nothing is stored.
+
+What the reader requires (structure only; accounts and teams are checked when the run is processed):
+
+- **teams**: columns `source_id` and `name`; the bulk import's other columns are kept (`admin`, `members`, `template` or `team_type`, ...). One item per row.
+- **channels**: columns `source_id`, `team_source_id` and `name`; also kept: `team`, `description`, `visibility`, `template`, `members`, `source_type`. Other columns are ignored.
+- **content**: `teamhub-content/1` or `/2`. One item per message (with its replies; in a stream of a sub-team, each reply is a `reply` item of its own, sorted with the messages by date), plus one `stream` item after every stream marked `complete: true` (version 2).
+- **planner** (4.21.28): `teamhub-planner/1`, the file of `docs/m365-planner-import.md` § 4. Per plan one `board` item (buckets and labels), one `card` item per task in board order, one `boardend` item with every task and bucket id of the plan; per team marked `complete: true` one `teamplans` item with every plan id. A team or plan without `sourceId` or a duplicate is an `invalid_row` problem; a plan dropped that way makes its team incomplete. Labels outside `category1` to `category25` or without a name, links that are not `http(s)://`, and assignees or labels repeated are left out without a problem.
+- **calendar** (4.21.35): `teamhub-calendar/1`, the file of `docs/m365-calendar-import.md` § 4. A file without a valid window (`windowStart` before `windowEnd`, unix seconds) is refused as `invalid_file`. Per event one `event` item, in file order; per team marked `complete: true` one `calendarend` item with the window and every event id of the team. A team without `sourceId`, a duplicate team, and an event without `sourceId`, without `start` or with an id over 255 characters are `invalid_row` problems; a dropped event makes its team incomplete. An event id already read (the same meeting in two teams' calendars) is kept once, for the first team, with an `invalid_row` problem. A join link that is not `https://` and repeated categories are left out without a problem. Processed since 4.21.37; 4.21.35 and 4.21.36 answer `kind_not_supported` when the run is started.
+- **lists** (4.21.39): `teamhub-lists/1`, the file of `docs/m365-lists-import.md` § 4. Per list one `table` item (name, site, channel, columns), one `row` item per list item in file order (source id `<list id>/<item id>`), and one `tableend` item: `complete`, and for a list marked `complete: true` every item id (since 4.21.41 every list gets one; before, only a complete list did) and every column id; per team marked `complete: true` one `teamlists` item with every list id. A team or list without `sourceId`, a duplicate team or list, a list item without `sourceId` or whose `<list id>/<item id>` is over 255 characters, and a column without an id, repeated, or of a type outside `text`, `note`, `number`, `dateTime`, `choice`, `boolean`, `person`, `link` are `invalid_row` problems; a dropped list makes its team incomplete, a dropped item its list, a dropped column neither. A cell of no known column or with a value its column cannot hold (a number as text, a date-only value not `yyyy-MM-dd`, a link that is not `http(s)://`) is left out without a problem. Processed since 4.21.41; before that, starting a lists run answered `kind_not_supported`.
+
+**Processing a planner run (4.21.30).** Each plan becomes a Deck board of the team (or of the sub-team of the private or shared channel that shows it, when the import made one); the team's first plan fills the empty board its template made. Buckets become stacks, named categories and the priorities urgent and important become labels, tasks become cards with their creator, dates, checklist (a Markdown task list), links, labels and assignees, written through Deck's mappers so nobody is notified. A second run updates what changed in Planner and makes again what was deleted in Deck; a task gone from its plan goes to Deck's trash, an empty stack of a gone bucket is deleted, the board of a plan gone from a complete team is archived. Problem codes besides the usual: `account_not_found` (an assignee without an account, left out), `team_not_found`, `deck_missing` (Deck not enabled; nothing written). `docs/m365-planner-import.md` § 5 has the rules.
+
+**Processing a calendar run (4.21.37).** Each event goes to the calendar of the team, or of the sub-team of the channel whose meeting it is (the join link names the channel), when the import made one. The calendar is the one the team template made (origin `teamhub_create`); a team without one gets a calendar named after the team, owned by the team owner. A connected calendar (`teamhub_connect`) is never written to. Events are written through CalDAV's backend, times in UTC, with the marker `X-TEAMHUB-M365:1`; the description gets a line with the Teams join link and one naming the organizer, in the owner's language. A second run gives a changed event Microsoft's content, leaves an unchanged one alone and writes again an event deleted in Calendar; for a team marked complete, an event inside the file's window that the file no longer has goes to the calendar's trash. Problem codes besides the usual: `calendar_missing` (the Calendar app not enabled; nothing written, reported once), `team_not_found`, `write_failed` (also: a team without an owner). `docs/m365-calendar-import.md` § 5 has the rules.
+
+**Processing a lists run (4.21.41).** Each list becomes a table in Nextcloud Tables, owned by the owner of the team, or of the sub-team of the channel that shows the list or whose site holds it, when the import made one. Its columns are made from the list's (§ 5.2 of `docs/m365-lists-import.md`); its rows are written as the team owner, a date and time in the owner's zone, a person matched to an account. At the list's `tableend` the table is shared with the team's circle (read, create, update and delete rows, not manage), after its rows, so a first import puts no row activity in the team's stream; a share removed in Tables comes back on the next run. A second run gives a changed item Microsoft's values (an emptied value emptied), leaves an unchanged one alone and makes again a row or table deleted in Tables; a new column is added, a choice gains the options it lacks, a column whose type changed keeps its Tables type (`invalid_row`, and a value that does not fit is left out), a column gone from Microsoft 365 stays with its values. For a list marked complete, a row whose item is gone is deleted (Tables has no trash for rows); for a team marked complete, the table of a list gone from it is archived, never deleted. Problem codes besides the usual: `tables_missing` (Tables not enabled; nothing written, reported once), `team_not_found`, `account_not_found`, `write_failed` (also: a team without an owner, or a value Tables refused). The table link in the ledger has `target_id` `<table id>/<team id>`.
+
+A malformed row or message is an `invalid_row` problem and no item; the rest of the file is still read.
+
+**Response 201**: the run (as `GET` below) plus `preview`: item type => count, e.g. `{"team": 120}` or `{"message": 3051, "stream": 4}`.
+
+### `POST /api/v1/admin/sync/runs/{id}/start`
+
+Queues a `validated` run. A run already queued, running or ended is returned as it is. **Response 202**: the run.
+
+### `POST /api/v1/admin/sync/runs/{id}/work`
+
+Added 4.21.16. Processes this run for up to 20 seconds (at most 200 items), then answers as `GET` below. **Response 200**: the run. The script calls it in a loop until `status` is `finished` or `failed`, instead of polling and waiting for cron (every five minutes on AIO, 25 seconds a time).
+
+It processes nothing, and only reports the run, when the run is not `queued` or `running`, when it is not its turn (an older run is still open; runs go oldest first), when another process holds its lease (the job, or a second call), or when the caller is not the administrator who uploaded it (the work runs in the request's own session, never as somebody else). A call that moved nothing is the script's cue to wait a few seconds. Not CSRF-exempt: send `OCS-APIRequest: true`. `404 not_found` for an unknown id; a TeamHub older than 4.21.16 answers 404 without a `code`, which the script reads as "poll instead".
+
+### `GET /api/v1/admin/sync/runs/{id}`
+
+Query: `offset` (default 0), `limit` (default 100, at most 500) page the problems. CSRF-exempt (read only).
+
+```json
+{
+  "id": 42, "kind": "content", "status": "finished",
+  "fileName": "teamhub-content.json", "schema": "teamhub-content/2", "mode": "incremental",
+  "createdBy": "admin", "createdAt": 1764662300, "startedAt": 1764662400, "finishedAt": 1764662460,
+  "items": { "total": 3184, "done": 3184 },
+  "counts": { "created": 120, "updated": 8, "unchanged": 3051, "deleted": 2, "failed": 3 },
+  "problemTotal": 3,
+  "error": null,
+  "problems": [
+    { "code": "author_unresolved", "sourceId": "1700000000123", "team": "Sales", "channel": "General",
+      "message": "The author has no Nextcloud account; the message was not imported." }
+  ],
+  "offset": 0, "limit": 100
+}
+```
+
+`status`: `validated`, `queued`, `running`, `finished`, `failed`. `error` is `{code, message}` when the run ended `failed`. A script calls `work` (4.21.16) or polls until `finished` or `failed`. Problems carry no message bodies or member names.
+
+### `GET /api/v1/admin/sync/runs`
+
+Query: `limit` (default 20, at most 100). **Response 200**: `{"runs": [...]}`, newest first, each as above without `problems`, `offset`, `limit`. CSRF-exempt.
+
+### `DELETE /api/v1/admin/sync/runs/{id}`
+
+Discards a run that has not started (`validated` or `queued`), with its items and problems. **Response 200**: `{"id": 42, "deleted": true}`. `409 run_started` otherwise.
+
+**CSRF:** a script authenticates with an app password over basic authentication and sends `OCS-APIRequest: true`. Nextcloud 35's `Request::passesCSRFCheck()` passes any request with that header and skips the strict-cookie check for it, for every controller (read in 35.0.3's source, 2026-12-06); still to be seen in a real call. The public docs give the calls as `curl.exe` examples (`nextcloud-admin/microsoft-365.md`).
 
 ---
 

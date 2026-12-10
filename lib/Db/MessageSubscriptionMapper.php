@@ -191,15 +191,10 @@ class MessageSubscriptionMapper {
     /**
      * Drop every override for a message.
      *
-     * Nothing calls this yet, and that is deliberate rather than an
-     * oversight: `MessageMapper::delete()` does not purge `teamhub_comments`
-     * either, so a message delete already leaves its thread behind (the
-     * "orphan comment" branch in CommentController exists because of it).
-     * Adding a cascade for the smaller table while the larger one keeps
-     * accumulating would make the inconsistency harder to see, not better.
-     * The method exists so closing that gap is a one-line change when it is
-     * taken deliberately — same reason `ProjectMapper::deleteByTeamId()`
-     * exists ahead of its caller.
+     * Called by `MessagePurgeService::purgeDependents()` when a message is
+     * deleted (v4.21.4), together with its comments, reactions, poll votes
+     * and attachment registrations. Until then nothing called it, on purpose:
+     * the cascade was left until it could be taken for every table at once.
      */
     public function deleteByMessageId(int $messageId): void {
         $qb = $this->db->getQueryBuilder();

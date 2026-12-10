@@ -59,6 +59,7 @@ use OCA\TeamHub\Search\ServiceRequestSearchProvider;
 use OCA\TeamHub\Search\ServiceSearchProvider;
 use OCA\TeamHub\Search\TeamSearchProvider;
 use OCA\TeamHub\Teams\TeamHubResourceProvider;
+use OCA\TeamHub\Teams\TablesTeamResourceProvider;
 use OCA\TeamHub\Service\MyWorkConfigService;
 use OCA\TeamHub\Service\Suggestion\MeetingSuggestionService;
 use OCA\TeamHub\Service\Suggestion\PersonalAndTeamBusyProvider;
@@ -91,6 +92,11 @@ class Application extends App implements IBootstrap {
 
         // Register notification notifier.
         $context->registerNotifierService(Notifier::class);
+
+        // v4.21.9 — the licence gate on whole controllers and single routes
+        // (#[RequiresLicence] / #[LicenceFree]), for the modules that moved
+        // from free to licensed (docs/licensing-model-2026-12.md).
+        $context->registerMiddleware(\OCA\TeamHub\Middleware\LicenceMiddleware::class);
 
         // ── Integration package registry (v4.13.23) ──────────────────────
         //
@@ -225,6 +231,10 @@ class Application extends App implements IBootstrap {
         // Calendar, Collectives and Team folders answer, and now TeamHub
         // does too. The API is `@since 29`, so this is the same on 33–35.
         $context->registerTeamResourceProvider(TeamHubResourceProvider::class);
+        // v4.21.43 — and the tables shared with a team: Tables registers no
+        // provider of its own, so a table the Microsoft 365 lists import shares
+        // with a team would be listed nowhere. Steps aside once Tables has one.
+        $context->registerTeamResourceProvider(TablesTeamResourceProvider::class);
 
         // MeetingSuggestionService is the STAGE-1 scorer. It picks half-days
         // based on PRESENCE only (which team members are at-the-office /
@@ -344,6 +354,11 @@ class Application extends App implements IBootstrap {
                 // has to settle. Instance-scoped like the expiry admin
                 // provider; unavailable — no tab — on 33/34.
                 TeamSpaceAdminWorkProvider::class,
+                // v4.21.10 — the setup tasks of a fresh installation (DESIGN
+                // §2.298). The first personal provider: its rows belong to no
+                // team, only to the viewer, so a new administrator who is in
+                // no team yet still sees them on Today.
+                \OCA\TeamHub\MyWork\Provider\SetupTaskWorkProvider::class,
             ];
 
             foreach ($builtIn as $providerClass) {

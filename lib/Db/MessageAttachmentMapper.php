@@ -15,7 +15,7 @@ use OCP\IDBConnection;
  *
  * Write patterns:
  *   - insert one row per attachment registration
- *   - delete-by-message_id on message hard delete (handled by MessageService)
+ *   - delete-by-message_id on message hard delete (MessagePurgeService, since v4.21.4)
  */
 class MessageAttachmentMapper extends QBMapper {
 
@@ -41,9 +41,8 @@ class MessageAttachmentMapper extends QBMapper {
 
     /**
      * Hard-delete all attachment rows for a message. Does NOT touch the
-     * underlying files in Nextcloud — caller deals with the file lifecycle
-     * separately (or chooses to leave shared files alone, which is the
-     * current MessageService behaviour).
+     * underlying files in Nextcloud: they stay where the uploader put them,
+     * which is what MessagePurgeService relies on.
      */
     public function deleteByMessageId(int $messageId): void {
         $qb = $this->db->getQueryBuilder();

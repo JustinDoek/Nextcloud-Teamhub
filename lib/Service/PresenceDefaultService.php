@@ -7,6 +7,7 @@ use OCA\TeamHub\Db\PresenceSlot;
 use OCA\TeamHub\Db\PresenceTemplate;
 use OCA\TeamHub\Db\PresenceTemplateMapper;
 use OCA\TeamHub\Db\PresenceTypeMapper;
+use OCP\Config\IUserConfig;
 use OCP\IConfig;
 
 /**
@@ -63,7 +64,45 @@ class PresenceDefaultService {
         private PresenceTemplateMapper $templateMapper,
         private PresenceTypeMapper     $typeMapper,
         private IConfig                $config,
+        // v4.21.3 — batch read for configuredAmong(). Optional so a caller
+        // that never asks about many users (and the unit tests) need not
+        // provide it; without it the batch falls back to one read per user.
+        private ?IUserConfig           $userConfig = null,
     ) {}
+
+    /**
+     * v4.21.3 — `isConfigured()` for many users at once, for My Work's Today
+     * tab (who is where today): one read of the saved-template preference
+     * and one of the template table, instead of both per user.
+     *
+     * @param string[] $userIds
+     * @return array<string, bool> userId => configured
+     */
+    public function configuredAmong(array $userIds): array {
+        $userIds = array_values(array_unique(array_filter($userIds, static fn ($u): bool => $u !== '')));
+        if ($userIds === []) {
+            return [];
+        }
+        if ($this->userConfig === null) {
+            $out = [];
+            foreach ($userIds as $uid) {
+                $out[$uid] = $this->isConfigured($uid);
+            }
+            return $out;
+        }
+        $out = array_fill_keys($userIds, false);
+        foreach ($this->userConfig->getValuesByUsers('teamhub', self::PREF_TEMPLATE_SAVED, null, $userIds) as $uid => $value) {
+            if ((string)$value === '1' && isset($out[$uid])) {
+                $out[$uid] = true;
+            }
+        }
+        foreach ($this->templateMapper->findUserIdsWithRows($userIds) as $uid) {
+            if (isset($out[$uid])) {
+                $out[$uid] = true;
+            }
+        }
+        return $out;
+    }
 
     /**
      * Has this user's own template taken over from the default?
@@ -145,10 +184,13 @@ class PresenceDefaultService {
      * materialised, which is the point.
      *
      * @param PresenceSlot[] $slots
+     * @param bool|null $configured whether the user saved a template, when known
      * @return PresenceSlot[]
      */
-    public function withDefaultSlots(string $userId, array $slots, string $fromDate, string $toDate): array {
-        if ($this->isConfigured($userId)) {
+    public function withDefaultSlots(string $userId, array $slots, string $fromDate, string $toDate, ?bool $configured = null): array {
+        // v4.21.3 — `$configured` when the caller already knows it
+        // (`configuredAmong()`), so a batch of users costs no read per user.
+        if ($configured ?? $this->isConfigured($userId)) {
             return $slots;
         }
         $typeId = $this->defaultTypeId();

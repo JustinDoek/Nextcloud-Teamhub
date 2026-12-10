@@ -404,6 +404,9 @@ export default {
 
     mounted() {
         this.hydrate()
+        // v4.21.24 — opening What's new reads every team: Today's Unread
+        // messages count and the sidebar badges clear (Justin, 2026-12-08).
+        this.$store.dispatch('markAllTeamsSeen')
         // Escape closes the control drawer. On the document rather than on the
         // drawer, because the trigger keeps focus after opening and a keydown
         // there would never reach a listener bound inside the panel.

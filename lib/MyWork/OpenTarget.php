@@ -74,6 +74,19 @@ final class OpenTarget {
      */
     public const MEETING_WRAP_UP = 'meeting_wrap_up';
 
+    /**
+     * v4.21.10 — a page of the shell or of Nextcloud that belongs to no team
+     * (DESIGN §2.298). Key: `page`, one of PAGES. The first rows with no team
+     * are the setup tasks, and none of the mechanisms above can open
+     * something outside a team: every one of them selects the team first.
+     * The set of pages is closed like the set of kinds, so a provider names
+     * a page and the shell decides how it opens.
+     */
+    public const PAGE = 'page';
+
+    /** The pages PAGE may name. Mirrored in `src/constants/myWork.js` (`OPEN_PAGE`). */
+    public const PAGES = ['docs', 'admin_settings', 'personal_settings', 'create_team'];
+
     /** Anything TeamHub cannot host: `resourceUrl` in a new browser tab. */
     public const EXTERNAL = 'external';
 
@@ -84,6 +97,7 @@ final class OpenTarget {
         self::CALENDAR_EVENT,
         self::MANAGE_TEAM,
         self::MEETING_WRAP_UP,
+        self::PAGE,
         self::EXTERNAL,
     ];
 
@@ -152,6 +166,13 @@ final class OpenTarget {
     }
 
     /** @return array<string,mixed> */
+    public static function page(string $page): array {
+        return in_array($page, self::PAGES, true)
+            ? ['kind' => self::PAGE, 'page' => $page]
+            : self::external();
+    }
+
+    /** @return array<string,mixed> */
     public static function external(): array {
         return ['kind' => self::EXTERNAL];
     }
@@ -186,6 +207,7 @@ final class OpenTarget {
                 (string)($value['boardName'] ?? ''),
             ),
             self::FILE => self::file((int)($value['fileId'] ?? 0)),
+            self::PAGE => self::page((string)($value['page'] ?? '')),
             self::MEETING_WRAP_UP => (int)($value['objectId'] ?? 0) > 0
                 ? self::meetingWrapUp((int)$value['objectId'], (int)($value['start'] ?? 0))
                 : self::external(),

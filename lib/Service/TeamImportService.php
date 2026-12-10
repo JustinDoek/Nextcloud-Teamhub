@@ -8,6 +8,7 @@ use OCA\TeamHub\Constants\TeamTemplates;
 use OCA\TeamHub\Db\TeamImportMapper;
 use OCA\TeamHub\Db\TeamTemplateMapper;
 use OCA\TeamHub\Db\TeamTypeMapper;
+use OCA\TeamHub\Util\CsvTable;
 use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\IGroupManager;
@@ -128,9 +129,6 @@ class TeamImportService {
 
     /** Header aliases, alias => canonical. Matched case-insensitively. */
     public const HEADER_ALIASES = ['team_type' => 'template'];
-
-    /** Column delimiters we sniff for. Dutch and German Excel write ';'. */
-    private const DELIMITERS = [',', ';', "\t"];
 
     public const PROJECT_MODES = ['advanced', 'basic'];
 
@@ -1455,6 +1453,95 @@ class TeamImportService {
     }
 
     // -------------------------------------------------------------------------
+    // For the Microsoft 365 import (v4.21.13, docs/m365-backup-sync.md § 5.1)
+    // -------------------------------------------------------------------------
+
+    /**
+     * Check one teams-file row of the Microsoft 365 import with this
+     * importer's own rules, so the two can never disagree about a legal
+     * name, a template or an account. `$row` is column => value.
+     *
+     * The name collision check is left out: whether an existing team of the
+     * same name is this team, a team to link or a conflict is the sync's
+     * question, answered from its ledger.
+     *
+     * @return array{status: string, message: ?string, payload: array<string, mixed>}
+     *         status 'pending' (usable, message holds warnings) or 'failed'
+     */
+    public function prepareSyncRow(array $row): array {
+        $this->requireNcAdmin();
+        $header = array_keys($row);
+        $cells  = array_map(static fn ($v) => (string)$v, array_values($row));
+        $seen   = [];
+        $result = $this->normaliseRow(
+            $header, $cells, (int)($row['line'] ?? 0), [], $seen,
+            $this->memberService->getAllowedInviteTypes(),
+            $this->licenseService->allowsAdvancedCreation(),
+        );
+        return ['status' => $result['status'], 'message' => $result['message'], 'payload' => $result['payload'] ?? []];
+    }
+
+    /**
+     * Create the team of a prepared Microsoft 365 row, exactly as a bulk
+     * import row is created, then confirm every member: the sync adds
+     * members directly and never leaves them `Invited` (decision 13).
+     *
+     * @return array{status: string, teamId: ?string, message: ?string}
+     */
+    public function provisionSyncRow(array $payload): array {
+        $this->requireNcAdmin();
+        $result = $this->provisionRow($payload);
+        $teamId = (string)($result['teamId'] ?? '');
+        if ($teamId === '') {
+            return $result;
+        }
+        $owner  = mb_strtolower((string)($payload['owner'] ?? ''));
+        $admins = array_map('mb_strtolower', is_array($payload['admins'] ?? null) ? $payload['admins'] : []);
+        $notes  = $result['message'] === null ? [] : [$result['message']];
+        foreach (is_array($payload['members'] ?? null) ? $payload['members'] : [] as $member) {
+            $uid = (string)($member['id'] ?? '');
+            if (($member['type'] ?? '') !== 'user' || $uid === '' || mb_strtolower($uid) === $owner || in_array(mb_strtolower($uid), $admins, true)) {
+                continue;
+            }
+            $this->bestEffort($notes, 'member ' . $uid, function () use ($teamId, $uid) {
+                if (!$this->maintenanceService->adminSetMemberLevel($teamId, $uid, 1, false)) {
+                    throw new \RuntimeException('no member row');
+                }
+            });
+        }
+        $result['message'] = $notes === [] ? null : implode(' ', $notes);
+        return $result;
+    }
+
+    /**
+     * The accounts in one member cell of the Microsoft 365 channels file
+     * (v4.21.14, `docs/m365-backup-sync.md` § 5.2), resolved exactly as a
+     * bulk import row's members are: `;` or `|` between names, the canonical
+     * uid for each, and a sentence for each name that matches no account or
+     * more than one. Local accounts only; a channel roster holds people.
+     *
+     * @return array{uids: list<string>, problems: list<string>}
+     */
+    public function resolveSyncAccounts(string $cell): array {
+        $this->requireNcAdmin();
+        $uids     = [];
+        $problems = [];
+        foreach ($this->splitMulti($cell) as $token) {
+            $uid = $this->resolveUid($token);
+            if ($uid === null) {
+                $problems[] = 'No account found for "' . $token . '"; not added.';
+                continue;
+            }
+            if ($uid === '') {
+                $problems[] = '"' . $token . '" matches more than one account; not added.';
+                continue;
+            }
+            $uids[mb_strtolower($uid)] = $uid;
+        }
+        return ['uids' => array_values($uids), 'problems' => $problems];
+    }
+
+    // -------------------------------------------------------------------------
     // Provisioning one row
     // -------------------------------------------------------------------------
 
@@ -1858,83 +1945,14 @@ class TeamImportService {
     // -------------------------------------------------------------------------
 
     /**
-     * Split raw CSV into a canonical header and its data rows.
-     *
-     * Tolerates a UTF-8 BOM, sniffs the column delimiter from `,` `;` and tab,
-     * matches header names case-insensitively and trimmed, and maps the
-     * `team_type` alias onto `template`.
-     *
-     * Parsed through a stream with `fgetcsv()` rather than `str_getcsv()` per
-     * line, so a quoted field containing a newline or the delimiter itself
-     * survives — a description with a comma in it is entirely ordinary.
+     * Split raw CSV into a canonical header and its data rows. The parser
+     * lives in `CsvTable` since v4.21.12, shared with the Microsoft 365
+     * import; this importer adds its header aliases.
      *
      * @return array{header: list<string>, rows: list<list<string>>}
      */
     private function parseCsv(string $raw): array {
-        if (str_starts_with($raw, "\xEF\xBB\xBF")) {
-            $raw = substr($raw, 3);
-        }
-        // Normalise line endings so a file written on Windows or classic Mac
-        // does not arrive as one enormous single row.
-        $raw = str_replace(["\r\n", "\r"], "\n", $raw);
-
-        $delimiter = $this->sniffDelimiter($raw);
-
-        $handle = fopen('php://temp', 'r+');
-        fwrite($handle, $raw);
-        rewind($handle);
-
-        $header = [];
-        $rows   = [];
-        // Escape '' for the same reason sampleCsv() writes with it: RFC 4180
-        // behaviour, and no reliance on a default that has moved.
-        while (($cells = fgetcsv($handle, 0, $delimiter, '"', '')) !== false) {
-            // fgetcsv returns [null] for a blank line.
-            if ($cells === [null] || $cells === []) {
-                continue;
-            }
-            if ($header === []) {
-                foreach ($cells as $cell) {
-                    $key = mb_strtolower(trim((string)$cell));
-                    $header[] = self::HEADER_ALIASES[$key] ?? $key;
-                }
-                continue;
-            }
-            // Skip a row that is entirely empty — trailing newlines and the
-            // blank separator rows spreadsheets like to leave behind.
-            $nonEmpty = array_filter($cells, static fn ($c) => trim((string)$c) !== '');
-            if ($nonEmpty === []) {
-                continue;
-            }
-            $rows[] = array_map(static fn ($c) => (string)($c ?? ''), $cells);
-        }
-        fclose($handle);
-
-        return ['header' => $header, 'rows' => $rows];
-    }
-
-    /**
-     * Pick the delimiter by counting candidates in the header line.
-     *
-     * The header is the right line to sniff on: it is the one line guaranteed
-     * to contain several fields and no free text, so a description containing
-     * a semicolon cannot outvote the real delimiter.
-     */
-    private function sniffDelimiter(string $raw): string {
-        $break     = strpos($raw, "\n");
-        $firstLine = $break === false ? $raw : substr($raw, 0, $break);
-
-        $best      = ',';
-        $bestCount = 0;
-        foreach (self::DELIMITERS as $candidate) {
-            $count = substr_count($firstLine, $candidate);
-            if ($count > $bestCount) {
-                $best      = $candidate;
-                $bestCount = $count;
-            }
-        }
-
-        return $best;
+        return CsvTable::parse($raw, self::HEADER_ALIASES);
     }
 
     /**

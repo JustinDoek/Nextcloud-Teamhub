@@ -2,13 +2,13 @@
 	<!-- v4.10.15 — the one place My Work mentions the licence. A quiet line,
 	     not a card: the built-in workflows work everywhere; this only says
 	     what does not, and — on an unlicensed instance — that the aggregated
-	     sources are the licensed part. No buttons, no upsell. -->
-	<p class="wf-licence" role="note">
+	     sources are the licensed part. No buttons, no upsell.
+	     v4.21.19 (2026-12-08) — a licensed instance shows nothing: the line that
+	     listed custom workflows, Service Teams and archiving is removed at
+	     Justin's request. The note renders only when something is missing. -->
+	<p v-if="!licensed || !workflowsLicensed" class="wf-licence" role="note">
 		<InformationOutline :size="iconInline" aria-hidden="true" />
-		<span v-if="licensed">
-			{{ t('teamhub', 'Custom workflows, Service Teams and archiving are part of the licensed edition.') }}
-		</span>
-		<span v-else>
+		<span v-if="!licensed">
 			{{ t('teamhub', 'Work from Deck, Files, Decisions and the other sources, custom workflows, Service Teams and archiving are part of the licensed edition. The built-in workflows work without one.') }}
 		</span>
 		<!-- v4.10.16 — the one sentence an unlicensed instance needs before

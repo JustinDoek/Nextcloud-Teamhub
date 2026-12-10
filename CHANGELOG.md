@@ -1,3 +1,31 @@
+## [4.22.0] — 2026-12-10
+
+### Today, your home screen
+
+- TeamHub opens on Today: where you work, who you can meet there, birthdays, your agenda, what is overdue and due today, and the administrators' welcome message. Arrange its widgets the way you like.
+- Change where you work for today, or for the morning or afternoon, without touching your usual week. Restore it in one click, or jump to your usual week from the same menu.
+- A morning briefing at 07:00 in your own timezone says how many items need your action, how many are due today and how many messages are unread, and opens Today. Nothing is sent on days off or when there is nothing to report, and you can switch it off.
+- A fresh installation starts with a few setup tasks on Today, so administrators and members know where to begin.
+
+### People and presence
+
+- See where colleagues work: the team's People tab shows the building, floor and room behind an info icon.
+- The members widget shows today's workplaces next to tomorrow's.
+- Workplace colours are soft tints that are easier on the eye, in light and dark themes.
+
+### Moving from Microsoft Teams
+
+- Import teams, channels and their messages from Microsoft 365, with their original dates. Channels become sub-teams handed to the team owner.
+
+### Licensing
+
+- People, Decisions, Timeline and the other licensed modules are part of the licensed product, and every instance starts with a six-week trial.
+
+### Smaller things
+
+- Deleting a message deletes its replies too.
+- Deleting a main team takes its sub-teams through the same grace period, and the grace period now ends as it should.
+
 ## [4.21.0] — 2026-11-26
 
 ### Services that fit how your organisation works

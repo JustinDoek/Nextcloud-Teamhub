@@ -16,6 +16,7 @@
 </template>
 
 <script>
+import { presenceFill } from '../lib/presenceColor.js'
 /**
  * Read-only display cell for the team presence grid.
  *
@@ -41,33 +42,14 @@ export default {
     },
     computed: {
         cellStyle() {
-            if (!this.cell || !this.cell.color) return {}
-            return {
-                backgroundColor: this.cell.color,
-                color: this.textColor(this.cell.color),
-            }
+            // v4.21.47 — a tint of the type colour, not the colour itself (DESIGN §2.310).
+            return presenceFill(this.cell?.color)
         },
         tooltip() {
             if (!this.cell) return ''
             if (this.cell.label) return this.cell.label
             // hide_reasons case — label is null but colour is present
             return ''
-        },
-    },
-    methods: {
-        /**
-         * Luminance-based text colour for WCAG contrast on coloured backgrounds.
-         * Same algorithm as PresenceCell.vue.
-         */
-        textColor(hex) {
-            if (!hex || !hex.startsWith('#')) return 'var(--color-main-text)'
-            let h = hex.slice(1)
-            if (h.length === 3) h = h[0]+h[0]+h[1]+h[1]+h[2]+h[2]
-            const r = parseInt(h.slice(0, 2), 16) / 255
-            const g = parseInt(h.slice(2, 4), 16) / 255
-            const b = parseInt(h.slice(4, 6), 16) / 255
-            const lum = 0.299 * r + 0.587 * g + 0.114 * b
-            return lum > 0.55 ? '#000000' : '#ffffff'
         },
     },
 }

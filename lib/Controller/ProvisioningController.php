@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 namespace OCA\TeamHub\Controller;
 
+use OCA\TeamHub\Attribute\RequiresLicence;
 use OCA\TeamHub\Exception\OpenProjectException;
 use OCA\TeamHub\Exception\ValidationException;
 use OCA\TeamHub\Service\MemberService;
@@ -515,6 +516,7 @@ class ProvisioningController extends Controller {
     }
 
     /** PUT /api/v1/admin/policy/templates/{templateKey}/blueprint  Body: { blueprint: {...} } */
+    #[RequiresLicence('Templates and policy profiles')]
     #[AuthorizedAdminSetting(settings: \OCA\TeamHub\Settings\AdminSettings::class)]
     public function saveBlueprint(string $templateKey, array $blueprint = []): JSONResponse {
         try {
@@ -525,6 +527,7 @@ class ProvisioningController extends Controller {
     }
 
     /** DELETE /api/v1/admin/policy/templates/{templateKey}/blueprint — back to the shipped/derived one. */
+    #[RequiresLicence('Templates and policy profiles')]
     #[AuthorizedAdminSetting(settings: \OCA\TeamHub\Settings\AdminSettings::class)]
     public function resetBlueprint(string $templateKey): JSONResponse {
         try {

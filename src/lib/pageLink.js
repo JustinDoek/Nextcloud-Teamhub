@@ -7,7 +7,7 @@
  * the person is, in the deep-link form `App.vue`'s `consumeDeepLink()` reads
  * back:
  *
- *   ?mywork | ?services | ?feed | ?browse          a page across teams
+ *   ?mywork | ?services | ?feed | ?browse | ?today a page across teams
  *   ?team=<id>                                      a team's Home
  *   ?team=<id>&tab=<key>                            one of its tabs
  *   ?team=<id>&tab=files&open=<path>                an embedded app, at the
@@ -34,7 +34,8 @@ export const EMBED_PREFIXES = Object.freeze({
 export const MAX_PAGE_LINK = 1800
 
 /** Pages across teams, and the bare query word that opens each. */
-const PAGE_WORDS = Object.freeze(['mywork', 'services', 'feed', 'browse'])
+// v4.21.6 — `today`: the home screen's Today overview, from its sidebar entry.
+const PAGE_WORDS = Object.freeze(['mywork', 'services', 'feed', 'browse', 'today'])
 
 const TAB_KEY = /^[A-Za-z0-9_.:-]{1,80}$/
 // eslint-disable-next-line no-control-regex

@@ -41,13 +41,15 @@ class PeopleProfileSectionListener implements IEventListener {
     public function __construct(
         private IConfig $config,
         private IInitialState $initialState,
+        // v4.21.9 — People and Decisions are licensed (docs/licensing-model-2026-12.md).
+        private \OCA\TeamHub\Service\LicensedFeatures $licensedFeatures,
     ) {}
 
     public function handle(Event $event): void {
         if (!$event instanceof BeforeTemplateRenderedEvent) {
             return;
         }
-        if ($this->config->getAppValue(Application::APP_ID, 'presence_module_enabled', '1') !== '1') {
+        if (!$this->licensedFeatures->isPresenceAvailable()) {
             return;
         }
 

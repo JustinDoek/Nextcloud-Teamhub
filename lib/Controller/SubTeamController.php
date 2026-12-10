@@ -76,6 +76,9 @@ class SubTeamController extends Controller {
         private MemberService $memberService,
         private IUserSession $userSession,
         private LoggerInterface $logger,
+        // v4.21.13 — a sub-team made from a Microsoft 365 channel, with the
+        // setting on, takes no membership changes here (§ 5.4).
+        private \OCA\TeamHub\Service\Sync\M365TeamLock $m365Lock,
     ) {
         parent::__construct($appName, $request);
     }
@@ -101,7 +104,13 @@ class SubTeamController extends Controller {
             // will not call this" is not a boundary.
             $this->memberService->requireAdminLevel($teamId);
             return new JSONResponse([
-                'subTeams' => $this->subTeamService->listForParent($teamId),
+                // v4.21.14 — `m365Managed` on each row: the modal hides adding
+                // and removing members on a sub-team made from a channel while
+                // Microsoft 365 manages imported teams (§ 5.4).
+                'subTeams' => array_map(
+                    fn ($row) => is_array($row) ? $this->m365Lock->annotate($row) : $row,
+                    $this->subTeamService->listForParent($teamId),
+                ),
             ]);
         } catch (\Throwable $e) {
             return $this->subTeamError($e, 'Failed to load sub-teams', ['teamId' => $teamId]);
@@ -312,6 +321,9 @@ class SubTeamController extends Controller {
      */
     #[NoAdminRequired]
     public function addMembers(string $teamId, string $subTeamId): JSONResponse {
+        if ($this->m365Lock->isLocked($subTeamId)) {
+            return $this->m365LockedResponse();
+        }
         $body = $this->request->getParams();
         try {
             $this->subTeamModule->requireAvailable();
@@ -345,6 +357,9 @@ class SubTeamController extends Controller {
      */
     #[NoAdminRequired]
     public function removeMember(string $teamId, string $subTeamId, string $userId): JSONResponse {
+        if ($this->m365Lock->isLocked($subTeamId)) {
+            return $this->m365LockedResponse();
+        }
         try {
             $this->subTeamModule->requireAvailable();
             $this->memberService->requireAdminLevel($teamId);
@@ -369,6 +384,14 @@ class SubTeamController extends Controller {
      *
      * @param array<string, mixed> $context
      */
+    /** v4.21.13 — as `TeamController::m365LockedResponse()`. */
+    private function m365LockedResponse(): JSONResponse {
+        return new JSONResponse([
+            'error' => 'Membership of this sub-team is managed in Microsoft 365.',
+            'code'  => \OCA\TeamHub\Service\Sync\M365TeamLock::ERROR_CODE,
+        ], Http::STATUS_FORBIDDEN);
+    }
+
     private function subTeamError(\Throwable $e, string $fallback, array $context = []): JSONResponse {
         if ($e instanceof LicenseGateException) {
             return new JSONResponse([

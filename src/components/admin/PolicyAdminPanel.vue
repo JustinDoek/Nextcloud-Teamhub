@@ -27,6 +27,11 @@
 		     a modal over it. See the note above the profile editor below. -->
 		<template v-if="!loading && !editorOpen">
 
+			<!-- v4.21.9 — read-only without a licence (see the readOnly prop). -->
+			<NcNoteCard v-if="readOnly" type="info">
+				{{ t('teamhub', 'Templates and policy profiles can be changed with a TeamHub license. Without one they are read-only, and the profiles already applied to teams stay in force.') }}
+			</NcNoteCard>
+
 			<!-- v4.13.75 — Nextcloud's own Teams app switch is no longer here.
 			     It was the first section of this tab (v4.13.16, DESIGN §2.190),
 			     on the reasoning that it decides whether there is a second,
@@ -71,7 +76,7 @@
 					     estate could have, which is a strange thing for a
 					     screen with an Edit button on every row to imply. Same
 					     affordance as Profiles below. -->
-					<NcButton variant="primary" @click="openNewTemplate">
+					<NcButton v-if="!readOnly" variant="primary" @click="openNewTemplate">
 						{{ t('teamhub', 'New template') }}
 					</NcButton>
 				</div>
@@ -122,7 +127,7 @@
 								<template v-else>{{ t('teamhub', 'Disabled') }}</template>
 							</td>
 							<td class="th-policy__row-actions">
-								<NcButton variant="tertiary" @click="openEditTemplate(tpl)">
+								<NcButton v-if="!readOnly" variant="tertiary" @click="openEditTemplate(tpl)">
 									{{ t('teamhub', 'Edit') }}
 								</NcButton>
 								<!-- v4.13.24 — a seeded template has no Delete
@@ -132,7 +137,7 @@
 								     itself at the next occ upgrade. Hidden,
 								     not disabled — CLAUDE.md § Permissions. -->
 								<NcButton
-									v-if="!tpl.isSeeded"
+									v-if="!tpl.isSeeded && !readOnly"
 									variant="tertiary"
 									:aria-label="t('teamhub', 'Delete {name}', { name: templateName(tpl.templateKey, tpl.label) })"
 									@click="confirmDeleteTemplate(tpl)">
@@ -153,7 +158,7 @@
 					     is a per-template setting, edited in the template
 					     above; the creator can pick a different one. -->
 
-					<NcButton variant="primary" @click="openNewProfile">
+					<NcButton v-if="!readOnly" variant="primary" @click="openNewProfile">
 						{{ t('teamhub', 'New profile') }}
 					</NcButton>
 				</div>
@@ -190,10 +195,11 @@
 							<td>{{ n('teamhub', '%n setting', '%n settings', p.fieldCount, { n: p.fieldCount }) }}</td>
 							<td>{{ p.teams }}</td>
 							<td class="th-policy__row-actions">
-								<NcButton variant="tertiary" @click="openEditProfile(p.profileKey)">
+								<NcButton v-if="!readOnly" variant="tertiary" @click="openEditProfile(p.profileKey)">
 									{{ t('teamhub', 'Edit') }}
 								</NcButton>
 								<NcButton
+									v-if="!readOnly"
 									variant="tertiary"
 									:disabled="p.teams > 0"
 									@click="confirmDelete(p)">
@@ -202,7 +208,7 @@
 								<!-- Inline, not a title on the disabled button: a
 								     disabled control cannot take focus, so a
 								     tooltip on it is unreachable by keyboard. -->
-								<span v-if="p.teams > 0" class="th-policy__hint">
+								<span v-if="p.teams > 0 && !readOnly" class="th-policy__hint">
 									{{ t('teamhub', 'Reassign the teams using this profile before deleting it.') }}
 								</span>
 							</td>
@@ -953,6 +959,20 @@ export default {
 		CloseIcon,
 		LockOutline,
 		ShieldLockOutlineIcon,
+	},
+
+	props: {
+		/**
+		 * v4.21.9 — templates and policy profiles are licensed
+		 * (docs/licensing-model-2026-12.md). Without a licence the tables
+		 * still show what there is, and New, Edit and Delete are hidden:
+		 * every write, the rollout and the layout editor open from those.
+		 * Profiles already applied to teams stay in force.
+		 */
+		readOnly: {
+			type: Boolean,
+			default: false,
+		},
 	},
 
 	/**

@@ -49,50 +49,54 @@
             </ul>
         </div>
 
-        <!-- ──────────────────────────────────────── Tomorrow tab ── -->
-        <div
-            v-if="tomorrowTabEnabled"
-            id="th-members-panel-tomorrow"
-            role="tabpanel"
-            :aria-labelledby="'th-members-tab-tomorrow'"
-            :hidden="activeTab !== 'tomorrow'"
-            class="th-members-widget__panel">
+        <!-- ─────────────────────────────── Today and Tomorrow tabs ── -->
+        <!-- v4.21.49 (DESIGN §2.312) — Today beside Tomorrow: the same
+             morning and afternoon pills, from one presence read of both days. -->
+        <template v-if="presenceTabsEnabled">
+            <div
+                v-for="day in presenceDays"
+                :id="`th-members-panel-${day}`"
+                :key="day"
+                role="tabpanel"
+                :aria-labelledby="`th-members-tab-${day}`"
+                :hidden="activeTab !== day"
+                class="th-members-widget__panel">
 
-            <div v-if="tomorrowLoading" class="th-members-widget__state">
-                <NcLoadingIcon :size="ICON_BODY" />
-            </div>
-
-            <div v-else-if="!sortedMembers.length" class="th-members-widget__state">
-                <AccountGroupIcon :size="ICON_LARGE" class="th-members-widget__empty-icon" />
-                <span>{{ t('teamhub', 'No members yet') }}</span>
-            </div>
-
-            <template v-else>
-                <ul class="th-members-widget__list">
-                    <MemberPresenceRow
-                        v-for="m in sortedMembers"
-                        :key="m.userId"
-                        :member="m"
-                        :morning="tomorrowSlotFor(m.userId, 0)"
-                        :afternoon="tomorrowSlotFor(m.userId, 1)"
-                        :morning-availability="tomorrowAvailabilityFor(m.userId, 0)"
-                        :afternoon-availability="tomorrowAvailabilityFor(m.userId, 1)" />
-                </ul>
-
-                <!--
-                    Footer link routes to the Presence tab on the team tab bar.
-                    Parent (TeamWidgetGrid) re-emits as set-view='presence'.
-                -->
-                <div class="th-members-widget__footer">
-                    <NcButton
-                        class="th-members-widget__footer-link"
-                        @click="$emit('view-presence-calendar')"
-                        variant="tertiary">
-                        {{ t('teamhub', 'View full presence calendar') }}
-                    </NcButton>
+                <div v-if="presenceLoading" class="th-members-widget__state">
+                    <NcLoadingIcon :size="ICON_BODY" />
                 </div>
-            </template>
-        </div>
+
+                <div v-else-if="!sortedMembers.length" class="th-members-widget__state">
+                    <AccountGroupIcon :size="ICON_LARGE" class="th-members-widget__empty-icon" />
+                    <span>{{ t('teamhub', 'No members yet') }}</span>
+                </div>
+
+                <template v-else>
+                    <ul class="th-members-widget__list">
+                        <MemberPresenceRow
+                            v-for="m in sortedMembers"
+                            :key="m.userId"
+                            :member="m"
+                            :day="day"
+                            :morning="slotFor(m.userId, day, 0)"
+                            :afternoon="slotFor(m.userId, day, 1)" />
+                    </ul>
+
+                    <!--
+                        Footer link routes to the Presence tab on the team tab bar.
+                        Parent (TeamWidgetGrid) re-emits as set-view='presence'.
+                    -->
+                    <div class="th-members-widget__footer">
+                        <NcButton
+                            class="th-members-widget__footer-link"
+                            @click="$emit('view-presence-calendar')"
+                            variant="tertiary">
+                            {{ t('teamhub', 'View full presence calendar') }}
+                        </NcButton>
+                    </div>
+                </template>
+            </div>
+        </template>
 
         <!-- ──────────────────────────────────────── Search tab ── -->
         <div
@@ -144,10 +148,12 @@ import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 import { NcLoadingIcon, NcTextField, NcButton } from '@nextcloud/vue'
 import { ICON_BODY, ICON_INLINE, ICON_LARGE } from '../constants/uiTokens.js'
+import { shiftIsoDate, todayIso } from '../lib/localDate.js'
 
 import AccountGroupIcon  from 'vue-material-design-icons/AccountGroup.vue'
 import AccountIcon       from 'vue-material-design-icons/Account.vue'
 import CalendarIcon      from 'vue-material-design-icons/Calendar.vue'
+import CalendarTodayIcon from 'vue-material-design-icons/CalendarToday.vue'
 import MagnifyIcon       from 'vue-material-design-icons/Magnify.vue'
 
 import MemberRow         from './members/MemberRow.vue'
@@ -158,7 +164,7 @@ export default {
 
     components: {
          NcButton, NcLoadingIcon, NcTextField,
-        AccountGroupIcon, AccountIcon, CalendarIcon, MagnifyIcon,
+        AccountGroupIcon, AccountIcon, CalendarIcon, CalendarTodayIcon, MagnifyIcon,
         MemberRow, MemberPresenceRow,
     },
 
@@ -172,11 +178,12 @@ export default {
             activeTab: 'members',
             // Search tab — local string, filtered against the same allEffectiveMembers list.
             searchQuery: '',
-            // Tomorrow tab data — keyed by `${YYYY-MM-DD}_${0|1}` per the team-presence API.
-            tomorrowAvailability: {},
-            tomorrowSlots:    {},   // { userId: { 'YYYY-MM-DD_0': slot, 'YYYY-MM-DD_1': slot } }
-            tomorrowLoading:  false,
-            tomorrowLoadedFor: null, // teamId we last loaded tomorrow for
+            // Today and Tomorrow tab data (v4.21.49: one read of both days),
+            // keyed by `${YYYY-MM-DD}_${0|1}` per the team-presence API.
+            presenceDays:      ['today', 'tomorrow'],
+            presenceSlots:     {},   // { userId: { 'YYYY-MM-DD_0': slot, 'YYYY-MM-DD_1': slot } }
+            presenceLoading:   false,
+            presenceLoadedFor: null, // `${teamId}|${today}` we last loaded, so a new day reloads
         }
     },
 
@@ -204,11 +211,11 @@ export default {
         },
 
         /**
-         * Whether the Tomorrow tab is shown for this team. Two gates:
+         * Whether the Today and Tomorrow tabs are shown for this team. Two gates:
          *  - presenceModuleEnabled — admin toggle (instance-wide)
          *  - presenceConfig.presence_enabled — per-team toggle
          */
-        tomorrowTabEnabled() {
+        presenceTabsEnabled() {
             return !!(this.presenceModuleEnabled && this.presenceConfig && this.presenceConfig.presence_enabled)
         },
 
@@ -221,7 +228,13 @@ export default {
                     icon: 'AccountIcon',
                 },
             ]
-            if (this.tomorrowTabEnabled) {
+            if (this.presenceTabsEnabled) {
+                tabs.push({
+                    id: 'today',
+                    // TRANSLATORS: tab label — members' scheduled presence for today (morning / afternoon)
+                    label: t('teamhub', 'Today'),
+                    icon: 'CalendarTodayIcon',
+                })
                 tabs.push({
                     id: 'tomorrow',
                     // TRANSLATORS: tab label — members' scheduled presence for tomorrow (morning / afternoon)
@@ -287,26 +300,26 @@ export default {
     watch: {
         /**
          * When the team changes:
-         *  - reset local tab-bound state (search query, cached tomorrow slots)
-         *  - if Tomorrow tab is currently active, refetch for the new team
+         *  - reset local tab-bound state (search query, cached presence slots)
+         *  - if Today or Tomorrow is currently active, refetch for the new team
          */
         currentTeamId: {
             immediate: true,
             handler(newId) {
                 this.searchQuery = ''
-                this.tomorrowSlots = {}
-                this.tomorrowLoadedFor = null
-                if (newId && this.activeTab === 'tomorrow' && this.tomorrowTabEnabled) {
-                    this.loadTomorrowPresence(newId)
+                this.presenceSlots = {}
+                this.presenceLoadedFor = null
+                if (newId && this.presenceDays.includes(this.activeTab) && this.presenceTabsEnabled) {
+                    this.loadPresence(newId)
                 }
             },
         },
         /**
-         * If the team's presence-enabled toggle flips off while we're on the
-         * Tomorrow tab, fall back to the Members tab so the user isn't stuck.
+         * If the team's presence-enabled toggle flips off while we're on
+         * Today or Tomorrow, fall back to the Members tab so the user isn't stuck.
          */
-        tomorrowTabEnabled(enabled) {
-            if (!enabled && this.activeTab === 'tomorrow') {
+        presenceTabsEnabled(enabled) {
+            if (!enabled && this.presenceDays.includes(this.activeTab)) {
                 this.activeTab = 'members'
             }
         },
@@ -318,11 +331,11 @@ export default {
 
         setTab(id) {
             this.activeTab = id
-            // Lazy-load Tomorrow data on first activation per team
-            if (id === 'tomorrow'
-                && this.tomorrowTabEnabled
-                && this.tomorrowLoadedFor !== this.currentTeamId) {
-                this.loadTomorrowPresence(this.currentTeamId)
+            // Lazy-load Today and Tomorrow on first activation per team and day
+            if (this.presenceDays.includes(id)
+                && this.presenceTabsEnabled
+                && this.presenceLoadedFor !== `${this.currentTeamId}|${todayIso()}`) {
+                this.loadPresence(this.currentTeamId)
             }
             // Auto-focus the search input when opening the Search tab
             if (id === 'search') {
@@ -353,57 +366,45 @@ export default {
         },
 
         /**
-         * Format YYYY-MM-DD for tomorrow in the user's local time zone.
-         * The team-presence API expects local-day boundaries.
+         * YYYY-MM-DD of `today` or `tomorrow` in the viewer's local time
+         * zone; the team-presence API keys slots by local date.
          */
-        tomorrowDate() {
-            const d = new Date()
-            d.setDate(d.getDate() + 1)
-            const yyyy = d.getFullYear()
-            const mm = String(d.getMonth() + 1).padStart(2, '0')
-            const dd = String(d.getDate()).padStart(2, '0')
-            return `${yyyy}-${mm}-${dd}`
+        dayDate(day) {
+            const today = todayIso()
+            return day === 'tomorrow' ? shiftIsoDate(today, { days: 1 }) : today
         },
 
         /**
-         * Look up the slot for a given member and half-day.
-         * Returns the slot object ({ color, label, slug, is_busy, ... }) or null.
+         * The slot for a member, day and half-day ({ color, label, slug,
+         * is_busy, place, ... }), or null when nothing is planned.
          */
-        tomorrowAvailabilityFor(userId, half) {
-            return this.tomorrowAvailability[userId]?.[`${this.tomorrowDate()}_${half}`] ?? null
-        },
-
-        tomorrowSlotFor(userId, half) {
-            const userSlots = this.tomorrowSlots[userId] || {}
-            const key = `${this.tomorrowDate()}_${half}`
-            return userSlots[key] || null
+        slotFor(userId, day, half) {
+            const userSlots = this.presenceSlots[userId] || {}
+            return userSlots[`${this.dayDate(day)}_${half}`] || null
         },
 
         /**
-         * Fetch tomorrow's presence slots for all team members in a single call.
-         * The endpoint already supports arbitrary from/to ranges — we just pass
-         * tomorrow's date for both.
+         * Fetch today's and tomorrow's presence slots for all team members in
+         * a single call (the endpoint takes any from/to range).
          */
-        async loadTomorrowPresence(teamId) {
+        async loadPresence(teamId) {
             if (!teamId) return
-            this.tomorrowLoading = true
+            this.presenceLoading = true
+            const today = todayIso()
             try {
-                const day = this.tomorrowDate()
                 const { data } = await axios.get(
                     generateUrl(`/apps/teamhub/api/v1/teams/${teamId}/presence`),
-                    { params: { from: day, to: day } },
+                    { params: { from: today, to: shiftIsoDate(today, { days: 1 }) } },
                 )
-                this.tomorrowAvailability = data.availability || {}
-                this.tomorrowSlots = (data && data.slots && typeof data.slots === 'object')
+                this.presenceSlots = (data && data.slots && typeof data.slots === 'object')
                     ? data.slots
                     : {}
-                this.tomorrowLoadedFor = teamId
+                this.presenceLoadedFor = `${teamId}|${today}`
             } catch (e) {
                 // Non-fatal — pills render as "no schedule".
-                this.tomorrowSlots = {}
-                this.tomorrowAvailability = {}
+                this.presenceSlots = {}
             } finally {
-                this.tomorrowLoading = false
+                this.presenceLoading = false
             }
         },
     },

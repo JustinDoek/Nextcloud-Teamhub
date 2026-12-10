@@ -6,6 +6,7 @@ namespace OCA\TeamHub\Service;
 use OCA\TeamHub\AppInfo\Application;
 use OCA\TeamHub\Db\PendingDeletion;
 use OCA\TeamHub\Db\PendingDeletionMapper;
+use OCA\TeamHub\Db\SubTeamMapper;
 use OCA\TeamHub\Exception\AccessDeniedException;
 use OCA\TeamHub\Util\CalendarBlob;
 use OCP\App\IAppManager;
@@ -76,6 +77,9 @@ class ArchiveService {
         private DeckService            $deckService,
         private CollectivesService     $collectivesService,
         private TimezoneService        $timezoneService,
+        // v4.21.44 — a parent's sub-teams go into its grace period with it
+        // (holdSubTeams()). A mapper over teamhub_subteams: a DI leaf.
+        private SubTeamMapper          $subTeams,
     ) {}
 
     /**
@@ -297,6 +301,9 @@ class ArchiveService {
                 $pending->setSuspendedResources(json_encode($suspended));
                 $this->pendingMapper->update($pending);
             }
+            // v4.21.44 — and the sub-teams with it. In hard mode step 17's
+            // deleteTeam() takes them; here nothing else would.
+            $this->holdSubTeams($teamId, $pending);
         }
 
         // ── 16. Audit-log team.archived ───────────────────────────────────────
@@ -415,6 +422,9 @@ class ArchiveService {
             $this->pendingMapper->update($pending);
         }
 
+        // 6b. v4.21.44 — the sub-teams go into the grace period with it.
+        $this->holdSubTeams($teamId, $pending);
+
         // 7. Audit-log
         $this->auditService->log(
             $teamId,
@@ -456,11 +466,64 @@ class ArchiveService {
             throw new \RuntimeException('Only pending deletions can be restored.', 409);
         }
 
+        // v4.21.44 — a sub-team held by its parent's grace period comes back
+        // with the parent, never on its own: on its own it would be a team
+        // whose every gate resolves through a parent that is hidden (DESIGN
+        // §2.179's reasoning, the other way round). The list hides Restore on
+        // such a row; this is the same rule for an API caller.
+        if ($this->parentHoldingSubTeam((string)$row['team_id']) !== null) {
+            throw new \RuntimeException(
+                'This sub-team was deleted together with its main team. Restore the main team and its sub-teams come back with it.',
+                409
+            );
+        }
+
+        $this->restoreRow($row);
+
+        // v4.21.44 — the sub-teams that went into the grace period with it:
+        // the ones whose row holdSubTeams() wrote at the same moment. A
+        // sub-team that was deleted on its own earlier has an older row and
+        // stays where it is.
+        foreach ($this->subTeams->childrenOf((string)$row['team_id']) as $child) {
+            $childRow = $this->pendingMapper->findByTeamId($child['team_id']);
+            if ($childRow === null
+                || $childRow->getStatus() !== 'pending'
+                || (int)$childRow->getArchivedAt() !== (int)$row['archived_at']) {
+                continue;
+            }
+            try {
+                $this->restoreRow([
+                    'id'                  => $childRow->getId(),
+                    'team_id'             => $childRow->getTeamId(),
+                    'team_name'           => $childRow->getTeamName(),
+                    'status'              => $childRow->getStatus(),
+                    'suspended_resources' => $childRow->getSuspendedResources(),
+                ]);
+            } catch (\Throwable $e) {
+                $this->logger->error('[TeamHub][ArchiveService] A sub-team could not be restored with its main team', [
+                    'teamId' => $row['team_id'], 'subTeamId' => $child['team_id'],
+                    'error' => $e->getMessage(), 'app' => Application::APP_ID,
+                ]);
+            }
+        }
+
+        return ['restored' => true, 'teamId' => $row['team_id'], 'teamName' => $row['team_name']];
+    }
+
+    /**
+     * Take one team out of its grace period: the row to `restored`, its
+     * suspended resources back, an audit line. Split out of
+     * restorePendingDeletion() in v4.21.44 so a parent's sub-teams come back
+     * by the same steps.
+     *
+     * @param array{id:int|string, team_id:string, team_name:string, status:string, suspended_resources:?string} $row
+     */
+    private function restoreRow(array $row): void {
         // Update status to 'restored' — removes the team from the hidden list.
         $uqb = $this->db->getQueryBuilder();
         $uqb->update('teamhub_pending_dels')
             ->set('status', $uqb->createNamedParameter('restored'))
-            ->where($uqb->expr()->eq('id', $uqb->createNamedParameter($pendingId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+            ->where($uqb->expr()->eq('id', $uqb->createNamedParameter((int)$row['id'], \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
         $uqb->executeStatement();
 
         // ── Resume connected app resources ───────────────────────────────────
@@ -497,8 +560,80 @@ class ArchiveService {
         $this->logger->debug('[TeamHub][ArchiveService] Team restored from pending deletion', [
             'teamId' => $row['team_id'], 'app' => Application::APP_ID,
         ]);
+    }
 
-        return ['restored' => true, 'teamId' => $row['team_id'], 'teamName' => $row['team_name']];
+    /**
+     * Put a parent's sub-teams into its grace period (v4.21.44).
+     *
+     * Each sub-team gets a pending row of its own with the parent's dates, and
+     * its connected resources are suspended the way the parent's are. A row
+     * per sub-team rather than a rule "hide a sub-team whose parent is
+     * pending" because every place that already hides a pending team (the
+     * team list, search, messages) checks the team's own row, and a second
+     * rule would have to be added to each of them and kept there.
+     *
+     * Restored with the parent ({@see restorePendingDeletion()}) and deleted
+     * with it ({@see purgePendingDeletion()}, PendingDeletionJob). A sub-team
+     * already pending on its own keeps its own row and dates.
+     *
+     * Best effort per sub-team: one that cannot be held is logged and left as
+     * it is, which is no worse than before this version, and the parent's
+     * purge still destroys it at the end of the grace period.
+     */
+    private function holdSubTeams(string $parentId, PendingDeletion $parent): void {
+        foreach ($this->subTeams->childrenOf($parentId) as $child) {
+            $childId = (string)$child['team_id'];
+            try {
+                $existing = $this->pendingMapper->findByTeamId($childId);
+                if ($existing !== null) {
+                    if ($existing->getStatus() === 'pending') {
+                        continue;
+                    }
+                    // failed, restored or completed: a stale marker.
+                    $this->pendingMapper->deleteByTeamId($childId);
+                }
+
+                $childName = $this->captureTeamMeta($childId)['name'] ?? 'unknown-team';
+
+                $row = new PendingDeletion();
+                $row->setTeamId($childId);
+                $row->setTeamName($childName);
+                $row->setArchivedAt($parent->getArchivedAt());
+                $row->setHardDeleteAt($parent->getHardDeleteAt());
+                $row->setArchivedBy($parent->getArchivedBy());
+                // The parent's archive does not include its sub-teams' data;
+                // see HANDOFF.md. Nothing is written here that claims it does.
+                $row->setArchivePath('');
+                $row->setArchiveBytes(0);
+                $row->setStatus('pending');
+                $this->pendingMapper->insert($row);
+
+                $suspended = $this->suspendConnectedAppResources($childId, $childName);
+                if (!empty($suspended)) {
+                    $row->setSuspendedResources(json_encode($suspended));
+                    $this->pendingMapper->update($row);
+                }
+            } catch (\Throwable $e) {
+                $this->logger->warning('[TeamHub][ArchiveService] A sub-team could not be put into its main team\'s grace period', [
+                    'teamId' => $parentId, 'subTeamId' => $childId,
+                    'error' => $e->getMessage(), 'app' => Application::APP_ID,
+                ]);
+            }
+        }
+    }
+
+    /**
+     * The pending row of the main team that holds this sub-team in its grace
+     * period, or null when the team is not a sub-team or its parent is not
+     * pending deletion.
+     */
+    private function parentHoldingSubTeam(string $teamId): ?PendingDeletion {
+        $parentId = $this->subTeams->parentOf($teamId);
+        if ($parentId === null) {
+            return null;
+        }
+        $parentRow = $this->pendingMapper->findByTeamId($parentId);
+        return ($parentRow !== null && $parentRow->getStatus() === 'pending') ? $parentRow : null;
     }
 
     /**
@@ -695,16 +830,30 @@ class ArchiveService {
         );
 
         // ── Hard-delete if mode=hard ─────────────────────────────────────────
+        // v4.21.44 — purgeTeamAsSystem(), not deleteTeam(): the administrator
+        // retrying is not the team's owner, and deleteTeam() refused them.
         if ($mode === 'hard') {
             try {
-                $this->teamService->deleteTeam($teamId);
+                $destroyed = $this->teamService->purgeTeamAsSystem($teamId);
                 $pending->setStatus('completed');
                 $this->pendingMapper->update($pending);
+                $this->pendingMapper->markCompleted($destroyed);
             } catch (\Throwable $e) {
                 $this->logger->error('[TeamHub][ArchiveService] Hard-delete after admin retry failed', [
                     'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
                 ]);
             }
+        } else {
+            // v4.21.44 — what produceTeamArchive()'s step 15 does for a soft
+            // mode, which this retry path never did: without it the team's
+            // members kept their access to its folder, board and conversation
+            // for the whole grace period. And the sub-teams go with it.
+            $suspended = $this->suspendConnectedAppResources($teamId, $teamName);
+            if (!empty($suspended)) {
+                $pending->setSuspendedResources(json_encode($suspended));
+                $this->pendingMapper->update($pending);
+            }
+            $this->holdSubTeams($teamId, $pending);
         }
 
         return $this->pendingToArray($pending);
@@ -728,14 +877,22 @@ class ArchiveService {
             throw new \RuntimeException('Pending deletion not found.', 404);
         }
 
+        // v4.21.44 — purgeTeamAsSystem(), not deleteTeam(): the administrator
+        // is not the team's owner, so deleteTeam() refused every Force delete
+        // with "Only the team owner can delete a team". The old catch then
+        // marked the row completed regardless, and since only a pending row
+        // hides a team, the "deleted" team came back. A failure now stays a
+        // failure: the row stays pending and the administrator sees why. A
+        // circle that is already gone is handled inside, as nothing to do.
         try {
-            $this->teamService->deleteTeam($row['team_id']);
+            $destroyed = $this->teamService->purgeTeamAsSystem((string)$row['team_id']);
         } catch (\Throwable $e) {
-            // Circle may already be gone — log and continue to mark completed.
-            $this->logger->warning('[TeamHub][ArchiveService] purgePendingDeletion: deleteTeam failed', [
+            $this->logger->warning('[TeamHub][ArchiveService] purgePendingDeletion: the team could not be deleted', [
                 'teamId' => $row['team_id'], 'error' => $e->getMessage(), 'app' => Application::APP_ID,
             ]);
+            throw new \RuntimeException('The team could not be deleted: ' . $e->getMessage(), 500, $e);
         }
+        $this->pendingMapper->markCompleted($destroyed);
 
         $uqb = $this->db->getQueryBuilder();
         $uqb->update('teamhub_pending_dels')
@@ -3000,7 +3157,13 @@ HTML;
     private function pendingToArray(PendingDeletion $p, ?int $now = null): array {
         $now ??= $this->timeFactory->getTime();
         $archivedBy = (string)$p->getArchivedBy();
+        // v4.21.44 — a sub-team in its main team's grace period. The admin
+        // list says whose, and hides Restore on it (restorePendingDeletion()
+        // refuses it): it comes back, or goes, with the main team.
+        $holder = $p->getStatus() === 'pending' ? $this->parentHoldingSubTeam((string)$p->getTeamId()) : null;
         return [
+            'heldByParent'          => $holder !== null,
+            'parentTeamName'        => $holder?->getTeamName(),
             'id'                    => $p->getId(),
             'teamId'                => $p->getTeamId(),
             'teamName'              => $p->getTeamName(),

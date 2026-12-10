@@ -485,12 +485,20 @@
                 </NcButton>
             </NcNoteCard>
 
+            <!-- v4.21.13 — "Microsoft 365 manages imported teams" is on and
+                 this team came from the import (docs/m365-backup-sync.md
+                 § 5.4): invite, role and remove are hidden below, and this
+                 says why, so a team admin does not look for them. -->
+            <NcNoteCard v-if="membershipManagedInM365" type="info">
+                {{ t('teamhub', 'Members of this team are managed in Microsoft 365. Changes made there arrive with the next import.') }}
+            </NcNoteCard>
+
             <!-- Direct members -->
             <div class="manage-section">
                 <div class="manage-section__header">
                     <h2>{{ t('teamhub', 'Direct members') }} ({{ manageMembers.direct.length }})</h2>
                     <NcButton
-                        v-if="isAdminOrOwner"
+                        v-if="isAdminOrOwner && !membershipManagedInM365"
                         variant="secondary"
                         :aria-label="t('teamhub', 'Invite members to this team')"
                         @click="showInviteModal = true">
@@ -598,6 +606,7 @@
                             </span>
                         </div>
                         <NcButton
+                            v-if="!membershipManagedInM365"
                             variant="error"
                             :aria-label="t('teamhub', 'Remove group {name}', { name: group.displayName })"
                             @click="removeMember(group.singleId, group.userType === 16 ? 'circle' : 'group')">
@@ -637,6 +646,7 @@
                             </span>
                         </div>
                         <NcButton
+                            v-if="!membershipManagedInM365"
                             variant="error"
                             :aria-label="t('teamhub', 'Remove team {name}', { name: circle.displayName })"
                             @click="removeMember(circle.singleId, 'circle')">
@@ -723,7 +733,11 @@
                             <span class="pending-date">{{ req.userId }}</span>
                         </div>
                         <div class="pending-actions">
-                            <NcButton variant="secondary" @click="approve(req)">
+                            <!-- v4.21.13 — on a team Microsoft 365 manages, a
+                                 request can be rejected but not approved: the
+                                 server refuses it, and the next import would
+                                 remove the person again. -->
+                            <NcButton v-if="!membershipManagedInM365" variant="secondary" @click="approve(req)">
                                 <template #icon><Check :size="ICON_BODY" /></template>
                                 {{ t('teamhub', 'Approve') }}
                             </NcButton>
@@ -1033,11 +1047,11 @@
                             </div>
                             <NcCheckboxRadioSwitch
                                 :model-value="timelineEnabled"
-                                :disabled="savingTimelineConfig"
+                                :disabled="savingTimelineConfig || !licensed"
                                 type="switch"
                                 :aria-label="t('teamhub', 'Enable Timeline for this team')"
                                 @update:model-value="setTimelineEnabled($event)">
-                                {{ timelineEnabled ? t('teamhub', 'Enabled') : t('teamhub', 'Disabled') }}
+                                {{ !licensed ? t('teamhub', 'Needs a license') : (timelineEnabled ? t('teamhub', 'Enabled') : t('teamhub', 'Disabled')) }}
                             </NcCheckboxRadioSwitch>
                         </div>
 
@@ -1461,11 +1475,11 @@
                         </div>
                         <NcCheckboxRadioSwitch
                             :model-value="app.enabled"
-                            :disabled="togglingApp === app.id || !app.installed"
+                            :disabled="togglingApp === app.id || !app.installed || !licensed"
                             type="switch"
                             :aria-label="t('teamhub', 'Enable {name}', { name: app.label })"
                             @update:model-value="toggleApp(app, $event)">
-                            {{ app.installed ? (app.enabled ? t('teamhub', 'Enabled') : t('teamhub', 'Disabled')) : t('teamhub', 'Not installed') }}
+                            {{ !app.installed ? t('teamhub', 'Not installed') : (!licensed ? t('teamhub', 'Needs a license') : (app.enabled ? t('teamhub', 'Enabled') : t('teamhub', 'Disabled'))) }}
                         </NcCheckboxRadioSwitch>
                     </div>
 
@@ -1502,7 +1516,7 @@
                         </div>
                         <NcCheckboxRadioSwitch
                             :model-value="!!collectivesConfig?.collectives_enabled"
-                            :disabled="togglingWiki || collectivesConfig?.collectives_installed !== true"
+                            :disabled="togglingWiki || collectivesConfig?.collectives_installed !== true || !licensed"
                             type="switch"
                             :aria-label="t('teamhub', 'Enable {name}', { name: t('teamhub', 'Collectives') })"
                             @update:model-value="toggleWiki($event)">
@@ -3577,6 +3591,10 @@ export default {
                 // TRANSLATORS: shown on the Collective toggle while TeamHub is still finding out whether the Collectives app is installed
                 return t('teamhub', 'Checking…')
             }
+            // v4.21.9 — Collectives is a licensed integration.
+            if (!this.licensed) {
+                return t('teamhub', 'Needs a license')
+            }
             return this.collectivesConfig?.collectives_enabled
                 ? t('teamhub', 'Enabled')
                 : t('teamhub', 'Disabled')
@@ -4208,6 +4226,14 @@ export default {
             return this.currentUserLevel >= 8
         },
         /**
+         * v4.21.13 — membership of this team is changed in Microsoft 365
+         * only (docs/m365-backup-sync.md § 5.4). Set by the server on the
+         * team row; the member endpoints refuse with 403 as well.
+         */
+        membershipManagedInM365() {
+            return this.team?.m365Managed === true
+        },
+        /**
          * Who may set/remove the team picture. On NC 34+ the picture is the
          * Nextcloud Teams avatar, which Circles restricts to circle admins
          * (level >= 8), so we hide the controls below that — matching the
@@ -4600,6 +4626,7 @@ export default {
         },
 
         canChangeLevel(member) {
+            if (this.membershipManagedInM365) return false
             if (this.currentUserLevel < 8) return false
             if (member.userId === this.currentUserId) return false
             if (member.level >= 9) return false
@@ -4630,6 +4657,7 @@ export default {
         },
 
         canRemoveMember(member) {
+            if (this.membershipManagedInM365) return false
             return member.userId !== this.currentUserId && member.level < 9
         },
 
@@ -4643,6 +4671,7 @@ export default {
          * of it. Anyone already at Admin has nothing left to offer.
          */
         canPromoteInherited(member) {
+            if (this.membershipManagedInM365) return false
             if (this.currentUserLevel < 8) return false
             if (member.userId === this.currentUserId) return false
             if (member.level >= 8) return false

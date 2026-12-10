@@ -32,12 +32,14 @@ class PersonalSettings implements ISettings {
         private IConfig             $config,
         private IUserSession        $userSession,
         private DateContextService  $dateContext,
+        // v4.21.9 — People and Decisions are licensed (docs/licensing-model-2026-12.md).
+        private \OCA\TeamHub\Service\LicensedFeatures $licensedFeatures,
     ) {}
 
     public function getForm(): TemplateResponse {
         $this->dateContext->provideInitialState();
 
-        $enabled = $this->config->getAppValue('teamhub', 'presence_module_enabled', '1') === '1';
+        $enabled = $this->licensedFeatures->isPresenceAvailable();
 
         $uid = $this->userSession->getUser()?->getUID();
         $gettingStarted = $uid !== null && $this->config->getUserValue(

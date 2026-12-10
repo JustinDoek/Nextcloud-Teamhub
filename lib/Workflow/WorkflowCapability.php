@@ -33,7 +33,7 @@ final class WorkflowCapability {
     public const VIEW_AVAILABLE_ACTIONS   = 'view_available_actions';
     /** A basic timeline of what happened, while the workflow is open. */
     public const VIEW_TIMELINE            = 'view_timeline';
-    /** Start a built-in workflow that allows unlicensed use. */
+    /** Start a built-in workflow. Licensed only since v4.21.9. */
     public const START_BUILT_IN           = 'start_built_in';
 
     // ── Licensed only ────────────────────────────────────────────────────
@@ -94,7 +94,10 @@ final class WorkflowCapability {
         self::VIEW_RESPONSIBLE_ACTOR,
         self::VIEW_AVAILABLE_ACTIONS,
         self::VIEW_TIMELINE,
-        self::START_BUILT_IN,
+        // START_BUILT_IN left this list in v4.21.9 (docs/licensing-model-2026-12.md:
+        // built-in workflows are licensed only). Every definition already
+        // answered allowsUnlicensedUse() false, so the map now says what the
+        // engine does. Viewing stays, so a workflow already in flight finishes.
     ];
 
     /**

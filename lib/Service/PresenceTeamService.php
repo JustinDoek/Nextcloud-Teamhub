@@ -53,6 +53,8 @@ class PresenceTeamService {
         private IUserStatusManager       $userStatusManager,
         private LoggerInterface          $logger,
         private PresenceDefaultService   $presenceDefaults,
+        // v4.21.46 — the place a member picked, by name (DESIGN §2.309).
+        private PresencePlaceIndex       $placeIndex,
     ) {}
 
     // -------------------------------------------------------------------------
@@ -157,7 +159,9 @@ class PresenceTeamService {
      * }
      *
      * slotCell when hide_reasons=false:
-     *   { color, label, icon, slug, requires_location, location_room_id, source, is_locked }
+     *   { color, label, icon, slug, requires_location, location_room_id, place, source, is_locked }
+     *   place (v4.21.46): { building, floor, room } of the room the member
+     *   picked, or null. Never set when hide_reasons is on or for time off.
      *
      * slotCell when hide_reasons=true:
      *   { color, label: null, icon: null, slug: null, requires_location: false,
@@ -195,6 +199,10 @@ class PresenceTeamService {
             $types[$t->getId()] = $t;
         }
 
+        // v4.21.46 — rooms by name, read once, only when the place can be
+        // shown at all: a team that hides reasons never shows it.
+        $places = $hideReasons ? ['rooms' => [], 'only' => null] : $this->placeIndex->index();
+
         // Fetch slots for all members in the date range.
         $userIds = array_column($members, 'userId');
         $slotsByUser = [];
@@ -214,7 +222,7 @@ class PresenceTeamService {
                     continue; // Ignore old busy templates, keep deliberate time-off overrides.
                 }
                 $slotsByUser[$uid][$key] = $this->serializeSlotCell(
-                    $slot, $types, $hideReasons
+                    $slot, $types, $hideReasons, $places
                 );
             }
         }
@@ -398,6 +406,7 @@ class PresenceTeamService {
         \OCA\TeamHub\Db\PresenceSlot $slot,
         array $types,
         bool $hideReasons,
+        array $places = ['rooms' => [], 'only' => null],
     ): array {
         $typeId  = $slot->getPresenceTypeId();
         $typeRow = $typeId !== null ? ($types[$typeId] ?? null) : null;
@@ -451,6 +460,12 @@ class PresenceTeamService {
             'is_busy'           => $isBusy,
             'requires_location' => $typeRow !== null && $typeRow->getRequiresLocation() === 1,
             'location_room_id'  => $slot->getLocationRoomId(),
+            // v4.21.46 — where, by name, for the People tab's cell. Only for
+            // a type that asks for a location: a room left on a Home day
+            // from an earlier choice says nothing true.
+            'place'             => $typeRow !== null && $typeRow->getRequiresLocation() === 1
+                ? PresencePlaceIndex::placeOf($places, $slot->getLocationRoomId())
+                : null,
             'source'            => $slot->getSource(),
             'is_locked'         => $isLocked,
         ];

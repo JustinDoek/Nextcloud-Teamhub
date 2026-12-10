@@ -208,6 +208,9 @@ return [
         // catch-alls, otherwise `feed` is read as a message id.
         ['name' => 'message#getFeedPreferences',  'url' => '/api/v1/messages/feed/preferences',              'verb' => 'GET'],
         ['name' => 'message#saveFeedPreferences', 'url' => '/api/v1/messages/feed/preferences',              'verb' => 'PUT'],
+        // v4.21.24 — opening What's new marks every team seen (Today's Unread
+        // messages count). Same fixed-segment rule as `feed` above.
+        ['name' => 'message#markFeedSeen',        'url' => '/api/v1/messages/feed/seen',                     'verb' => 'POST'],
         ['name' => 'message#votePoll',            'url' => '/api/v1/messages/{messageId}/vote',              'verb' => 'POST'],
         ['name' => 'message#getPollResults',      'url' => '/api/v1/messages/{messageId}/poll-results',      'verb' => 'GET'],
         ['name' => 'message#closePoll',           'url' => '/api/v1/messages/{messageId}/close-poll',        'verb' => 'POST'],
@@ -229,9 +232,21 @@ return [
         ['name' => 'myWork#getWork',          'url' => '/api/v1/mywork',             'verb' => 'GET'],
         ['name' => 'myWork#getCounts',        'url' => '/api/v1/mywork/counts',      'verb' => 'GET'],
         ['name' => 'myWork#getProviders',     'url' => '/api/v1/mywork/providers',   'verb' => 'GET'],
+        // v4.21.2 — the Today tab's agenda.
+        ['name' => 'myWork#getAgenda',        'url' => '/api/v1/mywork/agenda',      'verb' => 'GET'],
+        // v4.21.3 — where you work today, and who is there.
+        ['name' => 'myWork#getWorkplace',     'url' => '/api/v1/mywork/workplace',   'verb' => 'GET'],
+        // v4.21.6 — the home screen's Today: the Shifts widget and each
+        // person's own widget layout (DESIGN §2.295). Licence-gated.
+        ['name' => 'myWork#getShifts',        'url' => '/api/v1/mywork/shifts',       'verb' => 'GET'],
+        ['name' => 'myWork#getTodayLayout',   'url' => '/api/v1/mywork/today-layout', 'verb' => 'GET'],
+        ['name' => 'myWork#saveTodayLayout',  'url' => '/api/v1/mywork/today-layout', 'verb' => 'PUT'],
+        ['name' => 'myWork#resetTodayLayout', 'url' => '/api/v1/mywork/today-layout', 'verb' => 'DELETE'],
         ['name' => 'myWork#getPreferences',   'url' => '/api/v1/mywork/preferences', 'verb' => 'GET'],
         ['name' => 'myWork#savePreferences',  'url' => '/api/v1/mywork/preferences', 'verb' => 'PUT'],
         ['name' => 'myWork#executeAction',    'url' => '/api/v1/mywork/action',      'verb' => 'POST'],
+        // v4.21.10 — the day a person first opened TeamHub: their setup tasks' due date.
+        ['name' => 'setupTask#seed',          'url' => '/api/v1/setup-tasks/seed',   'verb' => 'POST'],
 
         // My Work administration — instance-admin only, enforced by the
         // absence of #[NoAdminRequired] on every method of the controller.
@@ -469,6 +484,20 @@ return [
         // DELETE above so the difference between "discard this run" and
         // "clear the history" is readable from one place.
         ['name' => 'teamImport#clearHistory', 'url' => '/api/v1/admin/import/teams',           'verb' => 'DELETE'],
+
+        // ----------------------------------------------------------------
+        // Microsoft 365 import (v4.21.12, docs/m365-backup-sync.md § 6).
+        // NC admin only: every method in SyncRunController carries
+        // #[AuthorizedAdminSetting] and SyncRunService checks again. Called
+        // by the client's own script with an app password.
+        // ----------------------------------------------------------------
+        ['name' => 'syncRun#index',   'url' => '/api/v1/admin/sync/runs',            'verb' => 'GET'],
+        ['name' => 'syncRun#create',  'url' => '/api/v1/admin/sync/runs',            'verb' => 'POST'],
+        ['name' => 'syncRun#start',   'url' => '/api/v1/admin/sync/runs/{id}/start', 'verb' => 'POST'],
+        // v4.21.16: the script does the work instead of waiting for cron.
+        ['name' => 'syncRun#work',    'url' => '/api/v1/admin/sync/runs/{id}/work',  'verb' => 'POST'],
+        ['name' => 'syncRun#show',    'url' => '/api/v1/admin/sync/runs/{id}',       'verb' => 'GET'],
+        ['name' => 'syncRun#destroy', 'url' => '/api/v1/admin/sync/runs/{id}',       'verb' => 'DELETE'],
 
         // ----------------------------------------------------------------
         // Bulk team export (v4.6.14) — the read side of the same CSV

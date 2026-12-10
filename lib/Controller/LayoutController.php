@@ -113,6 +113,8 @@ class LayoutController extends Controller {
         // stat per team open; the banner strip needs the URL before it can
         // render anything, so a second request would show as a flash.
         private TeamBannerService $teamBannerService,
+        // v4.21.9 — People and Decisions are licensed (docs/licensing-model-2026-12.md).
+        private \OCA\TeamHub\Service\LicensedFeatures $licensedFeatures,
     ) {
         parent::__construct($appName, $request);
     }
@@ -608,7 +610,8 @@ class LayoutController extends Controller {
             'decisionsConfig'        => $this->decisionTeamService->getConfig($teamId),
             'decisionsModuleEnabled' => $this->isDecisionsModuleEnabled(),
             'timelineConfig'         => [
-                'timeline_enabled' => $this->config->getAppValue(Application::APP_ID, 'timeline_enabled_' . $teamId, '1') === '1',
+                // v4.21.9 — licensed: reported off while unlicensed.
+                'timeline_enabled' => $this->licensedFeatures->isTimelineAvailable($teamId),
                 // NC 34 / Deck 1.18+ only — gates the "Deck card dependencies"
                 // connector toggle on the Timeline tab (v3.78.8). Detected via
                 // DbIntrospectionService; absent on older Deck installs.
@@ -623,7 +626,9 @@ class LayoutController extends Controller {
             // the Manage Team toggle show "Not installed" instead of erroring
             // when the Collectives NC app isn't present.
             'collectivesConfig'      => [
-                'collectives_enabled'   => $this->collectivesService->isEnabledForTeam($teamId),
+                // v4.21.9 — Collectives is a licensed integration.
+                'collectives_enabled'   => $this->licensedFeatures->areIntegrationsLicensed()
+                    && $this->collectivesService->isEnabledForTeam($teamId),
                 'collectives_installed' => $this->collectivesService->isInstalled(),
             ],
             // Team-wide dashboard customization: owner/admin-hidden widgets +
@@ -1457,11 +1462,11 @@ class LayoutController extends Controller {
     // ----------------------------------------------------------------
 
     private function isPresenceModuleEnabled(): bool {
-        return $this->config->getAppValue(Application::APP_ID, 'presence_module_enabled', '1') === '1';
+        return $this->licensedFeatures->isPresenceAvailable();
     }
 
     private function isDecisionsModuleEnabled(): bool {
-        return $this->config->getAppValue(Application::APP_ID, 'decisions_module_enabled', '1') === '1';
+        return $this->licensedFeatures->isDecisionsAvailable();
     }
 
     private function currentUserId(): ?string {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace OCA\TeamHub\Controller;
 
 use OCA\TeamHub\AppInfo\Application;
+use OCA\TeamHub\Service\MorningBriefingService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -63,7 +64,7 @@ class PreferencesController extends Controller {
     /**
      * GET /api/v1/preferences
      *
-     * @return JSONResponse{gettingStartedHint: bool, showBusyOnTeamCalendars: bool}
+     * @return JSONResponse{gettingStartedHint: bool, showBusyOnTeamCalendars: bool, morningBriefing: bool}
      */
     #[NoAdminRequired]
     public function getPreferences(): JSONResponse {
@@ -113,7 +114,7 @@ class PreferencesController extends Controller {
 
     /**
      * PUT /api/v1/preferences
-     * Body: { gettingStartedHint?: bool, showBusyOnTeamCalendars?: bool }
+     * Body: { gettingStartedHint?: bool, showBusyOnTeamCalendars?: bool, morningBriefing?: bool }
      *
      * Only keys present in the body are written, so a future preference can
      * be added without every caller having to send the whole set.
@@ -121,7 +122,7 @@ class PreferencesController extends Controller {
      * CSRF-protected (no #[NoCSRFRequired]) — this is a state-changing
      * request and @nextcloud/axios sends the request token automatically.
      *
-     * @return JSONResponse{gettingStartedHint: bool, showBusyOnTeamCalendars: bool}
+     * @return JSONResponse{gettingStartedHint: bool, showBusyOnTeamCalendars: bool, morningBriefing: bool}
      */
     #[NoAdminRequired]
     public function savePreferences(): JSONResponse {
@@ -167,6 +168,22 @@ class PreferencesController extends Controller {
                 $val ? '1' : '0',
             );
         }
+        // v4.21.48 — the 07:00 briefing (DESIGN §2.311). On by default.
+        if (array_key_exists('morningBriefing', $body)) {
+            $val = filter_var($body['morningBriefing'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            if ($val === null) {
+                return new JSONResponse(
+                    ['error' => 'morningBriefing must be a boolean'],
+                    Http::STATUS_BAD_REQUEST,
+                );
+            }
+            $this->config->setUserValue(
+                $uid,
+                Application::APP_ID,
+                MorningBriefingService::PREF_ENABLED,
+                $val ? '1' : '0',
+            );
+        }
 
         return new JSONResponse($this->currentPreferences($uid));
     }
@@ -175,7 +192,7 @@ class PreferencesController extends Controller {
      * Every preference this controller owns, read for one user. One place, so
      * GET and PUT cannot answer different shapes.
      *
-     * @return array{gettingStartedHint: bool, showBusyOnTeamCalendars: bool}
+     * @return array{gettingStartedHint: bool, showBusyOnTeamCalendars: bool, morningBriefing: bool}
      */
     private function currentPreferences(string $uid): array {
         return [
@@ -189,6 +206,12 @@ class PreferencesController extends Controller {
                 $uid,
                 Application::APP_ID,
                 self::PREF_SHOW_BUSY,
+                '1',
+            ) !== '0',
+            'morningBriefing' => $this->config->getUserValue(
+                $uid,
+                Application::APP_ID,
+                MorningBriefingService::PREF_ENABLED,
                 '1',
             ) !== '0',
         ];

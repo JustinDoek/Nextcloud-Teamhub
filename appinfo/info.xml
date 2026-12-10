@@ -28,7 +28,7 @@ A Nextcloud Team on its own is a membership list. TeamHub turns that list into a
 - Runs entirely inside your Nextcloud. No hosted version, no external service, no sub-processor to add to your register
 - An instance with an active licence transmits nothing at all
 ]]></description>
-    <version>4.21.1</version>
+    <version>4.22.0</version>
     <licence>agpl</licence>
     <author mail="info@doekworks.eu" homepage="https://doekworks.eu">Doek Works</author>
     <namespace>TeamHub</namespace>
@@ -60,9 +60,11 @@ A Nextcloud Team on its own is a membership list. TeamHub turns that list into a
         <job>OCA\TeamHub\BackgroundJob\GroupMirrorReconcileJob</job>
         <job>OCA\TeamHub\BackgroundJob\MilestoneAutoPostJob</job>
         <job>OCA\TeamHub\BackgroundJob\LicenseExpiryNotificationJob</job>
+        <job>OCA\TeamHub\BackgroundJob\AutomaticTrialJob</job>
         <job>OCA\TeamHub\BackgroundJob\TelemetryReportJob</job>
         <job>OCA\TeamHub\BackgroundJob\SeatReportJob</job>
         <job>OCA\TeamHub\BackgroundJob\TeamImportJob</job>
+        <job>OCA\TeamHub\BackgroundJob\SyncRunJob</job>
         <job>OCA\TeamHub\BackgroundJob\ProvisioningJob</job>
         <job>OCA\TeamHub\BackgroundJob\TeamSpaceReconcileJob</job>
         <job>OCA\TeamHub\BackgroundJob\FederatedTeamCleanupJob</job>
@@ -73,6 +75,7 @@ A Nextcloud Team on its own is a membership list. TeamHub turns that list into a
         <job>OCA\TeamHub\BackgroundJob\DecisionReviewJob</job>
         <job>OCA\TeamHub\BackgroundJob\IdpGroupSweepJob</job>
         <job>OCA\TeamHub\BackgroundJob\MeetingSeriesPrepJob</job>
+        <job>OCA\TeamHub\BackgroundJob\MorningBriefingJob</job>
     </background-jobs>
     <repair-steps>
         <post-migration>
@@ -95,6 +98,7 @@ A Nextcloud Team on its own is a membership list. TeamHub turns that list into a
             <step>OCA\TeamHub\Migration\RepairSteps\SeedTemplatesAndProfiles</step>
             <step>OCA\TeamHub\Migration\RepairSteps\SeedDecisionCategories</step>
             <step>OCA\TeamHub\Migration\RepairSteps\MigrateLegacyIntegrations</step>
+            <step>OCA\TeamHub\Migration\RepairSteps\EnableSetupTasks</step>
         </install>
     </repair-steps>
     <commands>

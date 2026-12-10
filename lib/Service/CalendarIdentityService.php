@@ -154,7 +154,7 @@ class CalendarIdentityService {
         if ($email === '') {
             // A Nextcloud uid may contain spaces ("Lieke Adm"), and a space in
             // a mailto: is a malformed address — observed on the test instance
-            // as `mailto:Lieke Adm@claudius.tldr.host`. Nothing in TeamHub
+            // as `mailto:Lieke Adm@claudius.doekworks.eu`. Nothing in TeamHub
             // minds, because the uid parameter is what matches, but it is a
             // broken address in a file other clients read. Collapsed to a dot,
             // the way a display name is usually turned into a local part.
