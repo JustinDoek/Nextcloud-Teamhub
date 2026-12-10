@@ -1,7 +1,9 @@
 SPDX-License-Identifier: AGPL-3.0-or-later
+SPDX-License-Identifier: GPL-3.0-or-later
 SPDX-License-Identifier: MIT
 SPDX-License-Identifier: undefined
 SPDX-FileCopyrightText: @fullcalendar/vue3 developers
+SPDX-FileCopyrightText: @nextcloud/dialogs developers
 SPDX-FileCopyrightText: Adam Shaw
 SPDX-FileCopyrightText: Christopher Jeffrey
 SPDX-FileCopyrightText: Evan You
@@ -17,22 +19,28 @@ SPDX-FileCopyrightText: vuedraggable developers
 
 This file is generated from multiple sources. Included packages:
 - @fullcalendar/core
-	- version: 6.1.21
+	- version: 6.1.22
 	- license: MIT
 - @fullcalendar/daygrid
-	- version: 6.1.21
+	- version: 6.1.22
 	- license: MIT
 - @fullcalendar/list
-	- version: 6.1.21
+	- version: 6.1.22
 	- license: MIT
 - @fullcalendar/timegrid
-	- version: 6.1.21
+	- version: 6.1.22
 	- license: MIT
 - @fullcalendar/vue3
-	- version: 6.1.21
+	- version: 6.1.22
 	- license: MIT
+- @nextcloud/dialogs
+	- version: 7.6.0
+	- license: AGPL-3.0-or-later
+- @nextcloud/paths
+	- version: 3.1.0
+	- license: GPL-3.0-or-later
 - @nextcloud/vue
-	- version: 9.8.0
+	- version: 9.15.0
 	- license: AGPL-3.0-or-later
 - @vexip-ui/hooks
 	- version: 2.9.4
@@ -41,25 +49,25 @@ This file is generated from multiple sources. Included packages:
 	- version: 2.16.4
 	- license: MIT
 - @vue/compiler-core
-	- version: 3.5.43
+	- version: 3.5.47
 	- license: MIT
 - @vue/compiler-dom
-	- version: 3.5.43
+	- version: 3.5.47
 	- license: MIT
 - @vue/devtools-api
 	- version: 6.6.4
 	- license: MIT
 - @vue/runtime-dom
-	- version: 3.5.43
+	- version: 3.5.47
 	- license: MIT
 - @vue/shared
-	- version: 3.5.43
+	- version: 3.5.47
 	- license: MIT
 - grid-layout-plus
 	- version: 1.1.1
 	- license: MIT
 - interactjs
-	- version: 1.10.27
+	- version: 1.10.29
 	- license: MIT
 - marked
 	- version: 14.1.4
@@ -74,10 +82,10 @@ This file is generated from multiple sources. Included packages:
 	- version: 4.22.0
 	- license: undefined
 - vue
-	- version: 3.5.43
+	- version: 3.5.47
 	- license: MIT
 - vue-material-design-icons
-	- version: 5.3.1
+	- version: 5.4.0
 	- license: MIT
 - vuedraggable
 	- version: 4.1.0
