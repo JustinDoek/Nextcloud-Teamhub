@@ -1,11 +1,11 @@
 {
   "manifest_version": 1,
   "app_version": "4.22.2",
-  "generated_at": "2026-12-11T08:17:50.248Z",
+  "generated_at": "2026-12-11T09:20:13.311Z",
   "algorithm": "sha256",
   "files": {
-    "announcements/milestone.md": "d952c9baddb6c7bb9c58d1b908dc7dd30ca2357b84bf77b84c8a88480d99fe6f",
-    "announcements/registry.json": "b625ea884cd9edbf80dcf0c01913f06b63a4a9a6f72f2070700fc84ab472360c",
+    "announcements/milestone.md": "11b72741c47a48e947c67ed3d6baa1a065b3fb7aa89f1f0b62d73d02ec0083dc",
+    "announcements/registry.json": "23b1f737998ce29e097bf5584ab24bf76205bc0d1aba3ce4f4439f2e97ed64e8",
     "appinfo/info.xml": "e227bdd5a147e533d9f858d868ffefbbc91fd0f3d62355bcedc81cbf05da8e08",
     "appinfo/routes.php": "d984ac77d07ab3807de58fb1db19266e7544348843ff040f18376d88e15cab58",
     "composer.json": "b313c53b99dcec294bb8e72f4e432676496a1c875f57ad36692d5acea8901db1",

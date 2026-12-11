@@ -1,13 +1,20 @@
-### TeamHub 4.21
-**Service teams** We introduced some major changes to the setup of service requests workflows which has a major impact on this template type. Request a trial if you want to try Service teams.  
+### TeamHub 4.22.x
 
-**Cyber monday: 20% off Enterprise.** The first year of a new Enterprise licence is 20% off, on a quotation issued by Monday 30 November 2026.  [Claim 20% off](https://teamhub.doekworks.eu/quote.php?package=enterprise)
+**Workflow changes** 
+For our workflow we made some changes. First we created a user notification that notifies the users about their tasks for today. Clicking it brings you to the new today screen. (feedback wanted) where you can see everything that needs your attention. 
+From that screen you can click through to 'What's new' or 'My work' or go to specific teams to do your work. 
+New installations generate tasks on the today screen for the Nextcloud admin and users to help them getting started. 
 
-**What changed** Added an option to every page header to create a task. No more clicking around to create one. We took a look at creating (recurring) meetings and how they present and interact in the widget. We added emoji's to team messages. Added a communication widget with threads, pinned messages and polls from talk. We introduce a shared with team widget where other apps can easily register and share data with the team. We added some more guardrails to protecting team folders against unwanted removal.  
+**Migration changes**
+We have a bulk importer to import teams from MS365 into TeamHub. We expanded on this with a powershell option that optionally can run as a scheduled tasks. With this you can copy a few teams for testing, migrate teams from MS365 to Nextcloud and to keep Nextcloud in sync with MS365 (Standbye scenario's).
+We also expanded on what can exported. Instead of teams and users you can now also export channels, team and channel messages and team attached planner planboards, lists and team calendars. 
+See our docs page https://teamhub.doekworks.eu/docs/nextcloud-admin/microsoft-365 for more info. 	   
+ 
+**AppHub** 
+We changed and updated the apphub website. Take a look if you haven't seen it yet! https://apphub.doekworks.eu
 
-**AppHub** Often running into the limitations of the app store we wanted to setup an alternative to find new releases, new apps and more metadata (github) etc. So we created AppHub not only for ourselves but also for the community. It's url is: https://apphub.doekworks.eu
-
-Want to try the licensed modules first? Activate a 30-day trial key: Admin settings → TeamHub → License tab → **Request a trial key**, or email sales@doekworks.eu if that doesn't work. 
+**Trial**
+We want to give every new user our full experience so we automatically apply the trial on new instances. We extended the trial to 6 weeks to make it work. 
 
 As always thank you for your support and feedback that helped shape this release!
 
