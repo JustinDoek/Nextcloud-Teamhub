@@ -373,7 +373,8 @@ class OpenProjectController extends Controller {
         try {
             $this->memberService->requireMemberLevel($teamId);
             $userId = $this->capabilities->requireReadable();
-            $this->links->requireLink($teamId);
+            $row    = $this->links->requireLink($teamId);
+            $this->workPackages->requireInProject($userId, $row->getProjectId(), $workPackageId);
             return new JSONResponse($this->workPackages->editForm($userId, $workPackageId));
         } catch (\Throwable $e) {
             return $this->openProjectFailure($e, 'Failed to load the OpenProject edit form', ['teamId' => $teamId]);
@@ -420,7 +421,8 @@ class OpenProjectController extends Controller {
         try {
             $this->memberService->requireMemberLevel($teamId);
             $userId = $this->capabilities->requireReadable();
-            $this->links->requireLink($teamId);
+            $row    = $this->links->requireLink($teamId);
+            $this->workPackages->requireInProject($userId, $row->getProjectId(), $workPackageId);
 
             // Only what the client actually sent. `null` is a real value
             // for assignee and due date (clear it), so presence in the

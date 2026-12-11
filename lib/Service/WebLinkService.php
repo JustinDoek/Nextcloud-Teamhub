@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace OCA\TeamHub\Service;
 
 use OCA\TeamHub\Db\WebLinkMapper;
+use OCA\TeamHub\Exception\NotFoundException;
 use OCP\IUserSession;
 
 class WebLinkService {
@@ -46,7 +47,7 @@ class WebLinkService {
     /**
      * Update a web link
      */
-    public function updateLink(int $linkId, string $title, string $url, int $sortOrder): array {
+    public function updateLink(string $teamId, int $linkId, string $title, string $url, int $sortOrder): array {
         $user = $this->userSession->getUser();
         if (!$user) {
             throw new \Exception('User not authenticated');
@@ -54,7 +55,13 @@ class WebLinkService {
 
         $url = $this->normaliseUrl(trim($url));
 
-        return $this->webLinkMapper->update($linkId, $title, $url, $sortOrder);
+        // SEC: scoped to the team the caller's level was checked on. A link of
+        // another team reads as absent, not as forbidden, so ids do not leak.
+        if (!$this->webLinkMapper->belongsToTeam($linkId, $teamId)) {
+            throw new NotFoundException('Link not found');
+        }
+
+        return $this->webLinkMapper->update($linkId, $teamId, $title, $url, $sortOrder);
     }
 
     /**
@@ -103,12 +110,16 @@ class WebLinkService {
     /**
      * Delete a web link
      */
-    public function deleteLink(int $linkId): void {
+    public function deleteLink(string $teamId, int $linkId): void {
         $user = $this->userSession->getUser();
         if (!$user) {
             throw new \Exception('User not authenticated');
         }
 
-        $this->webLinkMapper->delete($linkId);
+        if (!$this->webLinkMapper->belongsToTeam($linkId, $teamId)) {
+            throw new NotFoundException('Link not found');
+        }
+
+        $this->webLinkMapper->delete($linkId, $teamId);
     }
 }

@@ -166,7 +166,10 @@ class TeamBannerController extends Controller {
 
         return new DataDisplayResponse($banner['data'], Http::STATUS_OK, [
             'Content-Type'  => $banner['mime'],
-            'Cache-Control' => 'public, max-age=86400',
+            // SEC (Semgrep 1137636971): `private`, so no shared cache keeps a
+            // member's copy and hands it to somebody the membership check
+            // above would have refused. The browser still caches it a day.
+            'Cache-Control' => 'private, max-age=86400',
             'ETag'          => '"' . md5($banner['data']) . '"',
         ]);
     }

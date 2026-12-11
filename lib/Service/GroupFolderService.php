@@ -525,6 +525,53 @@ class GroupFolderService {
     }
 
     /**
+     * May a team admin connect group folder $folderId to team $teamId: the
+     * same two sets the picker offers (FilesService::listConnectableFileFolders).
+     * The folder already lists the team's circle, or it is in the team's own
+     * resource history (a `gf:{id}` row of this team, for a reconnect).
+     * Anything else is a folder the team never had, and a team admin does not
+     * hand their team another team's data (Semgrep 1137636964). A Nextcloud
+     * admin adds the team in the Team folders settings first.
+     */
+    public function isConnectableByTeam(string $teamId, int $folderId): bool {
+        if ($folderId <= 0) {
+            return false;
+        }
+        try {
+            $qb = $this->db->getQueryBuilder();
+            $res = $qb->select('folder_id')
+                ->from('group_folders_groups')
+                ->where($qb->expr()->eq('folder_id', $qb->createNamedParameter($folderId, IQueryBuilder::PARAM_INT)))
+                ->andWhere($qb->expr()->eq('circle_id', $qb->createNamedParameter($teamId)))
+                ->setMaxResults(1)
+                ->executeQuery();
+            $applicable = $res->fetch() !== false;
+            $res->closeCursor();
+            if ($applicable) {
+                return true;
+            }
+
+            $rqb = $this->db->getQueryBuilder();
+            $rres = $rqb->select('id')
+                ->from('teamhub_team_app_resources')
+                ->where($rqb->expr()->eq('team_id', $rqb->createNamedParameter($teamId)))
+                ->andWhere($rqb->expr()->eq('app_id', $rqb->createNamedParameter('files')))
+                ->andWhere($rqb->expr()->eq('resource_id', $rqb->createNamedParameter('gf:' . $folderId)))
+                ->setMaxResults(1)
+                ->executeQuery();
+            $known = $rres->fetch() !== false;
+            $rres->closeCursor();
+            return $known;
+        } catch (\Throwable $e) {
+            $this->logger->warning('[TeamHub][GroupFolderService] isConnectableByTeam failed', [
+                'teamId' => $teamId, 'folderId' => $folderId, 'error' => $e->getMessage(),
+                'app' => Application::APP_ID,
+            ]);
+            return false;
+        }
+    }
+
+    /**
      * v3.100.10 — list GroupFolders that this team was PREVIOUSLY
      * connected to but is no longer (status='disconnected' in
      * teamhub_team_app_resources). Only folders present in the team's

@@ -7,6 +7,7 @@ use OCA\TeamHub\AppInfo\Application;
 use OCA\TeamHub\Constants\TeamApps;
 use OCA\TeamHub\Db\TeamAppResource;
 use OCA\TeamHub\Db\TeamAppResourceMapper;
+use OCA\TeamHub\Exception\NotFoundException;
 use OCA\TeamHub\Service\ResourceDiscoveryService;
 use OCP\App\IAppManager;
 use OCP\DB\QueryBuilder\IQueryBuilder;
@@ -861,6 +862,13 @@ class ResourceService {
                             'success' => false,
                             'error'   => 'This folder is managed by ' . $this->managedFolders->appName($managingApp) . ' and cannot be connected.',
                         ];
+                    }
+                    // SEC (Semgrep 1137636964): only a folder the picker could
+                    // have offered this team. Talk, Files shares, Calendar and
+                    // Deck each check the caller's own rights; a group folder
+                    // id went straight to assignCircleToFolder().
+                    if (!$this->groupFolderService->isConnectableByTeam($teamId, $folderId)) {
+                        throw new NotFoundException('Folder not found');
                     }
                     try {
                         // assignCircleToFolder may throw if already assigned — treat as success.

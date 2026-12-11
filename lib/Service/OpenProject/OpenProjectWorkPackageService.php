@@ -396,6 +396,44 @@ class OpenProjectWorkPackageService {
     }
 
     /**
+     * Is work package $workPackageId one of the linked project's, as the
+     * team's widgets list them: the same `projects/{id}/work_packages` read
+     * with an id filter, so a subproject's work package the widget shows
+     * passes and anything else does not. Throws `permission_denied`.
+     *
+     * Before this the team routes passed any id straight to OpenProject, so
+     * a member could read or change, through an unrelated team, any work
+     * package their OpenProject account reaches (Semgrep 1137636977/88).
+     *
+     * @throws OpenProjectException|ValidationException
+     */
+    public function requireInProject(string $userId, int $projectId, int $workPackageId): void {
+        if ($workPackageId <= 0) {
+            throw new ValidationException('Invalid work package id');
+        }
+        if ($projectId <= 0) {
+            throw new ValidationException('Invalid project id');
+        }
+        [$items] = $this->fetch(
+            $userId,
+            $projectId,
+            [['id' => ['operator' => '=', 'values' => [(string)$workPackageId]]]],
+            [['id', 'asc']],
+            1,
+            1,
+        );
+        foreach ($items as $item) {
+            if ((int)($item['id'] ?? 0) === $workPackageId) {
+                return;
+            }
+        }
+        throw new OpenProjectException(
+            OpenProjectException::PERMISSION_DENIED,
+            'That work package is not in the project linked to this team',
+        );
+    }
+
+    /**
      * Does OpenProject let this user add work packages to the project — the
      * `createWorkPackage` link on the project resource, which OpenProject
      * includes only for users with that permission. Guarded: a permission

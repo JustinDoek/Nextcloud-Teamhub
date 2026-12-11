@@ -9,7 +9,6 @@ use OCA\TeamHub\Service\ResourceService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
-use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\IRequest;
 use Psr\Log\LoggerInterface;
@@ -53,7 +52,6 @@ class ResourceConnectController extends Controller {
      * the relevant sub-service.
      */
     #[NoAdminRequired]
-    #[NoCSRFRequired]
     public function connect(string $teamId, string $app): JSONResponse {
         try {
             // 1. Validate app

@@ -77,22 +77,26 @@ class WebLinkMapper {
     /**
      * Update a web link
      */
-    public function update(int $id, string $title, string $url, int $sortOrder): array {
+    public function update(int $id, string $teamId, string $title, string $url, int $sortOrder): array {
         $qb = $this->db->getQueryBuilder();
-        
+
+        // Scoped by team as well as id: an id alone let a manager of one team
+        // write another team's link (Semgrep 1137636986).
         $qb->update('teamhub_web_links')
             ->set('title', $qb->createNamedParameter($title))
             ->set('url', $qb->createNamedParameter($url))
             ->set('sort_order', $qb->createNamedParameter($sortOrder, IQueryBuilder::PARAM_INT))
-            ->where($qb->expr()->eq('id', $qb->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
-        
+            ->where($qb->expr()->eq('id', $qb->createNamedParameter($id, IQueryBuilder::PARAM_INT)))
+            ->andWhere($qb->expr()->eq('team_id', $qb->createNamedParameter($teamId)));
+
         $qb->executeStatement();
-        
+
         // Fetch and return updated record
         $qb = $this->db->getQueryBuilder();
         $qb->select('*')
             ->from('teamhub_web_links')
-            ->where($qb->expr()->eq('id', $qb->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
+            ->where($qb->expr()->eq('id', $qb->createNamedParameter($id, IQueryBuilder::PARAM_INT)))
+            ->andWhere($qb->expr()->eq('team_id', $qb->createNamedParameter($teamId)));
         
         $result = $qb->executeQuery();
         $row = $result->fetch();
@@ -115,13 +119,30 @@ class WebLinkMapper {
     /**
      * Delete a web link
      */
-    public function delete(int $id): void {
+    public function delete(int $id, string $teamId): void {
         $qb = $this->db->getQueryBuilder();
-        
+
         $qb->delete('teamhub_web_links')
-            ->where($qb->expr()->eq('id', $qb->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
-        
+            ->where($qb->expr()->eq('id', $qb->createNamedParameter($id, IQueryBuilder::PARAM_INT)))
+            ->andWhere($qb->expr()->eq('team_id', $qb->createNamedParameter($teamId)));
+
         $qb->executeStatement();
+    }
+
+    /**
+     * Is link $id one of team $teamId's links.
+     */
+    public function belongsToTeam(int $id, string $teamId): bool {
+        $qb = $this->db->getQueryBuilder();
+        $qb->select('id')
+            ->from('teamhub_web_links')
+            ->where($qb->expr()->eq('id', $qb->createNamedParameter($id, IQueryBuilder::PARAM_INT)))
+            ->andWhere($qb->expr()->eq('team_id', $qb->createNamedParameter($teamId)))
+            ->setMaxResults(1);
+        $result = $qb->executeQuery();
+        $found  = $result->fetchOne() !== false;
+        $result->closeCursor();
+        return $found;
     }
 
     /**

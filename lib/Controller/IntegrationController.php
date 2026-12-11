@@ -234,7 +234,9 @@ class IntegrationController extends Controller {
     #[NoCSRFRequired]
     public function getIntegrationRegistry(string $teamId): JSONResponse {
         try {
-            $this->memberService->requireMemberLevel($teamId);
+            // SEC (Semgrep 1137636981/95): the Integrations tab is a team
+            // admin's, as its section header says; a member read it before.
+            $this->memberService->requireAdminLevel($teamId);
             return new JSONResponse($this->integrationService->getRegistryForTeam($teamId));
         } catch (\Throwable $e) {
             return $this->exceptionResponse($e, 'Failed to load integration registry', [

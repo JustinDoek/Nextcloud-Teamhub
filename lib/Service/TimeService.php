@@ -231,6 +231,15 @@ class TimeService {
             throw new AccessDeniedException('You can only see your own time logs');
         }
 
+        // SEC (Semgrep 1137636973): the same Time tab floor getProjectTime()
+        // applies, and the same empty answer below it, so a member the team
+        // keeps out of Time cannot read the drill-down by its URL.
+        $project = $this->projectMapper->findByTeam($teamId);
+        if ($project === null || $project->getMode() !== 'advanced'
+            || $currentLevel < $project->getTimeViewMinLevel()) {
+            return [];
+        }
+
         $logs = $this->logMapper->findByTeamAndUser($teamId, $userId);
         $out = [];
         foreach ($logs as $log) {

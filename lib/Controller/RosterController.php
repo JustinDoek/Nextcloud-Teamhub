@@ -505,7 +505,7 @@ class RosterController extends Controller {
             if (($gate = $this->moduleGate($teamId)) !== null) {
                 return $gate;
             }
-            return new JSONResponse($this->roster->claimHandover($requestId, $this->uid()));
+            return new JSONResponse($this->roster->claimHandover($requestId, $this->uid(), $teamId));
         } catch (\Throwable $e) {
             return $this->fail($e, 'Failed to take over the shift', $teamId);
         }
@@ -523,7 +523,7 @@ class RosterController extends Controller {
             if (($gate = $this->moduleGate($teamId)) !== null) {
                 return $gate;
             }
-            return new JSONResponse($this->roster->withdrawHandover($requestId, $this->uid()));
+            return new JSONResponse($this->roster->withdrawHandover($requestId, $this->uid(), $teamId));
         } catch (\Throwable $e) {
             return $this->fail($e, 'Failed to withdraw the request', $teamId);
         }

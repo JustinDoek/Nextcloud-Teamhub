@@ -667,6 +667,9 @@ class TeamController extends Controller {
     #[NoCSRFRequired]
     public function getTeamApps(string $teamId): JSONResponse {
         try {
+            // SEC (Semgrep 1137636985/66): which apps a team runs, and their
+            // stored configuration, are its members' only.
+            $this->memberService->requireMemberLevel($teamId);
             // v4.8.27 — the derived reading, not the stored toggles. This
             // returned `teamhub_team_apps` rows, which are absent for every
             // resource-backed app, so Manage Team's `row ? row.enabled : true`
@@ -686,6 +689,8 @@ class TeamController extends Controller {
                 unset($app);
             }
             return new JSONResponse($apps);
+        } catch (\OCA\TeamHub\Exception\AccessDeniedException|\OCA\TeamHub\Exception\NotFoundException $e) {
+            return $this->exceptionResponse($e);
         } catch (\Exception $e) {
             $this->logger->error('[TeamHub][TeamController] getTeamApps failed', [
                 'teamId' => $teamId,
@@ -1126,6 +1131,9 @@ class TeamController extends Controller {
     #[NoAdminRequired]
     public function markTeamSeen(string $teamId): JSONResponse {
         try {
+            // SEC (Semgrep 1137636989/94): only a member keeps a seen marker
+            // for a team; anyone else could plant rows for arbitrary ids.
+            $this->memberService->requireMemberLevel($teamId);
             $this->messageService->markTeamSeen($teamId);
             return new JSONResponse(['success' => true]);
         } catch (\Exception $e) {

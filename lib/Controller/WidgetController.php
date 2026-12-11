@@ -4,6 +4,9 @@ declare(strict_types=1);
 namespace OCA\TeamHub\Controller;
 
 use OCA\TeamHub\AppInfo\Application;
+use OCA\TeamHub\Exception\AccessDeniedException;
+use OCA\TeamHub\Exception\NotFoundException;
+use OCA\TeamHub\Service\MemberService;
 use OCA\TeamHub\Service\WidgetService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
@@ -23,17 +26,24 @@ use Psr\Log\LoggerInterface;
  * Team sidebar endpoint:
  *   GET    /api/v1/teams/{teamId}/widgets     — enabled widgets for a team (sidebar)
  *
+ * SEC (Semgrep 1137636961/63/65/76): none of these routes is registered in
+ * appinfo/routes.php today, so they answer 404. They carry their own gates
+ * anyway (member to read the sidebar, team admin for the Widgets tab), so
+ * registering them again cannot reopen the hole.
+ *
  * Manage Team → Widgets tab endpoints:
  *   GET    /api/v1/teams/{teamId}/widget-registry                      — full list + enabled state
  *   POST   /api/v1/teams/{teamId}/widget-registry/{registryId}/toggle  — enable/disable
  *   PUT    /api/v1/teams/{teamId}/widget-registry/reorder              — persist drag order
  */
 class WidgetController extends Controller {
+    use ExceptionResponseTrait;
 
     public function __construct(
         string $appName,
         IRequest $request,
         private WidgetService $widgetService,
+        private MemberService $memberService,
         private LoggerInterface $logger,
     ) {
         parent::__construct($appName, $request);
@@ -138,8 +148,11 @@ class WidgetController extends Controller {
     #[NoCSRFRequired]
     public function getEnabledWidgets(string $teamId): JSONResponse {
         try {
+            $this->memberService->requireMemberLevel($teamId);
             $widgets = $this->widgetService->getEnabledWidgets($teamId);
             return new JSONResponse($widgets);
+        } catch (AccessDeniedException|NotFoundException $e) {
+            return $this->exceptionResponse($e);
         } catch (\Throwable $e) {
             $this->logger->error('WidgetController::getEnabledWidgets — failed', [
                 'team_id'   => $teamId,
@@ -164,8 +177,11 @@ class WidgetController extends Controller {
     #[NoCSRFRequired]
     public function getWidgetRegistry(string $teamId): JSONResponse {
         try {
+            $this->memberService->requireAdminLevel($teamId);
             $widgets = $this->widgetService->getWidgetRegistryForTeam($teamId);
             return new JSONResponse($widgets);
+        } catch (AccessDeniedException|NotFoundException $e) {
+            return $this->exceptionResponse($e);
         } catch (\Throwable $e) {
             $this->logger->error('WidgetController::getWidgetRegistry — failed', [
                 'team_id'   => $teamId,
@@ -185,14 +201,16 @@ class WidgetController extends Controller {
      * registry list for the team (same shape as getWidgetRegistry).
      */
     #[NoAdminRequired]
-    #[NoCSRFRequired]
     public function toggleWidget(string $teamId, int $registryId): JSONResponse {
         try {
+            $this->memberService->requireAdminLevel($teamId);
             $body   = $this->request->getParams();
             $enable = isset($body['enable']) ? (bool)$body['enable'] : true;
 
             $updated = $this->widgetService->toggleWidget($teamId, $registryId, $enable);
             return new JSONResponse($updated);
+        } catch (AccessDeniedException|NotFoundException $e) {
+            return $this->exceptionResponse($e);
         } catch (\Exception $e) {
             $this->logger->warning('WidgetController::toggleWidget — failed', [
                 'team_id'     => $teamId,
@@ -213,9 +231,9 @@ class WidgetController extends Controller {
      * Returns the updated enabled widget list.
      */
     #[NoAdminRequired]
-    #[NoCSRFRequired]
     public function reorderWidgets(string $teamId): JSONResponse {
         try {
+            $this->memberService->requireAdminLevel($teamId);
             $body  = $this->request->getParams();
             $order = isset($body['order']) && is_array($body['order']) ? $body['order'] : [];
 
@@ -225,6 +243,8 @@ class WidgetController extends Controller {
 
             $updated = $this->widgetService->reorderWidgets($teamId, $order);
             return new JSONResponse($updated);
+        } catch (AccessDeniedException|NotFoundException $e) {
+            return $this->exceptionResponse($e);
         } catch (\Exception $e) {
             $this->logger->error('WidgetController::reorderWidgets — failed', [
                 'team_id'   => $teamId,

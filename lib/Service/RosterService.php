@@ -992,8 +992,14 @@ class RosterService {
      * off and then failed to put the claimer on would leave a shift short and
      * nobody aware of it.
      */
-    public function claimHandover(int $requestId, string $claimerUid): array {
+    public function claimHandover(int $requestId, string $claimerUid, ?string $routeTeamId = null): array {
         $request = $this->requestMapper->findById($requestId);
+        // SEC (Semgrep 1137636962): a route names a team, and its membership
+        // and module gate were checked on that team; a request of another
+        // team reads as absent, so the gate cannot be borrowed.
+        if ($request !== null && $routeTeamId !== null && $request->getTeamId() !== $routeTeamId) {
+            $request = null;
+        }
         if ($request === null) {
             throw new \InvalidArgumentException($this->l->t('That request does not exist.'));
         }
@@ -1079,8 +1085,12 @@ class RosterService {
     }
 
     /** The requester changing their mind. */
-    public function withdrawHandover(int $requestId, string $uid): array {
+    public function withdrawHandover(int $requestId, string $uid, ?string $routeTeamId = null): array {
         $request = $this->requestMapper->findById($requestId);
+        // SEC (Semgrep 1137636983): bound to the route's team, as claimHandover().
+        if ($request !== null && $routeTeamId !== null && $request->getTeamId() !== $routeTeamId) {
+            $request = null;
+        }
         if ($request === null || !$request->isOpen()) {
             throw new \InvalidArgumentException($this->l->t('That request does not exist.'));
         }

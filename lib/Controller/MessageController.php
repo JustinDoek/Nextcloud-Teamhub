@@ -11,6 +11,7 @@ use OCA\TeamHub\Service\FilesService;
 use OCA\TeamHub\Service\LicenseService;
 use OCA\TeamHub\Service\MemberService;
 use OCA\TeamHub\Service\MessageService;
+use OCA\TeamHub\Service\ResourceService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
@@ -30,6 +31,7 @@ class MessageController extends Controller {
         private MemberService $memberService,
         private FilesService $filesService,
         private LicenseService $licenseService,
+        private ResourceService $resourceService,
         private IUserSession $userSession,
         private LoggerInterface $logger,
     ) {
@@ -519,6 +521,8 @@ class MessageController extends Controller {
         try {
             $results = $this->messageService->votePoll($messageId, $optionIndex);
             return new JSONResponse($results);
+        } catch (AccessDeniedException|NotFoundException|ValidationException $e) {
+            return $this->exceptionResponse($e);
         } catch (\Exception $e) {
             return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
         }
@@ -530,6 +534,8 @@ class MessageController extends Controller {
         try {
             $results = $this->messageService->getPollResults($messageId);
             return new JSONResponse($results);
+        } catch (AccessDeniedException|NotFoundException $e) {
+            return $this->exceptionResponse($e);
         } catch (\Exception $e) {
             return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_INTERNAL_SERVER_ERROR);
         }
@@ -650,6 +656,10 @@ class MessageController extends Controller {
                 return new JSONResponse(['error' => 'Invalid sourcePath'], Http::STATUS_BAD_REQUEST);
             }
 
+            // SEC (Semgrep 1137636970/90): the target is this team's folder,
+            // not whichever folder id the body names.
+            $this->requireTeamFolder($teamId, $teamFolderId);
+
             $this->logger->debug('[TeamHub][MessageController] cacheImage', [
                 'teamId'       => $teamId,
                 'teamFolderId' => $teamFolderId,
@@ -691,6 +701,10 @@ class MessageController extends Controller {
                 return new JSONResponse(['error' => 'teamFolderId is required'], Http::STATUS_BAD_REQUEST);
             }
 
+            // SEC (Semgrep 1137636967/92): an admin of this team clears this
+            // team's cache only.
+            $this->requireTeamFolder($teamId, $teamFolderId);
+
             $this->logger->debug('[TeamHub][MessageController] clearImageCache', [
                 'teamId'       => $teamId,
                 'teamFolderId' => $teamFolderId,
@@ -704,6 +718,21 @@ class MessageController extends Controller {
             return $this->exceptionResponse($e, 'Failed to clear image cache', [
                 'teamId' => $teamId,
             ]);
+        }
+    }
+
+    /**
+     * The folder id a client sent must be the team's own files folder (the
+     * one `getTeamResources()` reports, which is also where the client read
+     * it from). Anything else is refused.
+     *
+     * @throws AccessDeniedException
+     */
+    private function requireTeamFolder(string $teamId, int $teamFolderId): void {
+        $resources = $this->resourceService->getTeamResources($teamId);
+        $own       = (int)($resources['files']['folder_id'] ?? 0);
+        if ($own <= 0 || $own !== $teamFolderId) {
+            throw new AccessDeniedException('That folder is not this team\'s folder');
         }
     }
 

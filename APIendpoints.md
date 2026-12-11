@@ -5,6 +5,28 @@
 
 ---
 
+## Object ids bound to the route's team (changed 4.22.1, Semgrep code findings 2026-12-10)
+
+No route added or removed. Each of these used to trust an id from the path or body without checking it against the team the caller was authorised on; each now refuses it.
+
+- `GET /api/v1/teams/{teamId}/links`, `GET …/apps`, `POST …/seen`: team member, **403** otherwise (they had no check at all).
+- `PUT|DELETE /api/v1/teams/{teamId}/links/{linkId}`: a link of another team answers **404** `Link not found`.
+- `POST /api/v1/messages/{messageId}/vote`, `GET …/poll-results`: member of the poll's team (**403**); a missing message or one that is not a poll **404**; voting on a closed poll or an unknown option **400**.
+- `POST /api/v1/messages/{messageId}/unmark-solved`: only on a question (as `mark-solved` already was).
+- `POST /api/v1/messages/{messageId}/attachments`: `file_id` must resolve in the author's own files, **404** `File not found` otherwise.
+- `POST /api/v1/teams/{teamId}/messages/cache-image`, `DELETE …/image-cache`: `teamFolderId` must be the team's own files folder, **403** otherwise.
+- `POST|DELETE /api/v1/teams/{teamId}/calendar/events`: an explicit `calendarId` must be one of the team's calendars (`dav_shares` on the team circle). Create answers **404** `Calendar not found`; delete counts the event under `errors`.
+- `POST /api/v1/teams/{teamId}/tasks`: an explicit `calendarId` must be one of the team's calendars, **404** otherwise.
+- `GET /api/v1/teams/{teamId}/openproject/work-packages/{id}/form`, `PATCH …/{id}`: the work package must be in the linked project (the same `projects/{id}/work_packages` list the widgets read, subprojects included), **403** `permission_denied` otherwise.
+- `GET /api/v1/teams/{teamId}/integrations/registry`: **team admin** now (was any member; nothing in the frontend calls it).
+- `POST /api/v1/teams/{teamId}/resources/files/connect` with `gf:{id}`: the folder must already list the team's circle or be in the team's own resource history (what the picker offers), **404** `Folder not found` otherwise. The route now requires the CSRF token (`@nextcloud/axios` sends it).
+- `GET /api/v1/teams/{teamId}/time/members/{userId}/logs`: below the team's Time view level (or without an Advanced project) answers `[]`, as `GET …/time` answers an empty envelope.
+- `POST /api/v1/teams/{teamId}/roster/handovers/{requestId}/claim|withdraw`: a request of another team answers like a missing one.
+- `GET /api/v1/teams/{teamId}/banner`: `Cache-Control: private, max-age=86400` (was `public`).
+- `WidgetController` (sidebar widgets, widget registry, toggle, reorder) has no routes and answers 404; it now gates member and team admin itself, and the two writes require the CSRF token.
+
+---
+
 ## Setup tasks (added 4.21.10)
 
 DESIGN §2.298. The tasks are My Work rows of the provider `setup`; listing and completing them is `GET /api/v1/mywork` and `POST /api/v1/mywork/action` as for any row.

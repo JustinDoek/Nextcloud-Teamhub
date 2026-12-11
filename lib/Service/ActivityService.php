@@ -6,6 +6,7 @@ namespace OCA\TeamHub\Service;
 use OCA\TeamHub\AppInfo\Application;
 use OCA\TeamHub\Db\AuditLogMapper;
 use OCA\TeamHub\Exception\AppNotAvailableException;
+use OCA\TeamHub\Exception\NotFoundException;
 use OCA\TeamHub\Util\CalendarBlob;
 use OCA\TeamHub\Util\IcalText;
 use OCP\App\IAppManager;
@@ -897,6 +898,11 @@ class ActivityService {
                 throw new \Exception('No calendar connected to this team');
             }
             $calendarId = (int)$row['resourceid'];
+        } elseif (!$this->isTeamCalendar($db, $teamId, $calendarId)) {
+            // SEC (Semgrep 1137636974): CalDavBackend writes without asking
+            // the caller's calendar rights, so the id must be one of this
+            // team's calendars, not any calendar on the instance.
+            throw new NotFoundException('Calendar not found');
         }
 
         // Find the calendar owner's principaluri (needed for CalDavBackend)
@@ -1774,6 +1780,24 @@ class ActivityService {
      * @param array<int, array{calendarId: int, uri: string, title: string}> $events
      * @return array{deleted: int, errors: int}
      */
+    /**
+     * Is $calendarId one of the calendars shared with this team's circle
+     * (the `dav_shares` rows every team-calendar reader in TeamHub uses).
+     */
+    private function isTeamCalendar(\OCP\IDBConnection $db, string $teamId, int $calendarId): bool {
+        $qb = $db->getQueryBuilder();
+        $result = $qb->select('resourceid')
+            ->from('dav_shares')
+            ->where($qb->expr()->eq('type', $qb->createNamedParameter('calendar')))
+            ->andWhere($qb->expr()->eq('principaluri', $qb->createNamedParameter('principals/circles/' . $teamId)))
+            ->andWhere($qb->expr()->eq('resourceid', $qb->createNamedParameter($calendarId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->setMaxResults(1)
+            ->executeQuery();
+        $found = $result->fetch() !== false;
+        $result->closeCursor();
+        return $found;
+    }
+
     public function deleteCalendarEvents(string $teamId, array $events): array {
         $user = $this->userSession->getUser();
         if (!$user) {
@@ -1787,6 +1811,8 @@ class ActivityService {
         $caldav  = $this->container->get(\OCA\DAV\CalDAV\CalDavBackend::class);
         $deleted = 0;
         $errors  = 0;
+        $db      = $this->container->get(\OCP\IDBConnection::class);
+        $teamCalendarIds = [];
 
         foreach ($events as $event) {
             $calendarId = (int)($event['calendarId'] ?? 0);
@@ -1795,6 +1821,17 @@ class ActivityService {
 
             if ($calendarId <= 0 || $uri === '') {
                 $errors++;
+                continue;
+            }
+
+            // SEC (Semgrep 1137636968): CalDavBackend deletes without asking
+            // the caller's calendar rights; only this team's calendars.
+            $teamCalendarIds[$calendarId] ??= $this->isTeamCalendar($db, $teamId, $calendarId);
+            if (!$teamCalendarIds[$calendarId]) {
+                $errors++;
+                $this->logger->warning('[TeamHub][ActivityService] Refused to delete an event outside the team calendars', [
+                    'teamId' => $teamId, 'calendarId' => $calendarId, 'app' => Application::APP_ID,
+                ]);
                 continue;
             }
 

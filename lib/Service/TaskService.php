@@ -177,6 +177,10 @@ class TaskService {
 
         if ($calendarId === null) {
             $calendarId = $this->resolveCalendarId($teamId);
+        } elseif (!in_array($calendarId, $this->resolveAllCalendarIds($teamId), true)) {
+            // SEC (Semgrep 1137636984): a team task goes into one of this
+            // team's calendars, not into any calendar the caller can write.
+            throw new NotFoundException('The team calendar is not available to your account.');
         }
         if ($calendarId === null) {
             throw new NotFoundException('This team has no calendar, so there is nowhere to store the task.');

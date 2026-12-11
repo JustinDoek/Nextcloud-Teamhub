@@ -8,6 +8,7 @@ use OCA\TeamHub\Constants\PolicyField;
 use OCA\TeamHub\Db\MessageMapper;
 use OCA\TeamHub\Exception\AccessDeniedException;
 use OCA\TeamHub\Exception\NotFoundException;
+use OCA\TeamHub\Exception\ValidationException;
 use OCA\TeamHub\Mentions\MentionParser;
 use OCA\TeamHub\Service\OpenProject\OpenProjectNewsService;
 use OCP\App\IAppManager;
@@ -3165,7 +3166,19 @@ class MessageService {
     public function votePoll(int $messageId, int $optionIndex): array {
         $user = $this->userSession->getUser();
         if (!$user) {
-            throw new \Exception('Not authenticated');
+            throw new AccessDeniedException('Not authenticated');
+        }
+
+        // SEC (Semgrep 1137636969/91): a vote is a member's, on a poll of
+        // their team, while it is open, for one of its options. Until this
+        // only "signed in" was checked, so any user could vote on any id.
+        $poll = $this->requirePollAccess($messageId);
+        if (!empty($poll['pollClosed'])) {
+            throw new ValidationException('This poll is closed');
+        }
+        $options = is_array($poll['pollOptions'] ?? null) ? $poll['pollOptions'] : [];
+        if ($optionIndex < 0 || ($options !== [] && $optionIndex >= count($options))) {
+            throw new ValidationException('Unknown poll option');
         }
 
         $db = $this->container->get(\OCP\IDBConnection::class);
@@ -3188,13 +3201,41 @@ class MessageService {
             ])
             ->executeStatement();
         
-        return $this->getPollResults($messageId);
+        return $this->pollResults($messageId);
     }
     
     /**
-     * Get poll results
+     * Get poll results. Members of the poll's team only (Semgrep
+     * 1137636975/93): the counts and the caller's own vote used to answer
+     * for any message id.
      */
     public function getPollResults(int $messageId): array {
+        $this->requirePollAccess($messageId);
+        return $this->pollResults($messageId);
+    }
+
+    /**
+     * The poll message, once the caller is known to be a member of its team.
+     * A missing message and a message that is not a poll both read as
+     * "not found". Polls cannot be public (`createMessage` refuses
+     * `is_public` for every type but `normal`), so membership is the rule.
+     *
+     * @throws NotFoundException|AccessDeniedException
+     */
+    private function requirePollAccess(int $messageId): array {
+        try {
+            $message = $this->messageMapper->find($messageId);
+        } catch (\Throwable) {
+            throw new NotFoundException('Poll not found');
+        }
+        $this->memberService->requireMemberLevel((string)$message['team_id']);
+        if (($message['messageType'] ?? '') !== 'poll') {
+            throw new NotFoundException('Poll not found');
+        }
+        return $message;
+    }
+
+    private function pollResults(int $messageId): array {
         $db = $this->container->get(\OCP\IDBConnection::class);
         $qb = $db->getQueryBuilder();
         
@@ -3321,6 +3362,11 @@ class MessageService {
         if ($message['author_id'] !== $user->getUID()) {
             throw new \Exception('Only the question author can unmark it');
         }
+        // SEC (Semgrep 1137636972): the same type check markQuestionSolved()
+        // makes, so only a question's solved state can be cleared.
+        if (($message['messageType'] ?? '') !== 'question') {
+            throw new \Exception('This is not a question');
+        }
 
         return $this->messageMapper->unmarkQuestionSolved($messageId);
     }
@@ -3339,6 +3385,22 @@ class MessageService {
      *
      * @return array{id:int, message_id:int, file_id:int, file_name:string, uploaded_by:string, created_at:int}
      */
+    /**
+     * Does $fileId resolve inside $uid's own file tree (own files, shares,
+     * team folders): the same view the compose form uploaded or picked from.
+     */
+    private function userCanAccessFile(string $uid, int $fileId): bool {
+        try {
+            $rootFolder = $this->container->get(\OCP\Files\IRootFolder::class);
+            return $rootFolder->getUserFolder($uid)->getById($fileId) !== [];
+        } catch (\Throwable $e) {
+            $this->logger->debug('[TeamHub][MessageService] userCanAccessFile failed', [
+                'fileId' => $fileId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
+            ]);
+            return false;
+        }
+    }
+
     public function registerAttachment(int $messageId, int $fileId, string $fileName): array {
         $user = $this->userSession->getUser();
         if (!$user) {
@@ -3359,6 +3421,13 @@ class MessageService {
         // SEC: only the author of the message may register attachments on it.
         if ($message['author_id'] !== $user->getUID()) {
             throw new \Exception('Only the message author can register attachments');
+        }
+
+        // SEC (Semgrep 1137636982): the file must be one the author can open.
+        // The row is later read by the Decisions finalize copy, so a stored
+        // id of somebody else's file would have been copied for them.
+        if (!$this->userCanAccessFile($user->getUID(), $fileId)) {
+            throw new NotFoundException('File not found');
         }
 
         $entity = new \OCA\TeamHub\Db\MessageAttachment();

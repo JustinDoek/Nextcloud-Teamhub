@@ -186,10 +186,13 @@ return [
         // messages_enabled_<teamId> = "1" or "0". Default enabled.
         ['name' => 'team#getMessagesConfig',      'url' => '/api/v1/teams/{teamId}/messages/config',        'verb' => 'GET'],
         ['name' => 'team#saveMessagesConfig',     'url' => '/api/v1/teams/{teamId}/messages/config',        'verb' => 'PUT'],
-        ['name' => 'message#updateMessage',       'url' => '/api/v1/teams/{teamId}/messages/{messageId}',   'verb' => 'PUT'],
-        ['name' => 'message#deleteMessage',       'url' => '/api/v1/teams/{teamId}/messages/{messageId}',   'verb' => 'DELETE'],
-        ['name' => 'message#pinMessage',          'url' => '/api/v1/teams/{teamId}/messages/{messageId}/pin',   'verb' => 'POST'],
-        ['name' => 'message#unpinMessage',        'url' => '/api/v1/teams/{teamId}/messages/{messageId}/unpin', 'verb' => 'POST'],
+        // {messageId} is digits only (4.22.2): without it the DELETE below
+        // swallowed DELETE …/messages/image-cache (declared further down),
+        // so "Clear image cache" reached deleteMessage(0) and answered 500.
+        ['name' => 'message#updateMessage',       'url' => '/api/v1/teams/{teamId}/messages/{messageId}',   'verb' => 'PUT',    'requirements' => ['messageId' => '\d+']],
+        ['name' => 'message#deleteMessage',       'url' => '/api/v1/teams/{teamId}/messages/{messageId}',   'verb' => 'DELETE', 'requirements' => ['messageId' => '\d+']],
+        ['name' => 'message#pinMessage',          'url' => '/api/v1/teams/{teamId}/messages/{messageId}/pin',   'verb' => 'POST', 'requirements' => ['messageId' => '\d+']],
+        ['name' => 'message#unpinMessage',        'url' => '/api/v1/teams/{teamId}/messages/{messageId}/unpin', 'verb' => 'POST', 'requirements' => ['messageId' => '\d+']],
         ['name' => 'message#getMessageSettings',  'url' => '/api/v1/teams/{teamId}/messages/settings',      'verb' => 'GET'],
         ['name' => 'message#saveMessageSettings', 'url' => '/api/v1/teams/{teamId}/messages/settings',      'verb' => 'POST'],
         ['name' => 'message#getAggregatedMessages','url' => '/api/v1/messages/aggregated',                   'verb' => 'GET'],

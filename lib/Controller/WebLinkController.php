@@ -47,6 +47,8 @@ class WebLinkController extends Controller {
     #[NoCSRFRequired]
     public function listLinks(string $teamId): JSONResponse {
         try {
+            // SEC (Semgrep 1137636996): a team's links are its members' only.
+            $this->memberService->requireMemberLevel($teamId);
             $links = $this->webLinkService->getTeamLinks($teamId);
             return new JSONResponse($links);
         } catch (\Throwable $e) {
@@ -73,7 +75,9 @@ class WebLinkController extends Controller {
     public function updateLink(string $teamId, int $linkId, string $title, string $url, int $sortOrder): JSONResponse {
         try {
             $this->requireLinkLevel($teamId);
-            $link = $this->webLinkService->updateLink($linkId, $title, $url, $sortOrder);
+            // SEC (Semgrep 1137636986): the link must belong to the team the
+            // level was checked on, or a manager of team A edits team B's.
+            $link = $this->webLinkService->updateLink($teamId, $linkId, $title, $url, $sortOrder);
             return new JSONResponse($link);
         } catch (\Throwable $e) {
             return $this->exceptionResponse($e, 'Failed to update link', [
@@ -86,7 +90,7 @@ class WebLinkController extends Controller {
     public function deleteLink(string $teamId, int $linkId): JSONResponse {
         try {
             $this->requireLinkLevel($teamId);
-            $this->webLinkService->deleteLink($linkId);
+            $this->webLinkService->deleteLink($teamId, $linkId);
             return new JSONResponse(['success' => true]);
         } catch (\Throwable $e) {
             return $this->exceptionResponse($e, 'Failed to delete link', [
