@@ -241,6 +241,7 @@ class TeamInvitationService {
                 ->from('circles_member')
                 ->where($qb->expr()->eq('circle_id', $qb->createNamedParameter($teamId)))
                 ->andWhere($qb->expr()->eq('user_id', $qb->createNamedParameter($uid)))
+                ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'instance'))
                 ->andWhere($qb->expr()->eq('user_type', $qb->createNamedParameter(1, IQueryBuilder::PARAM_INT)))
                 ->setMaxResults(1)
                 ->executeQuery();

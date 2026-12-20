@@ -15,8 +15,12 @@ use Psr\Log\LoggerInterface;
  * TalkService — Talk room creation and deletion for TeamHub teams.
  *
  * Extracted from ResourceService in v3.2.0.
- * Uses three strategies in order: RoomService API (Talk 17+),
- * Manager API (Talk 13-16), direct DB insert (fallback).
+ * Every write goes through Talk's own RoomService and ParticipantService
+ * (4.22.4). The Talk 13-16 Manager path and the direct talk_rooms and
+ * talk_attendees writes that followed a refusal are gone: every Talk that
+ * runs on Nextcloud 34 and 35 has both services, so those paths only ran
+ * when Talk had said no, and then they wrote past it. Reads of Talk's
+ * tables remain.
  */
 class TalkService {
 
@@ -28,291 +32,124 @@ class TalkService {
         private DbIntrospectionService $dbIntrospection,
     ) {}
 
+    /**
+     * Create the team's conversation and put the team in it.
+     *
+     * Talk's own services only, since 4.22.4: `RoomService::createConversation()`
+     * and `ParticipantService::addCircle()`. Until then a failure fell through
+     * to `Manager::createRoom()` (Talk 13 to 16) and then to inserting the
+     * `talk_rooms` and `talk_attendees` rows by hand.
+     *
+     * A conversation the team could not be added to is deleted again and the
+     * call fails: with no team in it nobody but its creator would see it, and
+     * the hourly member reconcile only looks at rooms the team is in.
+     *
+     * @return array{token:string, name:string, circle_added:bool}|array{error:string}
+     */
     public function createTalkRoom(string $teamId, string $teamName, string $uid): array {
-
         if (!$this->appManager->isInstalled('spreed')) {
             return ['error' => 'Talk (spreed) app not installed'];
         }
 
-        // ── Strategy 1: Talk RoomService (Talk 17+) ───────────────────────────
         try {
+            $user = $this->container->get(\OCP\IUserManager::class)->get($uid);
+            if ($user === null) {
+                throw new \RuntimeException("User {$uid} not found");
+            }
             $roomService = $this->container->get(\OCA\Talk\Service\RoomService::class);
-            $userManager = $this->container->get(\OCP\IUserManager::class);
-            $user        = $userManager->get($uid);
-            if (!$user) {
-                throw new \Exception("User {$uid} not found");
-            }
-
-            // createConversation(type, name, actor): type 2 = TYPE_GROUP
+            // createConversation(type, name, owner): type 2 = TYPE_GROUP
             $room = $roomService->createConversation(2, $teamName, $user);
-
-            $token = $room->getToken();
-
-            // Resolve room integer ID — needed for attendee insert and moderator promotion
-            $db = $this->container->get(\OCP\IDBConnection::class);
-            $idQb = $db->getQueryBuilder();
-            $idRes = $idQb->select('id')->from('talk_rooms')
-                ->where($idQb->expr()->eq('token', $idQb->createNamedParameter($token)))
-                ->setMaxResults(1)->executeQuery();
-            $idRow = $idRes->fetch();
-            $idRes->closeCursor();
-            $roomId = $idRow ? (int)$idRow['id'] : null;
-
-            // Add the circle via ParticipantService (Talk default: participant_type=3/PARTICIPANT).
-            // addCircle() requires a \OCA\Circles\Model\Circle object (Talk 17+), not the
-            // circle ID string. resolveCircle() handles the FederatedUserService setup.
-            //
-            // DESIGN: when addCircle() succeeds via Talk's own API, Talk registers the
-            // circle with its internal participant system. getRoomsForUser() then resolves
-            // circle membership natively — no individual talk_attendees rows are needed,
-            // and new team members see the room automatically as they join the circle.
-            //
-            // When addCircle() fails, we fall back to a direct DB insert. In that path,
-            // Talk's event system was never involved, so circle membership is NOT resolved
-            // for the conversation list. expandCircleMembersToTalk() is called as a
-            // safety net only on that fallback path.
-            $circleLinked    = false;
-            $usedTalkApi     = false;
-            try {
-                $participantService = $this->container->get(\OCA\Talk\Service\ParticipantService::class);
-                $circle = $this->resolveCircle($teamId, $uid);
-                if ($circle === null) {
-                    throw new \Exception('Circle could not be resolved — using direct DB fallback');
-                }
-                $participantService->addCircle($room, $circle);
-                $circleLinked = true;
-                $usedTalkApi  = true;
-                $this->logger->debug('[TeamHub][TalkService] Talk S1: addCircle succeeded via API — circle membership resolved natively by Talk', ['app' => Application::APP_ID]);
-            } catch (\Throwable $e) {
-                $this->logger->warning('[TeamHub][TalkService] Talk S1: ParticipantService::addCircle failed — using direct DB fallback', [
-                    'error' => $e->getMessage(),
-                    'app'   => Application::APP_ID,
-                ]);
-            }
-
-            if (!$circleLinked && $roomId !== null) {
-                $circleLinked = $this->insertTalkCircleAttendee($roomId, $teamId, $teamName, $db);
-            }
-
-            if ($roomId !== null && $circleLinked) {
-                $this->promoteTalkCircleToModerator($roomId, $teamId, $db);
-
-                if (!$usedTalkApi) {
-                    // Direct DB fallback path: Talk was not notified via its API so it
-                    // will not resolve circle membership for the conversation list.
-                    // Expand individual attendee rows as a safety net so users can at
-                    // least find the room. New members added later will be in the same
-                    // situation until the room is reconnected.
-                    $this->logger->debug('[TeamHub][TalkService] Talk S1: using fallback expansion (API path failed)', ['app' => Application::APP_ID]);
-                    $this->expandCircleMembersToTalk($roomId, $teamId, $db);
-                }
-            }
-
-            return ['token' => $token, 'name' => $teamName, 'circle_added' => $circleLinked];
-
         } catch (\Throwable $e) {
-        }
-
-        // ── Strategy 2: Talk Manager (Talk 13–16) ─────────────────────────────
-        try {
-            $manager = $this->container->get(\OCA\Talk\Manager::class);
-            // createRoom(type, name): type 2 = TYPE_GROUP
-            $room  = $manager->createRoom(2, $teamName);
-            $token = $room->getToken();
-
-            // Resolve room integer ID first so we can insert the attendee if needed
-            $db = $this->container->get(\OCP\IDBConnection::class);
-            $idQb = $db->getQueryBuilder();
-            $idRes = $idQb->select('id')->from('talk_rooms')
-                ->where($idQb->expr()->eq('token', $idQb->createNamedParameter($token)))
-                ->setMaxResults(1)->executeQuery();
-            $idRow = $idRes->fetch();
-            $idRes->closeCursor();
-            $roomId = $idRow ? (int)$idRow['id'] : null;
-
-            // Add circle via ParticipantService; fall back to direct DB insert on failure.
-            // Same API-vs-fallback distinction as Strategy 1 — see comments there.
-            $circleLinked = false;
-            $usedTalkApi  = false;
-            try {
-                $participantService = $this->container->get(\OCA\Talk\Service\ParticipantService::class);
-                $circle = $this->resolveCircle($teamId, $uid);
-                if ($circle === null) {
-                    throw new \Exception('Circle could not be resolved — using direct DB fallback');
-                }
-                $participantService->addCircle($room, $circle);
-                $circleLinked = true;
-                $usedTalkApi  = true;
-                $this->logger->debug('[TeamHub][TalkService] Talk S2: addCircle succeeded via API', ['app' => Application::APP_ID]);
-            } catch (\Throwable $e) {
-                $this->logger->warning('[TeamHub][TalkService] Talk S2: Manager addCircle failed — using direct DB fallback', [
-                    'error' => $e->getMessage(),
-                    'app'   => Application::APP_ID,
-                ]);
-            }
-
-            if (!$circleLinked && $roomId !== null) {
-                $circleLinked = $this->insertTalkCircleAttendee($roomId, $teamId, $teamName, $db);
-            }
-
-            if ($roomId !== null && $circleLinked) {
-                $this->promoteTalkCircleToModerator($roomId, $teamId, $db);
-                if (!$usedTalkApi) {
-                    $this->logger->debug('[TeamHub][TalkService] Talk S2: using fallback expansion (API path failed)', ['app' => Application::APP_ID]);
-                    $this->expandCircleMembersToTalk($roomId, $teamId, $db);
-                }
-            }
-
-            return ['token' => $token, 'name' => $teamName, 'circle_added' => true];
-
-        } catch (\Throwable $e) {
-        }
-
-        // ── Strategy 3: Direct DB insert ──────────────────────────────────────
-        // Mirrors exactly what Talk does internally. Safe because we only write
-        // to talk_rooms and talk_attendees — the same tables we read in getTeamResources().
-        try {
-            $db           = $this->container->get(\OCP\IDBConnection::class);
-            $secureRandom = $this->container->get(\OCP\Security\ISecureRandom::class);
-            $token        = $secureRandom->generate(
-                32,
-                \OCP\Security\ISecureRandom::CHAR_HUMAN_READABLE
-            );
-            $now = time();
-
-            // Insert room — detect column set for cross-version compatibility
-            $roomCols = $this->dbIntrospection->getTableColumns('talk_rooms');
-            $qb = $db->getQueryBuilder();
-            $qb->insert('talk_rooms')
-               ->setValue('token',      $qb->createNamedParameter($token))
-               ->setValue('name',       $qb->createNamedParameter($teamName))
-               ->setValue('type',       $qb->createNamedParameter(2));       // TYPE_GROUP
-
-            foreach ([
-                'read_only'        => 0,
-                'listable'         => 0,
-                'active_guests'    => 0,
-                'active_since'     => null,
-                'last_activity'    => $now,
-                'last_message'     => 0,
-                'assigned_hpb'     => '',
-                'remote_server'    => '',
-                'remote_token'     => '',
-                'sip_enabled'      => 0,
-                'permissions'      => 0,
-                'default_permissions' => 0,
-                'call_permissions' => 0,
-                'call_flag'        => 0,
-                'breakout_room_mode'  => 0,
-                'breakout_room_status' => 0,
-                'lobby_state'      => 0,
-                'lobby_timer'      => null,
-                'mention_permissions' => 0,
-                'object_type'      => '',
-                'object_id'        => '',
-            ] as $col => $val) {
-                if (in_array($col, $roomCols, true)) {
-                    $qb->setValue($col, $qb->createNamedParameter($val));
-                }
-            }
-            $qb->executeStatement();
-
-            // Resolve the new room's integer ID
-            $roomQb = $db->getQueryBuilder();
-            $roomResult = $roomQb->select('id')
-                ->from('talk_rooms')
-                ->where($roomQb->expr()->eq('token', $roomQb->createNamedParameter($token)))
-                ->setMaxResults(1)
-                ->executeQuery();
-            $roomRow = $roomResult->fetch();
-            $roomResult->closeCursor();
-
-            if (!$roomRow) {
-                throw new \Exception('Inserted room not found after insert');
-            }
-            $roomId = (int)$roomRow['id'];
-
-            // Insert circle attendee as MODERATOR (participant_type=2).
-            // OWNER (1) is reserved for the human creator; circles should be MODERATOR
-            // so all team members inherit moderation rights when they join via the circle.
-            $attendeeCols = $this->dbIntrospection->getTableColumns('talk_attendees');
-            $aqb = $db->getQueryBuilder();
-            $aqb->insert('talk_attendees')
-                ->setValue('room_id',          $aqb->createNamedParameter($roomId))
-                ->setValue('actor_type',       $aqb->createNamedParameter('circles'))
-                ->setValue('actor_id',         $aqb->createNamedParameter($teamId))
-                ->setValue('display_name',     $aqb->createNamedParameter($teamName))
-                ->setValue('participant_type', $aqb->createNamedParameter(2));  // MODERATOR
-
-            foreach ([
-                'favorite'               => 0,
-                'notification_level'     => 0,
-                'notification_calls'     => 0,
-                'last_joined_call'       => 0,
-                'last_read_message'      => 0,
-                'last_mention_message'   => 0,
-                'last_mention_direct'    => 0,
-                'in_call'                => 0,
-                'permissions'            => 0,
-                'publishing_permissions' => 0,
-                'access_token'           => '',
-                'remote_id'              => '',
-                'phone_number'           => '',
-                'phone_states'           => '',
-            ] as $col => $val) {
-                if (in_array($col, $attendeeCols, true)) {
-                    $aqb->setValue($col, $aqb->createNamedParameter($val));
-                }
-            }
-            $aqb->executeStatement();
-
-            // Strategy 3 bypasses Talk's API entirely — Talk will not resolve circle
-            // membership for the conversation list. Expand individual attendee rows as a
-            // safety net so users can find the room. New members added later won't be
-            // automatically synced; the room should be reconnected after Talk API support
-            // is confirmed (Strategies 1/2).
-            $this->logger->debug('[TeamHub][TalkService] Talk S3: direct DB path — expanding individual members as fallback', ['app' => Application::APP_ID]);
-            $this->expandCircleMembersToTalk($roomId, $teamId, $db);
-
-            return ['token' => $token, 'name' => $teamName, 'circle_added' => true];
-
-        } catch (\Throwable $e) {
-            $this->logger->error('[TeamHub][TalkService] Talk: all strategies failed', [
-                'error' => $e->getMessage(),
-                'trace' => substr($e->getTraceAsString(), 0, 800),
-                'app'   => Application::APP_ID,
+            $this->logger->error('[TeamHub][TalkService] createTalkRoom: Talk did not create the conversation', [
+                'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
             ]);
             return ['error' => 'Talk room creation failed: ' . $e->getMessage()];
         }
+
+        try {
+            $this->addTeamToRoom($room, $teamId, $uid);
+        } catch (\Throwable $e) {
+            $this->logger->error('[TeamHub][TalkService] createTalkRoom: the team could not be added, conversation deleted again', [
+                'teamId' => $teamId, 'token' => $room->getToken(),
+                'error'  => $e->getMessage(), 'app' => Application::APP_ID,
+            ]);
+            try {
+                $roomService->deleteRoom($room);
+            } catch (\Throwable $deleteError) {
+                $this->logger->warning('[TeamHub][TalkService] createTalkRoom: the empty conversation could not be deleted', [
+                    'token' => $room->getToken(), 'error' => $deleteError->getMessage(), 'app' => Application::APP_ID,
+                ]);
+            }
+            return ['error' => 'Talk room creation failed: ' . $e->getMessage()];
+        }
+
+        return ['token' => $room->getToken(), 'name' => $teamName, 'circle_added' => true];
     }
 
     /**
-     * Promote a circle attendee in a Talk room to MODERATOR (participant_type=2).
+     * Put the team in a conversation as MODERATOR, Talk's way (4.22.4).
      *
-     * Called after addCircle() in Strategies 1 & 2, which inserts the circle
-     * with Talk's default participant_type=3 (PARTICIPANT). Without this step,
-     * circle members join the room but have no moderation rights — they cannot
-     * rename the room, add participants, or change settings.
+     * `addCircle()` writes the circle attendee and a row for every member, and
+     * from then on Talk's own CircleMembershipListener adds the people who
+     * join the team. Talk adds a circle as PARTICIPANT; it is raised to
+     * MODERATOR so every member can rename the room, add people and change
+     * settings.
      *
-     * participant_type values:
-     *   1 = OWNER      (reserved for the human who created the room)
-     *   2 = MODERATOR  (correct for a shared circle — all members inherit rights)
-     *   3 = PARTICIPANT (Talk default for addCircle — too low)
+     * Idempotent: a team that is already in the room is only re-promoted.
+     * Throws when the team cannot be read or Talk refuses. The promotion is
+     * best effort, as it always was.
      *
-     * Direct DB UPDATE is intentional: there is no cross-version Talk API for
-     * setting participant_type on a circle attendee without triggering
-     * participant-resolved individual rows.
+     * @param string|null $uid the acting account, used to read the circle;
+     *                         null reads it in a Circles super session
      */
+    private function addTeamToRoom(object $room, string $teamId, ?string $uid): void {
+        $participantService = $this->container->get(\OCA\Talk\Service\ParticipantService::class);
+
+        $alreadyIn = false;
+        try {
+            $participantService->getParticipantByActor($room, 'circles', $teamId);
+            $alreadyIn = true;
+        } catch (\OCA\Talk\Exceptions\ParticipantNotFoundException) {
+            // Not in the room yet: add it below.
+        }
+
+        if (!$alreadyIn) {
+            $circle = $uid !== null
+                ? $this->resolveCircle($teamId, $uid)
+                : $this->resolveCircleAsSystem($teamId);
+            if ($circle === null) {
+                throw new \RuntimeException('The team could not be read from Circles');
+            }
+            $participantService->addCircle($room, $circle);
+        }
+
+        $this->promoteTeamToModerator($room, $teamId);
+    }
 
     /**
-     * Insert a circle attendee row directly into talk_attendees.
+     * Raise the team's circle attendee to MODERATOR (participant_type 2).
      *
-     * Used as a fallback when ParticipantService::addCircle() fails (Strategy 1 & 2).
-     * Inserts with participant_type=3 (PARTICIPANT) — promoteTalkCircleToModerator()
-     * upgrades it to MODERATOR immediately after.
-     *
-     * @return bool True when the row was inserted successfully.
+     * Talk's `updateParticipantType()` refuses group actors only; circles it
+     * accepts. Best effort: the room works without it, the members just
+     * cannot moderate. 4.22.4: the direct UPDATE after a refusal is gone, and
+     * a team that is already MODERATOR is left alone, so a resume does not
+     * post a second "promoted" line into the chat.
      */
+    private function promoteTeamToModerator(object $room, string $teamId): void {
+        try {
+            $participantService = $this->container->get(\OCA\Talk\Service\ParticipantService::class);
+            $participant        = $participantService->getParticipantByActor($room, 'circles', $teamId);
+            if ((int)$participant->getAttendee()->getParticipantType() !== \OCA\Talk\Participant::MODERATOR) {
+                $participantService->updateParticipantType($room, $participant, \OCA\Talk\Participant::MODERATOR);
+            }
+        } catch (\Throwable $e) {
+            $this->logger->warning('[TeamHub][TalkService] the team could not be made moderator of the conversation', [
+                'token' => $room->getToken(), 'teamId' => $teamId,
+                'error' => $e->getMessage(), 'app' => Application::APP_ID,
+            ]);
+        }
+    }
+
     /**
      * List Talk rooms where $uid is owner or moderator and which are eligible
      * to be connected to a team. Excludes one-on-one chats and changelog rooms.
@@ -439,48 +276,17 @@ class TalkService {
                 return ['success' => false, 'error' => 'Team already has a Talk room — disable the current one first'];
             }
 
-            // Strategy 1: ParticipantService::addCircle (Talk 17+)
-            // addCircle() requires a Circle object — resolve it first.
-            // When this succeeds, Talk manages circle membership natively.
-            $circleAdded = false;
-            $usedTalkApi = false;
+            // Talk's own API only since 4.22.4 (see addTeamToRoom). The
+            // direct attendee insert that followed a refusal is gone.
             try {
-                $manager = $this->container->get(\OCA\Talk\Manager::class);
-                $room    = $manager->getRoomById($roomId);
-                $participantService = $this->container->get(\OCA\Talk\Service\ParticipantService::class);
-                $circle = $this->resolveCircle($teamId, $uid);
-                if ($circle === null) {
-                    throw new \Exception('Circle could not be resolved — using direct DB insert');
-                }
-                $participantService->addCircle($room, $circle);
-                $circleAdded = true;
-                $usedTalkApi = true;
-                $this->logger->debug('[TeamHub][TalkService] connectExistingRoom: addCircle succeeded via API — Talk resolves membership natively', ['app' => Application::APP_ID]);
+                $room = $this->container->get(\OCA\Talk\Manager::class)->getRoomById($roomId);
+                $this->addTeamToRoom($room, $teamId, $uid);
             } catch (\Throwable $e) {
-                $this->logger->warning('[TeamHub][TalkService] connectExistingRoom: ParticipantService::addCircle failed — using direct DB insert', [
-                    'error' => $e->getMessage(), 'app' => Application::APP_ID,
+                $this->logger->warning('[TeamHub][TalkService] connectExistingRoom: Talk did not add the team', [
+                    'teamId' => $teamId, 'roomId' => $roomId,
+                    'error'  => $e->getMessage(), 'app' => Application::APP_ID,
                 ]);
-            }
-
-            // Strategy 2: direct DB insert (fallback when API unavailable)
-            if (!$circleAdded) {
-                $circleAdded = $this->insertTalkCircleAttendee($roomId, $teamId, $roomName, $db);
-            }
-
-            if (!$circleAdded) {
                 return ['success' => false, 'error' => 'Failed to add team circle as room attendee'];
-            }
-
-            // Promote circle attendee to MODERATOR.
-            $this->promoteTalkCircleToModerator($roomId, $teamId, $db);
-
-            if (!$usedTalkApi) {
-                // Fallback path: Talk was not notified via its API, so it won't resolve
-                // circle membership for the conversation list. Expand individual attendee
-                // rows as a safety net. New members added to the team after this point
-                // will need a room reconnect to gain Talk sidebar visibility.
-                $this->logger->debug('[TeamHub][TalkService] connectExistingRoom: using fallback expansion (API path failed)', ['app' => Application::APP_ID]);
-                $this->expandCircleMembersToTalk($roomId, $teamId, $db);
             }
 
             return [
@@ -488,7 +294,7 @@ class TalkService {
                 'room_id'      => $roomId,
                 'token'        => $token,
                 'name'         => $roomName,
-                'via_talk_api' => $usedTalkApi,
+                'via_talk_api' => true,
             ];
 
         } catch (\Throwable $e) {
@@ -497,66 +303,6 @@ class TalkService {
                 'error' => $e->getMessage(), 'app' => Application::APP_ID,
             ]);
             return ['success' => false, 'error' => 'Operation failed — see server log for details'];
-        }
-    }
-
-    public function insertTalkCircleAttendee(int $roomId, string $teamId, string $teamName, \OCP\IDBConnection $db): bool {
-        try {
-            // Skip if a circle attendee already exists for this room (idempotent)
-            $checkQb = $db->getQueryBuilder();
-            $checkRes = $checkQb->select('id')
-                ->from('talk_attendees')
-                ->where($checkQb->expr()->eq('room_id',    $checkQb->createNamedParameter($roomId)))
-                ->andWhere($checkQb->expr()->eq('actor_type', $checkQb->createNamedParameter('circles')))
-                ->andWhere($checkQb->expr()->eq('actor_id',   $checkQb->createNamedParameter($teamId)))
-                ->setMaxResults(1)
-                ->executeQuery();
-            $existing = $checkRes->fetch();
-            $checkRes->closeCursor();
-
-            if ($existing) {
-                return true;
-            }
-
-            $attendeeCols = $this->dbIntrospection->getTableColumns('talk_attendees');
-            $aqb = $db->getQueryBuilder();
-            $aqb->insert('talk_attendees')
-                ->setValue('room_id',          $aqb->createNamedParameter($roomId))
-                ->setValue('actor_type',       $aqb->createNamedParameter('circles'))
-                ->setValue('actor_id',         $aqb->createNamedParameter($teamId))
-                ->setValue('display_name',     $aqb->createNamedParameter($teamName))
-                ->setValue('participant_type', $aqb->createNamedParameter(3)); // PARTICIPANT — promoted to MODERATOR next
-
-            foreach ([
-                'favorite'               => 0,
-                'notification_level'     => 0,
-                'notification_calls'     => 0,
-                'last_joined_call'       => 0,
-                'last_read_message'      => 0,
-                'last_mention_message'   => 0,
-                'last_mention_direct'    => 0,
-                'in_call'                => 0,
-                'permissions'            => 0,
-                'publishing_permissions' => 0,
-                'access_token'           => '',
-                'remote_id'              => '',
-                'phone_number'           => '',
-                'phone_states'           => '',
-            ] as $col => $val) {
-                if (in_array($col, $attendeeCols, true)) {
-                    $aqb->setValue($col, $aqb->createNamedParameter($val));
-                }
-            }
-            $aqb->executeStatement();
-
-            return true;
-
-        } catch (\Throwable $e) {
-            $this->logger->error('[TeamHub][TalkService] insertTalkCircleAttendee failed', [
-                'roomId' => $roomId, 'teamId' => $teamId,
-                'error'  => $e->getMessage(), 'app' => Application::APP_ID,
-            ]);
-            return false;
         }
     }
 
@@ -589,7 +335,7 @@ class TalkService {
      * **The circle row is deliberately untouched** — because this method only
      * ever looks up `users` actors, not because Talk would stop it.
      * `updateParticipantType()` refuses `ACTOR_GROUPS` only; circle actors it
-     * accepts, which is exactly what `promoteTalkCircleToModerator` relies on.
+     * accepts, which is exactly what `promoteTeamToModerator` relies on.
      * The circle sits at MODERATOR by design so every team member has
      * moderation through it, and that is independent of who owns the room.
      * Only the two human rows change.
@@ -713,6 +459,44 @@ class TalkService {
     }
 
     /**
+     * Make $toUid an OWNER of one conversation, for a team resource whose
+     * owner's account is being deleted (UserDeletedListener, 4.22.4).
+     *
+     * Until 4.22.4 the listener rewrote the `actor_id` of the departing
+     * owner's attendee row to the new owner's uid. Talk keys attendees
+     * uniquely on room, actor type and actor id (`ta_ident`), so that UPDATE
+     * failed whenever the new owner was already in the conversation, which a
+     * team admin in the team's own room always is. Talk's way is to promote
+     * the new owner's own row, adding them first if they are not in it. The
+     * departing account's row Talk removes with the account.
+     *
+     * Throws when Talk refuses; the listener reports a failed transfer.
+     */
+    public function makeRoomOwner(string $token, string $toUid): void {
+        $room               = $this->container->get(\OCA\Talk\Manager::class)->getRoomByToken($token);
+        $participantService = $this->container->get(\OCA\Talk\Service\ParticipantService::class);
+
+        try {
+            $participant = $participantService->getParticipantByActor($room, 'users', $toUid);
+        } catch (\OCA\Talk\Exceptions\ParticipantNotFoundException) {
+            $user = $this->container->get(\OCP\IUserManager::class)->get($toUid);
+            if ($user === null) {
+                throw new \InvalidArgumentException('The new owner has no account');
+            }
+            $participantService->addUsers($room, [[
+                'actorType'   => 'users',
+                'actorId'     => $toUid,
+                'displayName' => $user->getDisplayName(),
+            ]]);
+            $participant = $participantService->getParticipantByActor($room, 'users', $toUid);
+        }
+
+        if ((int)$participant->getAttendee()->getParticipantType() !== \OCA\Talk\Participant::OWNER) {
+            $participantService->updateParticipantType($room, $participant, \OCA\Talk\Participant::OWNER);
+        }
+    }
+
+    /**
      * Room tokens this team owns outright, from the resource registry.
      *
      * Registry only, and `origin = 'teamhub_create'` only — a conversation the
@@ -767,62 +551,21 @@ class TalkService {
         return $row === false ? null : (string)$row['actor_id'];
     }
 
-    public function promoteTalkCircleToModerator(int $roomId, string $teamId, \OCP\IDBConnection $db): void {
-        // v3.100.8 (apps.md W-5) — try ParticipantService first, fall back
-        // to raw UPDATE. Gains system chat message on promotion.
-        $promotedViaApi = false;
-        try {
-            $room = $this->container->get(\OCA\Talk\Manager::class)->getRoomById($roomId);
-            $participantService = $this->container->get(\OCA\Talk\Service\ParticipantService::class);
-            $participant = $participantService->getParticipantByActor($room, 'circles', $teamId);
-            if ($participant !== null) {
-                $participantService->updateParticipantType(
-                    $room,
-                    $participant,
-                    \OCA\Talk\Participant::MODERATOR,
-                );
-                $promotedViaApi = true;
-            }
-        } catch (\Throwable $e) {
-            $this->logger->debug('[TeamHub][TalkService] promoteTalkCircleToModerator: ParticipantService path unavailable — using DB fallback', [
-                'roomId' => $roomId, 'teamId' => $teamId,
-                'reason' => $e->getMessage(), 'app' => Application::APP_ID,
-            ]);
-        }
-
-        if ($promotedViaApi) {
-            return;
-        }
-
-        try {
-            $uqb = $db->getQueryBuilder();
-            $uqb->update('talk_attendees')
-                ->set('participant_type', $uqb->createNamedParameter(2)) // MODERATOR
-                ->where($uqb->expr()->eq('room_id',    $uqb->createNamedParameter($roomId)))
-                ->andWhere($uqb->expr()->eq('actor_type', $uqb->createNamedParameter('circles')))
-                ->andWhere($uqb->expr()->eq('actor_id',   $uqb->createNamedParameter($teamId)))
-                ->executeStatement();
-
-        } catch (\Throwable $e) {
-            // Non-fatal: room still works, but circle members won't have mod rights
-            $this->logger->warning('[TeamHub][TalkService] Talk: promoteTalkCircleToModerator failed', [
-                'roomId' => $roomId,
-                'teamId' => $teamId,
-                'error'  => $e->getMessage(),
-                'app'    => Application::APP_ID,
-            ]);
-        }
-    }
-
     /**
-     * Suspend team access to the Talk room by removing the circle attendee row.
-     * The room and all messages remain intact. Only the circle entry is removed,
-     * so individual user attendee rows are untouched.
+     * Suspend the team's access to its conversations: take the team out of
+     * each of them through Talk (4.22.4; was a DELETE of the circle attendee
+     * row). The rooms and their messages stay.
      *
-     * Returns the room ids for storage in suspended_resources — every linked
-     * room (teamRoomIds(), the team room first), or [] if the team has none.
-     * v4.10.48: was the first room with the team's circle in it, so a team
-     * with two rooms kept access to one of them while suspended.
+     * Talk's `removeAttendee()` also removes the members who were in the room
+     * only through the team, at USER level; moderators, owners and people who
+     * are in it some other way stay. The DELETE it replaces left every
+     * member's own row in place, so a suspended team went on reading and
+     * writing in its rooms. `resumeTalkAccess()` puts the team and its
+     * members back.
+     *
+     * Returns the ids of the rooms the team was taken out of, for
+     * suspended_resources (v4.10.48: every linked room, the team room first).
+     * A room Talk refused is logged and left out, so resume does not touch it.
      *
      * @return list<int>
      */
@@ -832,40 +575,49 @@ class TalkService {
         }
         try {
             $roomIds = $this->teamRoomIds($db, $teamId);
-
-            foreach ($roomIds as $roomId) {
-                // Remove only the circle attendee row — individual users keep their rows.
-                $dqb = $db->getQueryBuilder();
-                $dqb->delete('talk_attendees')
-                    ->where($dqb->expr()->eq('actor_type', $dqb->createNamedParameter('circles')))
-                    ->andWhere($dqb->expr()->eq('actor_id',   $dqb->createNamedParameter($teamId)))
-                    ->andWhere($dqb->expr()->eq('room_id',    $dqb->createNamedParameter($roomId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                    ->executeStatement();
-            }
-
-            $this->logger->debug('[TeamHub][TalkService] suspendTalkAccess: circle attendee removed', [
-                'teamId' => $teamId, 'roomIds' => $roomIds, 'app' => Application::APP_ID,
-            ]);
-
-            return $roomIds;
         } catch (\Throwable $e) {
             $this->logger->error('[TeamHub][TalkService] suspendTalkAccess failed', [
                 'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
             ]);
             return [];
         }
+
+        $suspended = [];
+        foreach ($roomIds as $roomId) {
+            try {
+                $room = $this->container->get(\OCA\Talk\Manager::class)->getRoomById($roomId);
+                $this->removeTeamFromRoom($room, $teamId);
+                $suspended[] = $roomId;
+            } catch (\Throwable $e) {
+                $this->logger->error('[TeamHub][TalkService] suspendTalkAccess: Talk did not take the team out of a conversation', [
+                    'teamId' => $teamId, 'roomId' => $roomId,
+                    'error'  => $e->getMessage(), 'app' => Application::APP_ID,
+                ]);
+            }
+        }
+
+        $this->logger->debug('[TeamHub][TalkService] suspendTalkAccess: team taken out', [
+            'teamId' => $teamId, 'roomIds' => $suspended, 'app' => Application::APP_ID,
+        ]);
+
+        return $suspended;
     }
 
     /**
-     * Resume team access to the Talk room by re-inserting the circle attendee row.
-     * Uses the existing insertTalkCircleAttendee() which is idempotent.
+     * Give a suspended team its conversation back: the team and, through
+     * Talk's `addCircle()`, its members (4.22.4; was a direct insert of the
+     * circle attendee row alone). `$teamName` is no longer used: Talk takes
+     * the name from the circle. The circle is read in a Circles super
+     * session, because the administrator resuming need not be in the team.
      */
     public function resumeTalkAccess(int $roomId, string $teamId, string $teamName, \OCP\IDBConnection $db): bool {
         if (!$this->appManager->isInstalled('spreed')) {
             return false;
         }
         try {
-            return $this->insertTalkCircleAttendee($roomId, $teamId, $teamName, $db);
+            $room = $this->container->get(\OCA\Talk\Manager::class)->getRoomById($roomId);
+            $this->addTeamToRoom($room, $teamId, null);
+            return true;
         } catch (\Throwable $e) {
             $this->logger->error('[TeamHub][TalkService] resumeTalkAccess failed', [
                 'teamId' => $teamId, 'roomId' => $roomId, 'error' => $e->getMessage(),
@@ -876,50 +628,49 @@ class TalkService {
     }
 
     /**
-     * Remove the team's circle access from a specific Talk room (by token).
-     * Deletes only the circle attendee row — individual user rows are untouched.
-     * The room itself is preserved; the team loses visibility in TeamHub.
+     * Take the team out of one conversation (by token); the conversation
+     * stays. Through Talk since 4.22.4, which also removes the members who
+     * were in it only through the team (see suspendTalkAccess).
+     *
+     * Returns false when the room, or the team in it, is not there. Throws
+     * when Talk refuses (v4.20.38), so a caller can tell a refused strip from
+     * a done one.
      */
     public function removeRoomAccess(string $teamId, string $token, \OCP\IDBConnection $db): bool {
-        // v4.20.38: a failure throws. It used to return false, the same answer as "nothing to remove", so a caller could not tell a refused strip from a done one.
-        // Find the room_id for this token.
-        $qb  = $db->getQueryBuilder();
-        $res = $qb->select('id')
-            ->from('talk_rooms')
-            ->where($qb->expr()->eq('token', $qb->createNamedParameter($token)))
-            ->setMaxResults(1)
-            ->executeQuery();
-        $row = $res->fetch();
-        $res->closeCursor();
-
-        if (!$row) {
+        try {
+            $room = $this->container->get(\OCA\Talk\Manager::class)->getRoomByToken($token);
+        } catch (\OCA\Talk\Exceptions\RoomNotFoundException) {
             $this->logger->warning('[TeamHub][TalkService] removeRoomAccess: room not found', [
                 'token' => $token, 'app' => Application::APP_ID,
             ]);
             return false;
         }
-        $roomId = (int)$row['id'];
 
-        $dqb = $db->getQueryBuilder();
-        $affected = $dqb->delete('talk_attendees')
-            ->where($dqb->expr()->eq('room_id',    $dqb->createNamedParameter($roomId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-            ->andWhere($dqb->expr()->eq('actor_type', $dqb->createNamedParameter('circles')))
-            ->andWhere($dqb->expr()->eq('actor_id',   $dqb->createNamedParameter($teamId)))
-            ->executeStatement();
+        $removed = $this->removeTeamFromRoom($room, $teamId);
 
-        $this->logger->debug('[TeamHub][TalkService] removeRoomAccess: circle attendee removed', [
-            'teamId' => $teamId, 'token' => $token, 'roomId' => $roomId,
-            'affected' => $affected, 'app' => Application::APP_ID,
+        $this->logger->debug('[TeamHub][TalkService] removeRoomAccess: team taken out', [
+            'teamId' => $teamId, 'token' => $token, 'removed' => $removed, 'app' => Application::APP_ID,
         ]);
-        return $affected > 0;
+        return $removed;
+    }
+
+    /**
+     * Remove the team's circle attendee through `ParticipantService::removeAttendee()`.
+     * False when the team was not in the room; throws when Talk refuses.
+     */
+    private function removeTeamFromRoom(object $room, string $teamId): bool {
+        $participantService = $this->container->get(\OCA\Talk\Service\ParticipantService::class);
+        try {
+            $participant = $participantService->getParticipantByActor($room, 'circles', $teamId);
+        } catch (\OCA\Talk\Exceptions\ParticipantNotFoundException) {
+            return false;
+        }
+        $participantService->removeAttendee($room, $participant, \OCA\Talk\Events\AAttendeeRemovedEvent::REASON_REMOVED);
+        return true;
     }
 
     /**
      * Create a folder in the user's files and share it with the circle.
-     */
-    /**
-     * Delete a specific Talk room by token (multi-resource-aware).
-     * Looks up the room_id from the token then deletes attendees + room.
      */
     /**
      * The conversation attached to a file — Talk's own, the one that opens in
@@ -1042,38 +793,24 @@ class TalkService {
         }
     }
 
+    /**
+     * Delete a conversation by token, through `RoomService::deleteRoom()`
+     * (4.22.4). The DELETE of its `talk_attendees` and `talk_rooms` rows it
+     * replaces left the chat messages, sessions and shares of the room
+     * behind, and told no other app the room was gone.
+     */
     public function deleteRoomById(string $token, \OCP\IDBConnection $db): array {
         try {
-            $qb  = $db->getQueryBuilder();
-            $res = $qb->select('id')->from('talk_rooms')
-                ->where($qb->expr()->eq('token', $qb->createNamedParameter($token)))
-                ->setMaxResults(1)->executeQuery();
-            $row = $res->fetch();
-            $res->closeCursor();
-
-            if (!$row) {
+            try {
+                $room = $this->container->get(\OCA\Talk\Manager::class)->getRoomByToken($token);
+            } catch (\OCA\Talk\Exceptions\RoomNotFoundException) {
                 return ['deleted' => false, 'detail' => "Room with token {$token} not found"];
             }
-            $roomId = (int)$row['id'];
 
-            // v4.0.7 — each of the three chained getQueryBuilder() calls
-            // returns a DIFFERENT QueryBuilder instance, and createNamedParameter
-            // registers the placeholder on the QB it was called on. The where()
-            // then executes on yet another QB where the placeholder was never
-            // registered, so the raw `:dcValue1` string ends up in the SQL and
-            // MariaDB returns 42000 syntax error. Reuse a single QB per statement.
-            $daq = $db->getQueryBuilder();
-            $daq->delete('talk_attendees')
-                ->where($daq->expr()->eq('room_id', $daq->createNamedParameter($roomId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->executeStatement();
-
-            $drq = $db->getQueryBuilder();
-            $drq->delete('talk_rooms')
-                ->where($drq->expr()->eq('id', $drq->createNamedParameter($roomId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->executeStatement();
+            $this->container->get(\OCA\Talk\Service\RoomService::class)->deleteRoom($room);
 
             $this->logger->info('[TeamHub][TalkService] deleteRoomById: room deleted', [
-                'token' => $token, 'roomId' => $roomId, 'app' => Application::APP_ID,
+                'token' => $token, 'app' => Application::APP_ID,
             ]);
             return ['deleted' => true, 'token' => $token];
         } catch (\Throwable $e) {
@@ -1178,13 +915,13 @@ class TalkService {
      *
      * Non-fatal: any failure is logged but does not bubble up. The user can
      * still access the room via the TeamHub tab (direct token link); they just
-     * won't see it in their own Talk sidebar until the next room reconnect.
+     * won't see it in their own Talk sidebar until the hourly reconcile.
      *
      * Note on groups: when an admin adds a *group* to a team (user_type=2/16),
      * there is no single UID available at call time. Those members are covered
-     * by expandCircleMembersToTalk() at room-connection time, and will be
-     * synced on the next room reconnect. A dedicated group-expansion path is
-     * noted in HANDOFF open issues.
+     * by Talk's addCircle() when the team is added to the room, by Talk's
+     * own CircleMembershipListener after that, and by the hourly
+     * reconcileEffectiveTalkRoomMembers().
      */
     public function syncUserToTeamTalkRoom(string $teamId, string $uid): void {
         if (!$this->appManager->isInstalled('spreed')) {
@@ -1208,7 +945,7 @@ class TalkService {
                 return;
             }
             foreach ($roomIds as $roomId) {
-                $this->addUserToRoom($db, $teamId, $roomId, $uid);
+                $this->addUserToRoom($teamId, $roomId, $uid);
             }
         } catch (\Throwable $e) {
             // Non-fatal — user can still reach the room via the TeamHub tab token link.
@@ -1220,97 +957,39 @@ class TalkService {
     }
 
     /**
-     * Steps 2–3 of syncUserToTeamTalkRoom() for one room, moved out unchanged
-     * in v4.10.48. Throws on failure; the caller logs.
+     * Add one member to one of the team's rooms, through Talk's
+     * `ParticipantService::addUsers()`, so Talk's system message and push
+     * notification fire. Since 4.22.4 there is no direct insert after a
+     * refusal: the refusal is thrown, the caller logs it, and the hourly
+     * reconcile tries again.
      */
-    private function addUserToRoom(\OCP\IDBConnection $db, string $teamId, int $roomId, string $uid): void {
-        // ── 2. Skip if the user already has an attendee row ───────────────
-        $ckQb  = $db->getQueryBuilder();
-        $ckRes = $ckQb->select('id')
-            ->from('talk_attendees')
-            ->where($ckQb->expr()->eq('room_id',
-                $ckQb->createNamedParameter($roomId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-            ->andWhere($ckQb->expr()->eq('actor_type', $ckQb->createNamedParameter('users')))
-            ->andWhere($ckQb->expr()->eq('actor_id',   $ckQb->createNamedParameter($uid)))
-            ->setMaxResults(1)
-            ->executeQuery();
-        $existing = $ckRes->fetch();
-        $ckRes->closeCursor();
+    private function addUserToRoom(string $teamId, int $roomId, string $uid): void {
+        $room               = $this->container->get(\OCA\Talk\Manager::class)->getRoomById($roomId);
+        $participantService = $this->container->get(\OCA\Talk\Service\ParticipantService::class);
 
-        if ($existing) {
-            $this->logger->debug('[TeamHub][TalkService] syncUserToTeamTalkRoom: attendee row already present — skip', [
+        try {
+            $participantService->getParticipantByActor($room, 'users', $uid);
+            $this->logger->debug('[TeamHub][TalkService] syncUserToTeamTalkRoom: already in the room, skip', [
                 'uid' => $uid, 'teamId' => $teamId, 'app' => Application::APP_ID,
             ]);
             return;
+        } catch (\OCA\Talk\Exceptions\ParticipantNotFoundException) {
+            // Not in the room yet: add below.
         }
 
-        // ── 3. Insert individual user attendee row ────────────────────────
-        // v3.100.8 (apps.md W-5) — Talk ParticipantService::addUsers
-        // first so system chat message + push notifications fire; fall
-        // back to raw INSERT when the Talk API refuses (typically
-        // circle-scoped rooms where the acting user isn't a moderator).
-        $addedViaApi = false;
-        try {
-            $roomManager = $this->container->get(\OCA\Talk\Manager::class);
-            $room = $roomManager->getRoomById($roomId);
-            $participantService = $this->container->get(\OCA\Talk\Service\ParticipantService::class);
-            $userManager = $this->container->get(\OCP\IUserManager::class);
-            $userObj = $userManager->get($uid);
-            if ($userObj !== null) {
-                $participantService->addUsers($room, [[
-                    'actorType' => 'users',
-                    'actorId'   => $uid,
-                    'displayName' => $userObj->getDisplayName(),
-                ]]);
-                $addedViaApi = true;
-            }
-        } catch (\Throwable $e) {
-            $this->logger->debug('[TeamHub][TalkService] syncUserToTeamTalkRoom: ParticipantService::addUsers failed — using DB fallback', [
-                'uid' => $uid, 'roomId' => $roomId,
-                'reason' => $e->getMessage(), 'app' => Application::APP_ID,
-            ]);
+        $user = $this->container->get(\OCP\IUserManager::class)->get($uid);
+        if ($user === null) {
+            throw new \RuntimeException('No account for this member');
         }
 
-        if (!$addedViaApi) {
-            $attendeeCols = $this->dbIntrospection->getTableColumns('talk_attendees');
-            $aqb = $db->getQueryBuilder();
-            $aqb->insert('talk_attendees')
-                ->setValue('room_id',          $aqb->createNamedParameter($roomId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-                ->setValue('actor_type',       $aqb->createNamedParameter('users'))
-                ->setValue('actor_id',         $aqb->createNamedParameter($uid))
-                ->setValue('display_name',     $aqb->createNamedParameter(''))
-                ->setValue('participant_type', $aqb->createNamedParameter(3, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)); // PARTICIPANT
-
-            foreach ([
-                'favorite'               => 0,
-                'notification_level'     => 0,
-                'notification_calls'     => 0,
-                'last_joined_call'       => 0,
-                'last_read_message'      => 0,
-                'last_mention_message'   => 0,
-                'last_mention_direct'    => 0,
-                'in_call'                => 0,
-                'permissions'            => 0,
-                'publishing_permissions' => 0,
-                'access_token'           => '',
-                'remote_id'              => '',
-                'phone_number'           => '',
-                'phone_states'           => '',
-            ] as $col => $val) {
-                if (in_array($col, $attendeeCols, true)) {
-                    $aqb->setValue($col, $aqb->createNamedParameter($val));
-                }
-            }
-            $aqb->executeStatement();
-        }
+        $participantService->addUsers($room, [[
+            'actorType'   => 'users',
+            'actorId'     => $uid,
+            'displayName' => $user->getDisplayName(),
+        ]]);
 
         $this->logger->info('[TeamHub][TalkService] syncUserToTeamTalkRoom: user added to Talk room', [
-            'teamId' => $teamId, 'uid' => $uid, 'roomId' => $roomId,
-            'viaApi' => $addedViaApi,
-            'app'    => Application::APP_ID,
-        ]);
-        $this->logger->debug('[TeamHub][TalkService] syncUserToTeamTalkRoom: inserted attendee', [
-            'uid' => $uid, 'roomId' => $roomId, 'app' => Application::APP_ID,
+            'teamId' => $teamId, 'uid' => $uid, 'roomId' => $roomId, 'app' => Application::APP_ID,
         ]);
     }
 
@@ -1406,169 +1085,34 @@ class TalkService {
     }
 
     /**
-     * Expand the team's circle members into individual talk_attendees rows.
+     * resolveCircle() for a call with no acting member, such as a resume run
+     * by an administrator who is not in the team (4.22.4).
      *
-     * WHY THIS IS NEEDED
-     * ------------------
-     * NC Talk's conversation list is built from talk_attendees rows where
-     * actor_type = 'users'. Having only a circle-type attendee row gives users
-     * *access* when they know the room token (and TeamHub opens it by token),
-     * but the conversation never appears in their own Talk sidebar because Talk
-     * only queries for direct user rows when building the list.
-     *
-     * When Talk's own UI adds a circle/group to a room it internally expands
-     * members into individual rows. TeamHub bypasses that UI path and must
-     * perform the expansion itself.
-     *
-     * SCOPE
-     * -----
-     * This method expands direct user members (circles_member.user_type = 1,
-     * status = 'Member') only. Members that reach the team indirectly via a
-     * nested group or sub-circle are a future improvement (see HANDOFF open
-     * issues). Direct membership covers the large majority of real teams.
-     *
-     * IDEMPOTENCY
-     * -----------
-     * Each user is checked for an existing attendee row before inserting.
-     * Re-running on an already-expanded room is safe — duplicates are skipped.
-     *
-     * PARTICIPANT TYPE
-     * ----------------
-     * Expanded members are inserted as PARTICIPANT (3). Their effective rights
-     * in the room are determined by Talk as the union of:
-     *   - their individual row (PARTICIPANT)
-     *   - the circle row (MODERATOR)
-     * so they inherit moderator rights from the circle. No separate promotion
-     * needed.
-     *
-     * @return int Number of new attendee rows actually inserted.
+     * Reads the circle in a Circles super session, as Talk's own
+     * `removeCircleMembers()` does, and puts the request's Circles user back
+     * afterwards: the session is request-wide, and leaving it changed is the
+     * v4.13.76 trap described in resolveCircle().
      */
-    public function expandCircleMembersToTalk(int $roomId, string $teamId, \OCP\IDBConnection $db): int {
-        $this->logger->debug('[TeamHub][TalkService] expandCircleMembersToTalk: enter', [
-            'roomId' => $roomId, 'teamId' => $teamId, 'app' => Application::APP_ID,
-        ]);
-
+    private function resolveCircleAsSystem(string $teamId): ?\OCA\Circles\Model\Circle {
         try {
-            // ── 1. Fetch direct user members of the team circle ───────────────
-            $qb  = $db->getQueryBuilder();
-            $res = $qb->select('user_id')
-                ->from('circles_member')
-                ->where($qb->expr()->eq('circle_id', $qb->createNamedParameter($teamId)))
-                ->andWhere($qb->expr()->eq('user_type',
-                    $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))) // 1 = NC user
-                ->andWhere($qb->expr()->eq('status', $qb->createNamedParameter('Member')))
-                ->executeQuery();
+            $fedUserSvc          = $this->container->get(\OCA\Circles\Service\FederatedUserService::class);
+            $previousCurrentUser = $fedUserSvc->getCurrentUser();
+            $circlesMgr          = $this->container->get(\OCA\Circles\CirclesManager::class);
 
-            $uids = [];
-            while ($row = $res->fetch()) {
-                $uid = (string)($row['user_id'] ?? '');
-                if ($uid !== '') {
-                    $uids[] = $uid;
+            $circlesMgr->startSuperSession();
+            try {
+                return $circlesMgr->getCircle($teamId);
+            } finally {
+                $circlesMgr->stopSession();
+                if ($previousCurrentUser !== null) {
+                    $fedUserSvc->setCurrentUser($previousCurrentUser);
                 }
             }
-            $res->closeCursor();
-
-            $this->logger->debug('[TeamHub][TalkService] expandCircleMembersToTalk: fetched direct members', [
-                'count' => count($uids), 'teamId' => $teamId, 'app' => Application::APP_ID,
-            ]);
-
-            if (empty($uids)) {
-                return 0;
-            }
-
-            // ── 2. Detect which attendee columns exist on this Talk version ────
-            $attendeeCols = $this->dbIntrospection->getTableColumns('talk_attendees');
-
-            // ── 3. Insert a user-level attendee row for each member ───────────
-            $added = 0;
-            foreach ($uids as $uid) {
-                // Idempotency: skip if row already exists.
-                $ckQb  = $db->getQueryBuilder();
-                $ckRes = $ckQb->select('id')
-                    ->from('talk_attendees')
-                    ->where($ckQb->expr()->eq('room_id',
-                        $ckQb->createNamedParameter($roomId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                    ->andWhere($ckQb->expr()->eq('actor_type', $ckQb->createNamedParameter('users')))
-                    ->andWhere($ckQb->expr()->eq('actor_id',   $ckQb->createNamedParameter($uid)))
-                    ->setMaxResults(1)
-                    ->executeQuery();
-                $exists = $ckRes->fetch();
-                $ckRes->closeCursor();
-
-                if ($exists) {
-                    $this->logger->debug('[TeamHub][TalkService] expandCircleMembersToTalk: attendee row already present — skip', [
-                        'uid' => $uid, 'roomId' => $roomId, 'app' => Application::APP_ID,
-                    ]);
-                    continue;
-                }
-
-                $aqb = $db->getQueryBuilder();
-                $aqb->insert('talk_attendees')
-                    ->setValue('room_id',          $aqb->createNamedParameter($roomId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-                    ->setValue('actor_type',       $aqb->createNamedParameter('users'))
-                    ->setValue('actor_id',         $aqb->createNamedParameter($uid))
-                    ->setValue('display_name',     $aqb->createNamedParameter(''))   // Talk resolves display name at runtime
-                    ->setValue('participant_type', $aqb->createNamedParameter(3, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)); // PARTICIPANT
-
-                // Optional columns — vary by Talk version, so only set when present.
-                foreach ([
-                    'favorite'               => 0,
-                    'notification_level'     => 0,
-                    'notification_calls'     => 0,
-                    'last_joined_call'       => 0,
-                    'last_read_message'      => 0,
-                    'last_mention_message'   => 0,
-                    'last_mention_direct'    => 0,
-                    'in_call'                => 0,
-                    'permissions'            => 0,
-                    'publishing_permissions' => 0,
-                    'access_token'           => '',  // not used for actor_type='users'
-                    'remote_id'              => '',
-                    'phone_number'           => '',
-                    'phone_states'           => '',
-                ] as $col => $val) {
-                    if (in_array($col, $attendeeCols, true)) {
-                        $aqb->setValue($col, $aqb->createNamedParameter($val));
-                    }
-                }
-
-                try {
-                    $aqb->executeStatement();
-                    $added++;
-                    $this->logger->debug('[TeamHub][TalkService] expandCircleMembersToTalk: inserted attendee', [
-                        'uid' => $uid, 'roomId' => $roomId, 'app' => Application::APP_ID,
-                    ]);
-                } catch (\Throwable $e) {
-                    // Non-fatal: log and continue for remaining members.
-                    $this->logger->warning('[TeamHub][TalkService] expandCircleMembersToTalk: failed to insert attendee', [
-                        'uid'    => $uid,
-                        'roomId' => $roomId,
-                        'error'  => $e->getMessage(),
-                        'app'    => Application::APP_ID,
-                    ]);
-                }
-            }
-
-            $this->logger->info('[TeamHub][TalkService] expandCircleMembersToTalk: complete', [
-                'teamId'    => $teamId,
-                'roomId'    => $roomId,
-                'expanded'  => $added,
-                'skipped'   => count($uids) - $added,
-                'app'       => Application::APP_ID,
-            ]);
-            // logger->info above already carries the added count.
-
-            return $added;
-
         } catch (\Throwable $e) {
-            $this->logger->error('[TeamHub][TalkService] expandCircleMembersToTalk failed', [
-                'teamId' => $teamId,
-                'roomId' => $roomId,
-                'error'  => $e->getMessage(),
-                'app'    => Application::APP_ID,
+            $this->logger->warning('[TeamHub][TalkService] resolveCircleAsSystem: the team could not be read from Circles', [
+                'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
             ]);
-            // logger->error above already carries the failure detail.
-            return 0;
+            return null;
         }
     }
 
@@ -1581,8 +1125,10 @@ class TalkService {
      * the team via an attached group or sub-team are treated as members.
      *
      * Behaviour:
-     *   - Adds a talk_attendees row for every effective member missing one.
-     *   - Deletes the row for every user attendee no longer in the effective set.
+     *   - Adds every effective member missing from the room, through Talk's
+     *     addUsers() (4.22.4; was a direct insert).
+     *   - Removes every user attendee no longer in the effective set, through
+     *     Talk's removeAttendee() (4.22.4; was a direct delete).
      *   - Skips room OWNER rows (participant_type=1) so the room cannot be
      *     orphaned.
      *   - Idempotent — safe to run on any cadence; the hourly cron job is the
@@ -1843,46 +1389,36 @@ class TalkService {
         $aRes->closeCursor();
 
 
+        // ── 4–5 through Talk (4.22.4) ────────────────────────────────────
+        // addUsers() and removeAttendee() are what Talk's own
+        // CircleMembershipListener calls when somebody joins or leaves a
+        // team, so a reconcile now looks the same in the conversation as a
+        // change Talk saw itself. The direct inserts and deletes they replace
+        // skipped Talk's events, its participant cache and the chat's
+        // "added" and "removed" lines.
+        $room               = $this->container->get(\OCA\Talk\Manager::class)->getRoomById($roomId);
+        $participantService = $this->container->get(\OCA\Talk\Service\ParticipantService::class);
+        $userManager        = $this->container->get(\OCP\IUserManager::class);
+
         // ── 4. Add missing attendees ─────────────────────────────────────
-        $attendeeCols = $this->dbIntrospection->getTableColumns('talk_attendees');
         $added = 0;
         foreach ($effective as $key => $member) {
             if (isset($current[$key])) {
                 continue;
             }
-            $iQb = $db->getQueryBuilder();
-            $iQb->insert('talk_attendees')
-                ->setValue('room_id',          $iQb->createNamedParameter($roomId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-                ->setValue('actor_type',       $iQb->createNamedParameter($member['actor_type']))
-                ->setValue('actor_id',         $iQb->createNamedParameter($member['actor_id']))
-                ->setValue('display_name',     $iQb->createNamedParameter(''))
-                ->setValue('participant_type', $iQb->createNamedParameter(3, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT));
-
-            foreach ([
-                'favorite'               => 0,
-                'notification_level'     => 0,
-                'notification_calls'     => 0,
-                'last_joined_call'       => 0,
-                'last_read_message'      => 0,
-                'last_mention_message'   => 0,
-                'last_mention_direct'    => 0,
-                'in_call'                => 0,
-                'permissions'            => 0,
-                'publishing_permissions' => 0,
-                'access_token'           => '',
-                'remote_id'              => '',
-                'phone_number'           => '',
-                'phone_states'           => '',
-            ] as $col => $val) {
-                if (in_array($col, $attendeeCols, true)) {
-                    $iQb->setValue($col, $iQb->createNamedParameter($val));
-                }
-            }
             try {
-                $iQb->executeStatement();
+                $user = $userManager->get($member['actor_id']);
+                if ($user === null) {
+                    continue;
+                }
+                $participantService->addUsers($room, [[
+                    'actorType'   => $member['actor_type'],
+                    'actorId'     => $member['actor_id'],
+                    'displayName' => $user->getDisplayName(),
+                ]]);
                 $added++;
             } catch (\Throwable $e) {
-                $this->logger->warning('[TeamHub][TalkService] reconcileEffectiveTalkRoomMembers: insert failed', [
+                $this->logger->warning('[TeamHub][TalkService] reconcileEffectiveTalkRoomMembers: Talk did not add a member', [
                     'teamId' => $teamId, 'roomId' => $roomId,
                     'actorType' => $member['actor_type'], 'actorId' => $member['actor_id'],
                     'error'  => $e->getMessage(), 'app' => Application::APP_ID,
@@ -1900,18 +1436,11 @@ class TalkService {
                 continue; // still a member
             }
             try {
-                $rQb = $db->getQueryBuilder();
-                $rQb->delete('talk_attendees')
-                    ->where($rQb->expr()->eq('room_id',
-                        $rQb->createNamedParameter($roomId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                    ->andWhere($rQb->expr()->eq('actor_type', $rQb->createNamedParameter($attendee['actor_type'])))
-                    ->andWhere($rQb->expr()->eq('actor_id',   $rQb->createNamedParameter($attendee['actor_id'])))
-                    ->andWhere($rQb->expr()->neq('participant_type',
-                        $rQb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                    ->executeStatement();
+                $participant = $participantService->getParticipantByActor($room, $attendee['actor_type'], $attendee['actor_id']);
+                $participantService->removeAttendee($room, $participant, \OCA\Talk\Events\AAttendeeRemovedEvent::REASON_REMOVED);
                 $removed++;
             } catch (\Throwable $e) {
-                $this->logger->warning('[TeamHub][TalkService] reconcileEffectiveTalkRoomMembers: delete failed', [
+                $this->logger->warning('[TeamHub][TalkService] reconcileEffectiveTalkRoomMembers: Talk did not remove a former member', [
                     'teamId' => $teamId, 'roomId' => $roomId,
                     'actorType' => $attendee['actor_type'], 'actorId' => $attendee['actor_id'],
                     'error'  => $e->getMessage(), 'app' => Application::APP_ID,
@@ -2605,9 +2134,7 @@ class TalkService {
      * later is Talk's business; the decision keeps a dead token, which reads
      * as "the discussion is gone", not as an error.
      *
-     * Participants are added Talk's way first and by direct attendee insert
-     * only if that fails — the same two-strategy shape `createTalkRoom()` uses
-     * for the circle, and for the same reason: when Talk's own API runs, Talk's
+     * Participants are added through Talk's own API only (4.22.4), so Talk's
      * event system runs with it and the room appears in each person's list
      * natively.
      *
@@ -2661,13 +2188,12 @@ class TalkService {
     }
 
     /**
-     * Add users to a room, Talk's API first and a direct attendee insert after.
+     * Add users to a room through Talk's `ParticipantService::addUsers()`.
      *
-     * `ParticipantService::addUsers()` takes an array of participant
-     * descriptors whose exact keys have moved between Talk versions, so the
-     * call is attempted and its failure treated as ordinary. The fallback is
-     * the row shape `expandCircleMembersToTalk()` has been writing since
-     * v3.x — proven on this codebase's supported Talk range.
+     * The descriptor keys are matched against the installed signature
+     * (`matchTalkArguments`), because they have moved between Talk versions.
+     * 4.22.4: the direct attendee insert after a refusal is gone. A refusal
+     * is logged and counts as nobody invited, which the share reports.
      *
      * @param string[] $userIds
      * @return int how many were added
@@ -2683,7 +2209,6 @@ class TalkService {
 
         $userManager = $this->container->get(\OCP\IUserManager::class);
 
-        // ── Strategy 1: Talk's own ParticipantService ─────────────────────
         try {
             $participantService = $this->container->get(\OCA\Talk\Service\ParticipantService::class);
             $descriptors = [];
@@ -2712,57 +2237,13 @@ class TalkService {
                 ],
             ));
 
-            $this->logger->debug('[TeamHub][TalkService] addUsersToRoom — Talk API path', [
-                'count' => count($descriptors), 'app' => Application::APP_ID,
-            ]);
             return count($descriptors);
         } catch (\Throwable $e) {
-            $this->logger->warning('[TeamHub][TalkService] addUsersToRoom — Talk API failed, falling back to direct insert', [
+            $this->logger->warning('[TeamHub][TalkService] addUsersToRoom: Talk did not add the people', [
                 'error' => $e->getMessage(), 'app' => Application::APP_ID,
             ]);
+            return 0;
         }
-
-        // ── Strategy 2: direct attendee rows ──────────────────────────────
-        $db     = $this->container->get(\OCP\IDBConnection::class);
-        $roomId = (int)$room->getId();
-        $cols   = $this->dbIntrospection->getTableColumns('talk_attendees');
-        $added  = 0;
-
-        foreach ($userIds as $memberUid) {
-            if ($userManager->get($memberUid) === null) {
-                continue;
-            }
-            try {
-                $qb = $db->getQueryBuilder();
-                $qb->insert('talk_attendees')
-                    ->setValue('room_id',          $qb->createNamedParameter($roomId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-                    ->setValue('actor_type',       $qb->createNamedParameter('users'))
-                    ->setValue('actor_id',         $qb->createNamedParameter($memberUid))
-                    ->setValue('display_name',     $qb->createNamedParameter(''))
-                    ->setValue('participant_type', $qb->createNamedParameter(3, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT));
-
-                foreach ([
-                    'favorite' => 0, 'notification_level' => 0, 'notification_calls' => 0,
-                    'last_joined_call' => 0, 'last_read_message' => 0,
-                    'last_mention_message' => 0, 'last_mention_direct' => 0,
-                    'in_call' => 0, 'permissions' => 0, 'publishing_permissions' => 0,
-                    'access_token' => '', 'remote_id' => '', 'phone_number' => '', 'phone_states' => '',
-                ] as $col => $val) {
-                    if (in_array($col, $cols, true)) {
-                        $qb->setValue($col, $qb->createNamedParameter($val));
-                    }
-                }
-
-                $qb->executeStatement();
-                $added++;
-            } catch (\Throwable $e) {
-                $this->logger->warning('[TeamHub][TalkService] addUsersToRoom — attendee insert failed', [
-                    'uid' => $memberUid, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
-                ]);
-            }
-        }
-
-        return $added;
     }
 
     /**

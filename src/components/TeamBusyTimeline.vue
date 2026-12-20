@@ -100,6 +100,13 @@
                         :key="`h-${i}`"
                         class="th-busy__hour"
                         :style="{ insetInlineStart: `${h.offset}%` }" />
+                    <!-- Over the hour lines, so it is one quiet block; under every bar. -->
+                    <span
+                        v-for="(off, i) in offHoursFor(person)"
+                        :key="`o-${i}`"
+                        class="th-busy__off"
+                        :title="barTitle(off)"
+                        :style="{ insetInlineStart: `${off.offset}%`, width: `${off.size}%` }" />
                     <span
                         v-for="d in dayLines"
                         :key="`d-${d.day}`"
@@ -128,6 +135,11 @@
                     <span class="th-busy__swatch th-busy__swatch--tentative" aria-hidden="true" />
                     {{ t('teamhub', 'Not confirmed') }}
                 </span>
+                <!-- Only when somebody shown has set working hours. -->
+                <span v-if="showsOffHours" class="th-busy__legend-item">
+                    <span class="th-busy__swatch th-busy__swatch--off" aria-hidden="true" />
+                    {{ t('teamhub', 'Outside working hours') }}
+                </span>
             </p>
         </div>
     </section>
@@ -148,7 +160,8 @@
  * Bars are plain bars with the small radius, never pills (Justin). Busy and
  * not confirmed differ in fill and in a dashed edge, so the difference does
  * not rest on colour alone, and every track has an accessible name listing
- * its times.
+ * its times. Time outside somebody's working hours, as they set it in
+ * Nextcloud, is a grey background behind the bars (§2.337).
  */
 import axios from '@nextcloud/axios'
 import { generateUrl, generateRemoteUrl, getRootUrl } from '@nextcloud/router'
@@ -165,6 +178,7 @@ import { locale as ncLocale } from '../lib/localDate.js'
 import { clockTime } from '../lib/roomFinder.js'
 import {
     MAX_BUSY_PEOPLE,
+    OFF_HOURS_TYPES,
     buildFreeBusyRequest,
     busyWindows,
     containsToday,
@@ -180,6 +194,8 @@ import {
     trackMarks,
     trackOffset,
 } from '../lib/teamBusy.js'
+import { offHoursPeriods, parseWorkingHours } from '../lib/workingHours.js'
+import { loadAvailability } from '../lib/workingHoursDav.js'
 
 // Per viewer and per browser: the period and, per team, whom they picked. A
 // convenience only, so every read and write survives storage being
@@ -231,6 +247,9 @@ export default {
             notShown: 0,
             selected: [],
             byEmail: {},
+            // Working hours per user id: weekly blocks, null when there are none
+            // to show, absent until asked for.
+            hours: {},
             loading: false,
             error: '',
             capped: false,
@@ -274,6 +293,10 @@ export default {
         selectedPeople() {
             const picked = new Set(this.selected)
             return (this.people || []).filter(p => picked.has(p.userId))
+        },
+
+        showsOffHours() {
+            return this.selectedPeople.some(p => this.offHoursFor(p).length > 0)
         },
 
         rangeLabel() {
@@ -372,6 +395,7 @@ export default {
 
         /** Bound to the Calendar tab's Reload, through the grid. */
         refresh() {
+            this.hours = {}
             this.fetchBusy()
         },
 
@@ -382,6 +406,7 @@ export default {
             this.notShown = 0
             this.selected = []
             this.byEmail = {}
+            this.hours = {}
             this.error = ''
             this.capped = false
             this.loading = false
@@ -462,6 +487,7 @@ export default {
             if (emails.length === 0) {
                 return
             }
+            this.fetchHours()
             const { start, end } = requestRange(this.windows)
             const seq = ++this.seq
             this.loading = true
@@ -498,30 +524,78 @@ export default {
             }
         },
 
+        /**
+         * The working hours of the picked people, once each. Asked of
+         * Nextcloud directly: its free/busy answer loses them for an account
+         * whose id has a space in it (§2.337). Without an answer the row
+         * keeps whatever free/busy said.
+         */
+        fetchHours() {
+            const teamId = this.teamId
+            this.selectedPeople.filter(p => !(p.userId in this.hours)).forEach(async ({ userId }) => {
+                this.hours[userId] = null
+                try {
+                    const ics = await loadAvailability(userId)
+                    if (teamId === this.teamId) {
+                        this.hours[userId] = parseWorkingHours(ics)
+                    }
+                } catch (e) {
+                    // Stays "not known"; the busy times themselves are unaffected.
+                }
+            })
+        },
+
         barsFor(person) {
             return trackBars(this.byEmail[emailKey(person.email)] || [], this.windows)
         },
 
-        barTitle(bar) {
+        /** Time outside this person's working hours, placed like the bars. */
+        offHoursFor(person) {
+            const hours = this.hours[person.userId]
+            const periods = hours
+                ? offHoursPeriods(hours, this.windows)
+                : this.byEmail[emailKey(person.email)] || []
+            return trackBars(periods, this.windows, OFF_HOURS_TYPES)
+        },
+
+        /** When a bar is: its times, with the day in front in a week. */
+        barWhen(bar) {
             const when = t('teamhub', '{start} to {end}', { start: clockTime(bar.start), end: clockTime(bar.end) })
             const prefix = this.mode === 'week' ? `${this.dayLabel(startOfLocalDay(bar.start))} ` : ''
+            return prefix + when
+        },
+
+        barTitle(bar) {
+            const when = this.barWhen(bar)
+            if (OFF_HOURS_TYPES.includes(bar.type)) {
+                // TRANSLATORS: tooltip on a grey stretch in the busy times timeline; {when} is a day and time range
+                return t('teamhub', 'Outside working hours, {when}', { when })
+            }
             return bar.type === 'BUSY-TENTATIVE'
                 // TRANSLATORS: tooltip on a bar in the busy times timeline; {when} is a day and time range. No event details are known.
-                ? t('teamhub', 'Not confirmed, {when}', { when: prefix + when })
+                ? t('teamhub', 'Not confirmed, {when}', { when })
                 // TRANSLATORS: tooltip on a bar in the busy times timeline; {when} is a day and time range. No event details are known.
-                : t('teamhub', 'Busy, {when}', { when: prefix + when })
+                : t('teamhub', 'Busy, {when}', { when })
         },
 
         /** The track's accessible name: who, and every stretch, so nothing rests on the drawing. */
         trackLabel(person) {
             const name = person.self ? t('teamhub', 'You') : person.displayName
             const bars = this.barsFor(person)
-            if (bars.length === 0) {
+            const label = bars.length === 0
                 // TRANSLATORS: accessible name of one person's row in the busy times timeline
-                return t('teamhub', '{name}: no busy times in this period', { name })
+                ? t('teamhub', '{name}: no busy times in this period', { name })
+                // TRANSLATORS: accessible name of one person's row in the busy times timeline; {times} is a list of times
+                : t('teamhub', '{name}: {times}', { name, times: bars.map(b => this.barTitle(b)).join('; ') })
+            const off = this.offHoursFor(person)
+            if (off.length === 0) {
+                return label
             }
-            // TRANSLATORS: accessible name of one person's row in the busy times timeline; {times} is a list of times
-            return t('teamhub', '{name}: {times}', { name, times: bars.map(b => this.barTitle(b)).join('; ') })
+            // TRANSLATORS: accessible name of one person's row in the busy times timeline; {label} is the name with the busy times, {times} is a list of times
+            return t('teamhub', '{label}. Outside working hours: {times}', {
+                label,
+                times: off.map(o => this.barWhen(o)).join('; '),
+            })
         },
     },
 }
@@ -566,6 +640,7 @@ export default {
 
 .th-busy__people-field :deep(.v-select.select) {
     inline-size: 100%;
+    min-inline-size: 0;
     margin-block-end: 0;
 }
 
@@ -637,12 +712,15 @@ export default {
     white-space: nowrap;
 }
 
+/* Free time is the page's own colour. Grey means one thing here: outside
+   working hours (v4.22.57). */
 .th-busy__track {
     position: relative;
     display: block;
     height: var(--th-space-xl);
+    border: 1px solid var(--color-border-dark);
     border-radius: var(--border-radius-small);
-    background: var(--color-background-dark);
+    background: var(--color-main-background);
     overflow: hidden;
 }
 
@@ -650,15 +728,14 @@ export default {
     position: absolute;
     inset-block: 0;
     width: 1px;
-    background: var(--color-main-background);
-    opacity: 0.6;
+    background: var(--color-border);
 }
 
 .th-busy__day-line {
     position: absolute;
     inset-block: 0;
     width: 2px;
-    background: var(--color-main-background);
+    background: var(--color-border-maxcontrast);
 }
 
 /* A plain bar with the small radius: no pill (Justin, 2026-11-16). It sits
@@ -683,6 +760,22 @@ export default {
 .th-busy__swatch--tentative {
     background: var(--color-primary-element-light);
     border-style: dashed;
+}
+
+/* Outside working hours: plain grey behind the bars, at full height, so the
+   appointments stay in front. A hatch drew more attention than they did. */
+.th-busy__off,
+.th-busy__swatch--off {
+    background: color-mix(in srgb, var(--color-text-maxcontrast) 25%, var(--color-background-dark));
+}
+
+.th-busy__off {
+    position: absolute;
+    inset-block: 0;
+}
+
+.th-busy__swatch--off {
+    border-color: transparent;
 }
 
 .th-busy__now {

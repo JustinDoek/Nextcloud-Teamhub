@@ -7,11 +7,15 @@ use OCA\TeamHub\AppInfo\Application;
 use OCA\TeamHub\Db\TeamAppResourceMapper;
 use OCA\TeamHub\Exception\AccessDeniedException;
 use OCA\TeamHub\Exception\LicenseGateException;
+use OCA\TeamHub\Federation\RemoteTeamResourceService;
+use OCA\TeamHub\Teams\TablesTeamResourceProvider;
+use OCP\IL10N;
 use OCP\IURLGenerator;
 use OCP\IUserSession;
 use OCP\Teams\ITeamManager;
 use OCP\Teams\ITeamResourceProvider;
 use OCP\Teams\TeamResource;
+use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -128,6 +132,9 @@ class SharedTeamResourceService {
         private SharedResourceProviderSettings $providerSettings,
         // v4.21.1 — the card is licensed (Justin, 2026-11-26).
         private ?LicenseService $licenseService = null,
+        // v4.22.22 - a team owned on another server: this person's copies.
+        // Through the container, as CalendarService reaches it.
+        private ?ContainerInterface $container = null,
     ) {}
 
     /**
@@ -148,7 +155,12 @@ class SharedTeamResourceService {
             return ['available' => false, 'providers' => [], 'failed' => []];
         }
 
-        if (!$this->isMember($teamId, $uid)) {
+        // v4.22.22 - a team owned on another server that this person is in
+        // (RemoteTeamResourceService::ownerFor() is that membership check).
+        $remote = $this->remoteResources();
+        $remoteOwner = $remote?->ownerFor($teamId, $uid);
+
+        if ($remoteOwner === null && !$this->isMember($teamId, $uid)) {
             throw new AccessDeniedException('You are not a member of this team');
         }
         // v4.21.1 — licensed. After membership, so a non-member learns
@@ -204,9 +216,72 @@ class SharedTeamResourceService {
             }
         }
 
+        if ($remoteOwner !== null) {
+            $groups = $this->withRemoteTables($groups, (array)($remote->resourcesFor($teamId, $uid)['tables'] ?? []));
+        }
+
         usort($groups, static fn (array $a, array $b): int => strnatcasecmp($a['name'], $b['name']));
 
         return ['available' => true, 'providers' => $groups, 'failed' => $failed];
+    }
+
+    private function remoteResources(): ?RemoteTeamResourceService {
+        if ($this->container === null) {
+            return null;
+        }
+        try {
+            return $this->container->get(RemoteTeamResourceService::class);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * v4.22.22 - the tables the owning server shared with this person for the
+     * team, as their copies here, in Tables' row of the card. They open in
+     * Tables on this server, which reads them from the owner.
+     *
+     * @param list<array> $groups
+     * @param list<array{table_id?: int, name?: string, emoji?: string}> $copies
+     * @return list<array>
+     */
+    private function withRemoteTables(array $groups, array $copies): array {
+        $rows = [];
+        try {
+            $base = $this->urlGenerator->linkToRouteAbsolute('tables.page.index');
+        } catch (\Throwable) {
+            return $groups;
+        }
+        foreach ($copies as $copy) {
+            $id    = (int)($copy['table_id'] ?? 0);
+            $label = trim((string)($copy['name'] ?? ''));
+            $url   = $this->safeUrl($base . '#/table/' . $id);
+            if ($id <= 0 || $label === '' || $url === null) {
+                continue;
+            }
+            $rows[] = [
+                'id'    => (string)$id,
+                'label' => $label,
+                'url'   => $url,
+                'icon'  => $this->icon((string)($copy['emoji'] ?? ''), TablesTeamResourceProvider::ICON_SVG, null),
+            ];
+        }
+        if ($rows === []) {
+            return $groups;
+        }
+        foreach ($groups as $i => $group) {
+            if (($group['id'] ?? '') === TablesTeamResourceProvider::ID || ($group['id'] ?? '') === 'tables') {
+                $groups[$i]['resources'] = array_slice(array_merge($group['resources'], $rows), 0, self::MAX_PER_PROVIDER);
+                return $groups;
+            }
+        }
+        $groups[] = [
+            'id'        => TablesTeamResourceProvider::ID,
+            'name'      => $this->container?->get(IL10N::class)->t('Tables') ?? 'Tables',
+            'icon'      => $this->icon(null, TablesTeamResourceProvider::ICON_SVG, null),
+            'resources' => array_slice($rows, 0, self::MAX_PER_PROVIDER),
+        ];
+        return $groups;
     }
 
     /**
@@ -275,11 +350,6 @@ class SharedTeamResourceService {
             }
             $resourceId = $resource->getId();
             $key = $this->registryKeyFor($provider, $providerId, $resourceId);
-            error_log('[TeamHub][SharedTeamResourceService] resource: ' . json_encode([
-                'provider' => $providerId, 'resourceId' => $resourceId,
-                'registryKey' => $key === null ? null : str_replace("\0", ':', $key),
-                'leftOut' => $key !== null && isset($leftOut[$key]),
-            ]));
             if ($key !== null && isset($leftOut[$key])) {
                 continue;
             }

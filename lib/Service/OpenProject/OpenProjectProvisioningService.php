@@ -42,9 +42,10 @@ use Psr\Log\LoggerInterface;
  * forums, queries, boards, overview, phases, storages, storageProjectFolders,
  * fileLinks, workPackageShares) plus `sendNotifications`.
  *
- * There is **no PATCH** through the official app's `request()` (it knows GET,
- * POST, PUT and DELETE), so a membership's roles cannot be changed from
- * here: TeamHub adds and removes memberships and reports role drift.
+ * A membership's roles are not changed from here: TeamHub adds and removes
+ * memberships and reports role drift. (Originally because the official
+ * app's `request()` had no PATCH; that route left in v4.22.39 and the rule
+ * stays, since OpenProject is authoritative for its own roles, §2.123.)
  */
 class OpenProjectProvisioningService {
 

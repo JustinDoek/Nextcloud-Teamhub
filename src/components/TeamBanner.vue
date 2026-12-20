@@ -232,7 +232,10 @@ export default {
 
 /* Top corner on the full banner, where nothing else sits (the description
    card holds the bottom one); vertically centred in the strip. */
-.th-banner__toggle {
+/* Both classes: NcButton's own `position: relative` weighs the same as one
+   scoped class and loads later. With one, the button left the banner and sat
+   under the navigation (v4.22.52). */
+.th-banner .th-banner__toggle {
     position: absolute;
     inset-block-start: var(--th-space-sm);
     inset-inline-end: var(--th-space-sm);

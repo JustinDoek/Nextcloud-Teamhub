@@ -6,7 +6,9 @@ namespace OCA\TeamHub\Service;
 use OCA\TeamHub\AppInfo\Application;
 use OCP\App\IAppManager;
 use OCP\IConfig;
+use OCA\TeamHub\Federation\RemoteTeamResourceService;
 use OCP\IL10N;
+use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -27,6 +29,10 @@ use Psr\Log\LoggerInterface;
  *    which is the team's diary and so everybody's (Justin's choice). Declined
  *    is left out.
  *
+ * v4.22.22: the team calendars of teams another server owns too, as the
+ * person's own copies here (the federated calendars CalDAV added when the
+ * owner shared them, `RemoteTeamResourceService`), under the same rule.
+ *
  * An invitation to a team meeting is delivered into the invitee's default
  * calendar too, under the same UID. The same occurrence appears once, as the
  * team's: it then carries the team's name, which is the more useful label.
@@ -42,6 +48,9 @@ class MyWorkAgendaService {
     /** Events returned in all. */
     private const MAX_EVENTS = 300;
 
+    /** CalDAV's numbering for federated calendars (`calendarobjects.calendartype`). */
+    private const CALENDAR_TYPE_FEDERATED = 2;
+
     /** Talk call links are `…/call/{token}`. */
     private const TALK_URL_MARKER = '/call/';
 
@@ -55,6 +64,9 @@ class MyWorkAgendaService {
         private IConfig $config,
         private IL10N $l,
         private LoggerInterface $logger,
+        // v4.22.22 - teams another server owns; through the container, as
+        // CalendarService reaches the same service.
+        private ?ContainerInterface $container = null,
     ) {
     }
 
@@ -87,6 +99,25 @@ class MyWorkAgendaService {
                     'source'   => 'team',
                     'teamId'   => (string)$calendar['teamId'],
                     'teamName' => $teams[(string)$calendar['teamId']] ?? '',
+                ]);
+            }
+        }
+
+        // v4.22.22 - the team calendars of teams another server owns.
+        foreach ($this->remoteTeamCalendars($uid) as $calendar) {
+            foreach ($this->read((int)$calendar['id'], $from, $to, self::CALENDAR_TYPE_FEDERATED) as $event) {
+                $relation = CalendarEventReader::viewerRelation($event, $self);
+                if ($relation === null) {
+                    continue;
+                }
+                $key = $this->dedupKey($event);
+                if (isset($byKey[$key])) {
+                    continue;
+                }
+                $byKey[$key] = $this->shape($event, $calendar, $uid, $relation, [
+                    'source'   => 'team',
+                    'teamId'   => (string)$calendar['teamId'],
+                    'teamName' => (string)$calendar['teamName'],
                 ]);
             }
         }
@@ -180,12 +211,61 @@ class MyWorkAgendaService {
         ];
     }
 
+    /**
+     * v4.22.22 - this person's copies of the team calendars of teams another
+     * server owns, in the locator's shape plus the team's name. The copy is
+     * the person's own calendar here (`calendars/{uid}/{uri}`), so it is
+     * opened as theirs.
+     *
+     * @return list<array{id:int,teamId:string,teamName:string,name:string,owner:string,slug:string}>
+     */
+    private function remoteTeamCalendars(string $uid): array {
+        if ($this->container === null) {
+            return [];
+        }
+        try {
+            $teams     = $this->teamService->getRemoteTeamNames();
+            $resources = $teams === [] ? null : $this->container->get(RemoteTeamResourceService::class);
+        } catch (\Throwable $e) {
+            $this->logger->warning('[TeamHub][MyWorkAgenda] Teams from other servers could not be listed', [
+                'error' => $e->getMessage(), 'app' => Application::APP_ID,
+            ]);
+            return [];
+        }
+        $out = [];
+        foreach ($teams as $teamId => $teamName) {
+            try {
+                $copies = (array)($resources->resourcesFor((string)$teamId, $uid)['calendar'] ?? []);
+            } catch (\Throwable $e) {
+                $this->logger->info('[TeamHub][MyWorkAgenda] A team calendar from another server could not be found', [
+                    'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
+                ]);
+                continue;
+            }
+            foreach ($copies as $copy) {
+                $id = is_array($copy) ? (int)($copy['id'] ?? 0) : 0;
+                if ($id <= 0 || empty($copy['federated'])) {
+                    continue;
+                }
+                $out[] = [
+                    'id'       => $id,
+                    'teamId'   => (string)$teamId,
+                    'teamName' => (string)$teamName,
+                    'name'     => (string)($copy['name'] ?? ''),
+                    'owner'    => $uid,
+                    'slug'     => (string)($copy['uri'] ?? ''),
+                ];
+            }
+        }
+        return $out;
+    }
+
     /** @return array<int,array<string,mixed>> */
-    private function read(int $calendarId, int $from, int $to): array {
+    private function read(int $calendarId, int $from, int $to, int $calendarType = 0): array {
         try {
             // The reader's window is inclusive at both ends; ours ends just
             // before $to, so an event starting at the next midnight stays out.
-            return $this->reader->eventsInWindow($calendarId, $from, $to - 1, self::PER_CALENDAR);
+            return $this->reader->eventsInWindow($calendarId, $from, $to - 1, self::PER_CALENDAR, 0, $calendarType);
         } catch (\Throwable $e) {
             // One unreadable calendar must not cost the others.
             $this->logger->warning('[TeamHub][MyWorkAgenda] Calendar read failed', [

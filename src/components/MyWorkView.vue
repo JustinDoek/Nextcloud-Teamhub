@@ -403,6 +403,7 @@
 						:item="item"
 						:provider-names="providerNames"
 						:compact="compact"
+						:overdue-section="isOverdueBand(group.key)"
 						:busy="busyItemId === item.id"
 						@open="openItem"
 						@open-team="openTeam"
@@ -1177,6 +1178,11 @@ export default {
 				return
 			}
 			this.applyFilterPatch({ providerId })
+		},
+
+		/** v4.22.38 — the row shortens its deadline under this heading. */
+		isOverdueBand(key) {
+			return key === TODO_BAND.OVERDUE
 		},
 
 		groupTone(key) {
@@ -1999,18 +2005,16 @@ export default {
 	overflow: hidden;
 }
 
+/* v4.22.37 — a flex title bar at every width. It was a five-column grid
+   shared with the rows so the Team / Reason / Deadline captions lined up;
+   the captions went in 4.10.17 and the row columns in 4.22.36, and the grid
+   left the title only the first column, so "Action required" wrapped on a
+   tablet with most of the bar empty. */
 .mywork__group-head {
-	display: grid;
-	/* Identical to MyWorkItemRow's grid, from the same variables. */
-	grid-template-columns:
-		minmax(0, 1fr)
-		var(--th-mywork-col-team)
-		var(--th-mywork-col-reason)
-		var(--th-mywork-col-due)
-		var(--th-mywork-col-actions);
+	display: flex;
 	align-items: center;
-	gap: 12px;
-	padding: 8px 16px;
+	gap: var(--th-space-sm);
+	padding: var(--th-space-sm) var(--th-space-lg);
 	/* v4.5.39 — the same header treatment every team widget uses
 	   (.teamhub-widget-header): the card's own background, separated from its
 	   body by a hairline rather than by a grey fill. It was
@@ -2027,20 +2031,12 @@ export default {
 
 .mywork__group-icon { flex: 0 0 auto; }
 
-/* The icon sits outside the grid flow, so pull the title back over it. */
-.mywork__group-head > .mywork__group-icon {
-	grid-column: 1;
-	grid-row: 1;
-	justify-self: start;
-}
-
 /* v4.5.27 — matches .teamhub-widget-title on the team page: 18px, 600,
    primary. The section header of a My Work group and the header of a team
    widget do the same job, and they now look like it. */
 .mywork__group-title {
-	grid-column: 1;
-	grid-row: 1;
-	margin: 0 0 0 28px;
+	flex: 1 1 auto;
+	margin: 0;
 	display: flex;
 	align-items: center;
 	gap: 8px;
@@ -2076,9 +2072,7 @@ export default {
    to 44px and per spec min-* beats an unqualified width/height
    (SKILLS.md § UI shapes). */
 .mywork__group-toggle {
-	grid-column: 5;
-	grid-row: 1;
-	justify-self: end;
+	margin-inline-start: auto;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
@@ -2194,18 +2188,6 @@ export default {
 		overflow: hidden;
 	}
 
-	/* The section header stops being a column ruler and becomes a title
-	   bar; the rows below stack, so captions would label nothing. */
-	.mywork__group-head { display: flex; align-items: center; gap: 10px; }
 	.mywork__columns { display: none; }
-
-	/* No grid to place it in, so the flex row pushes it right instead
-	   (v4.5.39). The title takes the slack. */
-	.mywork__group-title { flex: 1 1 auto; }
-	.mywork__group-toggle { margin-inline-start: auto; }
-
-	/* The 28px indent existed to clear the icon inside a shared grid cell.
-	   In flex the icon is a real sibling, so the indent would double it. */
-	.mywork__group-title { margin-inline-start: 0; }
 }
 </style>

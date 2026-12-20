@@ -32,6 +32,7 @@
  */
 
 import { translate as t } from '@nextcloud/l10n'
+import { unavailableReason } from './remoteApps.js'
 import { computeActiveWidgetIds } from './activeWidgets.js'
 import { layoutWidgetLabels } from './layoutWidgetCatalog.js'
 
@@ -217,6 +218,18 @@ export function buildAllTabDescriptors(ctx) {
         icon:  tab.icon || 'Puzzle',
         appId: tab.app_id || null,
     }))
+    // v4.22.16 (DESIGN §2.325) - a team another server owns: only the tabs
+    // its owner serves through the proxy. Roster, Timeline (a page of its
+    // own on this server), Services, Collectives and the integration tabs
+    // stay away; the app tabs have no resources here and hide themselves.
+    if (ctx.currentTeamIsRemote) {
+        const allowed = new Set(['talk', 'files', 'calendar', 'deck', 'presence', 'decisions', 'budget', 'time'])
+        for (let i = tabs.length - 1; i >= 0; i--) {
+            if (tabs[i].kind !== TAB_KIND.BUILTIN || !allowed.has(tabs[i].key)) {
+                tabs.splice(i, 1)
+            }
+        }
+    }
     ;(ctx.webLinks || []).forEach(link => tabs.push({
         kind:         TAB_KIND.LINK,
         key:          'link-' + link.id,
@@ -275,6 +288,9 @@ export function orderTabDescriptors(all, savedOrder) {
  */
 export function isBuiltinTabRenderable(key, resources) {
     const r = resources || {}
+    // v4.22.49 - shared from another server and off here: the tab stays to say
+    // why (DESIGN §2.334).
+    if (unavailableReason(r, key)) return true
     switch (key) {
     case 'talk':     return !!(r.talk && r.talk.token)
     case 'files':    return !!(r.files && r.files.path)

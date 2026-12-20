@@ -188,7 +188,7 @@ class OpenProjectWorkProvider implements IWorkProvider {
 
     /**
      * The cheap check, deliberately — the same one the layout bundle makes:
-     * the official app is enabled and has a host. Whether the *viewer* is
+     * TeamHub's OpenProject connection is configured. Whether the *viewer* is
      * connected is decided per fetch, because that is per user and this
      * answer is shown on the admin status page.
      */
@@ -235,14 +235,8 @@ class OpenProjectWorkProvider implements IWorkProvider {
      */
     public function getDiagnostics(): array {
         $rows = [
-            // v4.9.16 — the module's state is its own row; the app row reads
-            // the app's own state, not the module's.
+            // v4.9.16 — the module's state is its own row.
             ['label' => 'TeamHub module', 'value' => $this->client->isModuleAvailable() ? 'licensed, enabled' : 'unlicensed or disabled'],
-            // v4.13.4 — which of the two routes answers, and what that
-            // route can do. An administrator reading "integration_app" here
-            // has the explanation for a missing edit action in one line.
-            ['label' => 'Transport', 'value' => $this->client->transportId()
-                . ($this->client->supportsMethod('PATCH') ? ' (reads and writes)' : ' (reads only — no PATCH)')],
             ['label' => 'Host', 'value' => $this->client->getHost() !== '' ? 'configured' : 'not configured'],
             ['label' => 'Auth method', 'value' => $this->client->getAuthMethod()],
             ['label' => 'Reads per project', 'value' => 'assigned+dated, assigned+recent, authored+unassigned, assigned+completed, milestones (+ types, statuses, priorities cached 15 min)'],

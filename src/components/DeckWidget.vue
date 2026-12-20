@@ -1,5 +1,7 @@
 <template>
-    <div class="th-widget">
+    <!-- v4.22.49 - on another server, and not switched on here. -->
+    <RemoteAppNotice v-if="resources.unavailable?.deck" app="deck" :reason="resources.unavailable.deck" compact />
+    <div v-else class="th-widget">
 
         <!-- Unassigned nudge — shown per board whenever unassigned > 0.
              Appears whether or not there are upcoming tasks. -->
@@ -186,6 +188,7 @@ import axios from '@nextcloud/axios'
 import { NcAvatar, NcButton, NcChip } from '@nextcloud/vue'
 import { isPlainClick } from '../lib/internalLinks.js'
 import { classifyError, mergeItems } from '../lib/openProject.js'
+import RemoteAppNotice from './RemoteAppNotice.vue'
 import CardTextIcon from 'vue-material-design-icons/CardText.vue'
 import CheckboxMarkedOutlineIcon from 'vue-material-design-icons/CheckboxMarkedOutline.vue'
 import ClipboardCheckOutlineIcon from 'vue-material-design-icons/ClipboardCheckOutline.vue'
@@ -228,6 +231,7 @@ export default {
     name: 'DeckWidget',
 
     components: {
+        RemoteAppNotice,
          NcChip, NcAvatar,
         NcButton,
         CardTextIcon,

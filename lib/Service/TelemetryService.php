@@ -103,11 +103,23 @@ class TelemetryService {
      * is enough for this decision: we only need to know if a JWT is
      * installed and not too-far past its exp; signature verification is
      * LicenseService's job and doesn't affect "should we send stats".
+     *
+     * v4.22.40 — **a key sold through Nextcloud GmbH switches telemetry off
+     * for as long as it is installed, expired or not** (DESIGN §2.332): the
+     * contract is with Nextcloud, which never counts users during it.
+     * That one check does verify the signature and the instance binding
+     * (LicenseService::hasPartnerContractKey(), static, so no cycle), because
+     * it outlives the key's dates and an unsigned key must not buy it.
      */
     public function isEnabled(): bool {
         $rawJwt = $this->config->getAppValue(Application::APP_ID, 'license_jwt', '');
         if ($rawJwt === '') {
             return true;   // no license at all — free tier, keep telemetry on
+        }
+        if (LicenseService::hasPartnerContractKey(
+            $rawJwt, (string)$this->config->getSystemValue('instanceid', ''),
+        )) {
+            return false;
         }
         try {
             $peeked = \OCA\TeamHub\Util\Jwt::peek($rawJwt);

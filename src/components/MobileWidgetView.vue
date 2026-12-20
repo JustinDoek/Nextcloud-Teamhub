@@ -547,7 +547,7 @@ export default {
                 })
             }
 
-            if (this.resources.files) {
+            if (this.resources.files || this.resources.unavailable?.files) {
                 list.push({
                     key: 'widget-files-center',
                     title: t('teamhub', 'File center'),
@@ -624,7 +624,7 @@ export default {
             }
 
             // v4.20.2 — same gate as TeamWidgetGrid (src/lib/activeWidgets.js).
-            if (this.resources.talk?.token) {
+            if (this.resources.talk?.token || this.resources.unavailable?.talk) {
                 list.push({
                     key: 'widget-talk',
                     // TRANSLATORS: mobile navigation label for the widget that shows the team's Talk threads, polls and calls
@@ -770,6 +770,11 @@ export default {
                     }]
 
                 case 'widget-calendar':
+                    // v4.22.19 — a team another server owns: these write to the
+                    // owner's calendar; the person's copy is edited in Calendar.
+                    if (this.resources?.remote) {
+                        return []
+                    }
                     return [
                         {
                             key: 'add-event',
@@ -799,7 +804,7 @@ export default {
 
                 case 'widget-deck': {
                     const actions = []
-                    if (this.resources.deck) {
+                    if (this.resources.deck && !this.resources.remote) {
                         actions.push({
                             key: 'add-deck-task',
                             label: t('teamhub', 'Create Deck task'),

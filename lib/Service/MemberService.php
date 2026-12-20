@@ -578,7 +578,9 @@ class MemberService {
 
     /**
      * Ask Circles to remove a member, so the event reaches their instance
-     * (v4.14.16).
+     * (v4.14.16). Since v4.22.10 every member removal goes through here, a
+     * local one too (DESIGN §2.321): Circles' `MemberRemove` deletes the row,
+     * rebuilds the membership cache and raises its events.
      *
      * The same idiom `inviteMembers()` uses for the other direction: Circles'
      * own service, with the acting user set as the initiator immediately
@@ -596,7 +598,7 @@ class MemberService {
             $federatedUserService->setLocalCurrentUser($caller);
             $circleMemberService->removeMember($memberId);
         } catch (\Throwable $e) {
-            $this->logger->error('[TeamHub][MemberService] Circles refused to remove a member on another server', [
+            $this->logger->error('[TeamHub][MemberService] Circles refused to remove a member', [
                 'exception' => $e, 'app' => Application::APP_ID,
             ]);
             throw new \Exception('Nextcloud Teams could not remove this member: ' . $e->getMessage());
@@ -612,11 +614,43 @@ class MemberService {
             $federatedUserService->setLocalCurrentUser($caller);
             $circleMemberService->memberLevel($memberId, $level);
         } catch (\Throwable $e) {
-            $this->logger->error('[TeamHub][MemberService] Circles refused to change the level of a member on another server', [
+            $this->logger->error('[TeamHub][MemberService] Circles refused to change the level of a member', [
                 'level' => $level, 'exception' => $e, 'app' => Application::APP_ID,
             ]);
             throw new \Exception('Nextcloud Teams could not change the role of this member: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * The user's own direct row in a team (`user_type = 1`), or null
+     * (v4.22.10). Read only: what Circles needs to act on the row is its
+     * `member_id`, which nothing else in this class hands back.
+     *
+     * @return array{memberId: string, level: int, status: string}|null
+     */
+    private function directMemberRow(\OCP\IDBConnection $db, string $teamId, string $userId, ?string $status = null): ?array {
+        $qb = $db->getQueryBuilder();
+        $qb->select('member_id', 'level', 'status')
+            ->from('circles_member')
+            ->where($qb->expr()->eq('circle_id', $qb->createNamedParameter($teamId)))
+            ->andWhere($qb->expr()->eq('user_id', $qb->createNamedParameter($userId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'instance'))
+            ->andWhere($qb->expr()->eq('user_type', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->setMaxResults(1);
+        if ($status !== null) {
+            $qb->andWhere($qb->expr()->eq('status', $qb->createNamedParameter($status)));
+        }
+        $res = $qb->executeQuery();
+        $row = $res->fetch();
+        $res->closeCursor();
+        if (!$row) {
+            return null;
+        }
+        return [
+            'memberId' => (string)$row['member_id'],
+            'level'    => (int)$row['level'],
+            'status'   => (string)$row['status'],
+        ];
     }
 
     /**
@@ -1117,6 +1151,23 @@ class MemberService {
         }
         unset($row);
 
+        // v4.22.18 (DESIGN §2.326) - asked by a member on another server
+        // through the federation gateway: their server is another
+        // organisation's. Nextcloud's online status never goes there, and a
+        // person's email and phone only when they switched it on in their
+        // personal settings (off by default).
+        if ($this->userSession->getUser() instanceof \OCA\TeamHub\Federation\RemoteMemberUser) {
+            $sharing = $this->container->get(\OCA\TeamHub\Federation\FederatedSharingPreferences::class);
+            foreach ($list as &$row) {
+                $row['ncStatus'] = null;
+                if (!$sharing->sharesContact((string)($row['userId'] ?? ''))) {
+                    $row['email'] = null;
+                    $row['phone'] = null;
+                }
+            }
+            unset($row);
+        }
+
         return $list;
     }
 
@@ -1471,12 +1522,31 @@ class MemberService {
      * Owner (9) cannot be demoted through this endpoint.
      * The caller cannot change their own level.
      *
-     * Uses direct DB writes — no Circles session overhead for permission checks.
+     * The level goes through Circles (v4.22.10, DESIGN §2.321).
      *
      * @throws \Exception on invalid state or insufficient permissions
      */
     public function updateMemberLevel(string $teamId, string $userId, int $newLevel): array {
+        $this->changeMemberLevel($teamId, $userId, $newLevel);
+        return $this->getTeamMembers($teamId);
+    }
 
+    /**
+     * {@see updateMemberLevel()} without the member list it answers with
+     * (v4.22.25). The create wizard sets several roles in a row and reads
+     * none of the lists in between; the checks and the Circles call are the
+     * same ones, so the wizard no longer needs the Maintenance tab's direct
+     * write (`MaintenanceService::adminSetMemberLevel()`).
+     *
+     * `$confirmInvitation` is the wizard's: the person was invited seconds ago
+     * by the owner naming their role, and that names the answer, as the
+     * Maintenance write did (walked 2026-12-14: without it a moderator who had
+     * not accepted stayed 'Invited' at level 0). Manage team leaves it off,
+     * so an invitation there is still the invitee's to accept.
+     *
+     * @throws \Exception on invalid state or insufficient permissions
+     */
+    public function changeMemberLevel(string $teamId, string $userId, int $newLevel, bool $confirmInvitation = false): void {
         $this->assertTeamNotPendingDeletion($teamId);
 
         $caller = $this->userSession->getUser();
@@ -1501,12 +1571,16 @@ class MemberService {
         // adminship could not administer; for the target it meant an inherited
         // member could not be promoted at all, because there was no row to find.
         $callerLevel = $this->getEffectiveMemberLevel($db, $teamId, $caller->getUID());
+        // v4.22.11 — AccessDeniedException, so the controller answers 403. A
+        // plain \Exception here answered 400 (found in the 4.22.10 walk:
+        // a regular member asking for a role change got 400).
         if ($callerLevel < 8) {
-            throw new \Exception('Insufficient permissions. Admin or owner role required.');
+            throw new AccessDeniedException('Insufficient permissions. Admin or owner role required.');
         }
 
         $targetLevel = $this->getEffectiveMemberLevel($db, $teamId, $userId);
-        if ($targetLevel === 0) {
+        if ($targetLevel === 0
+            && !($confirmInvitation && $this->directMemberRow($db, $teamId, $userId, 'Invited') !== null)) {
             throw new \Exception('Member not found in this team');
         }
         if ($targetLevel >= 9) {
@@ -1515,7 +1589,7 @@ class MemberService {
 
         // Only the owner can promote to admin
         if ($newLevel >= 8 && $callerLevel < 9) {
-            throw new \Exception('Only the team owner can promote members to Admin');
+            throw new AccessDeniedException('Only the team owner can promote members to Admin');
         }
 
         // v4.14.16 — somebody whose account lives on another server takes the
@@ -1546,7 +1620,7 @@ class MemberService {
                 'teamId' => $teamId, 'instance' => $remote['instance'],
                 'level'  => $newLevel, 'app' => Application::APP_ID,
             ]);
-            return $this->getTeamMembers($teamId);
+            return;
         }
 
         // A level lives on a direct circles_member row. Somebody who is only an
@@ -1560,31 +1634,127 @@ class MemberService {
             $this->createDirectMemberRow($db, $teamId, $userId, $caller);
         }
 
-        // Write the new level directly to circles_member
-        //
-        // v4.14.16 — `user_type = 1` is new and not cosmetic: without it this
-        // statement matches every row with that user_id, which on a federated
-        // team is the local path *and* a type-4 row that must only ever be
-        // changed through Circles. The branch above means we cannot arrive
-        // here holding a federated member, and the filter means we cannot
-        // touch one by accident either.
-        $qb = $db->getQueryBuilder();
-        $qb->update('circles_member')
-            ->set('level', $qb->createNamedParameter($newLevel, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-            ->where($qb->expr()->eq('circle_id', $qb->createNamedParameter($teamId)))
-            ->andWhere($qb->expr()->eq('user_id', $qb->createNamedParameter($userId)))
-            ->andWhere($qb->expr()->eq('user_type', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-            ->andWhere($qb->expr()->eq('status', $qb->createNamedParameter('Member')))
-            ->executeStatement();
+        // v4.22.10 — the level goes through Circles' `MemberLevel`, as it
+        // already did for a member on another server (DESIGN §2.321). Walked
+        // on claudius 2026-12-12: Circles sets a level on a TeamHub team, so
+        // the direct UPDATE that used to stand here had no reason left.
+        // Circles refuses to set the level a member already has, which is
+        // no change, so that case does not ask. A refusal is the answer;
+        // nothing is written locally.
+        $direct = $this->directMemberRow($db, $teamId, $userId, 'Member');
+        if ($direct === null) {
+            throw new \Exception('Member not found in this team');
+        }
+        if ($direct['level'] !== $newLevel) {
+            $this->circlesSetMemberLevel($direct['memberId'], $newLevel, $caller);
+        }
 
         // A new direct row changes the effective membership, so the team's
         // resources need to hear about it like any other membership change.
         if (!$hasDirectRow) {
             $this->resourceMembership->reconcileTeamMembership($teamId, 'member_promoted_from_inherited');
         }
+    }
 
-        // Return refreshed member list
-        return $this->getTeamMembers($teamId);
+    /**
+     * Hand a team to another member, as its owner, through Circles
+     * (v4.22.25, DESIGN §2.328).
+     *
+     * The membership half of an owner's hand-over: Manage team's *Transfer
+     * ownership* and the create wizard's appointed owner. The rest (calendars,
+     * Deck boards, conversations, the notification, the audit row) stays in
+     * `MaintenanceService::handOverAsOwner()`, which calls this first.
+     *
+     * Until 4.22.23 both went through `MaintenanceService::assignOwner()`, the
+     * Maintenance tab's repair, which wrote `circles_member` itself (demote,
+     * update or insert) and then reset the team's config to CFG_APP alone, so
+     * a hand-over dropped the team's privacy and join settings. Circles has
+     * the call: `MemberLevel` to LEVEL_OWNER, which only the owner may ask
+     * for, makes the target owner and the old owner admin in one transaction
+     * (`MemberRequest::promoteToOwner()`, read on Circles 35), rebuilds both
+     * memberships and raises its events. It leaves the config alone.
+     *
+     * Steps, as the calling owner:
+     *  1. The target needs a confirmed direct row. Someone who reaches the
+     *     team only through a group, or who has not accepted an invitation,
+     *     gets one the way {@see changeMemberLevel()} gives it
+     *     ({@see createDirectMemberRow()}, whose confirm is one of the two
+     *     direct writes §2.321 kept). The appointed owner becomes a full
+     *     member whether or not they accepted (Justin, 2026-09-01).
+     *  2. Circles makes them owner.
+     *  3. The old owner, now admin, either leaves through Circles'
+     *     `circleLeave()` or sets their own level to member (v4.13.56: the
+     *     person handing a team over gives it up).
+     *
+     * Step 3 does not undo step 2 when Circles refuses it: the team has a new
+     * owner, which is what was asked. The answer says what became of the old
+     * owner and why, and the caller shows it.
+     *
+     * @return array{previousOwner: string, previousOwnerStatus: string, error?: string}
+     *         status `left`, `member`, or `admin` when step 3 was refused
+     * @throws AccessDeniedException when the caller is not the owner
+     * @throws \Exception when Circles refuses steps 1 or 2; nothing changed then
+     */
+    public function handOverOwnership(string $teamId, string $newOwnerUid, bool $previousOwnerLeaves): array {
+        $caller = $this->userSession->getUser();
+        if (!$caller) {
+            throw new AccessDeniedException('User not authenticated');
+        }
+        $callerUid = $caller->getUID();
+        $db = $this->container->get(\OCP\IDBConnection::class);
+
+        // The routes check this already (`requireOwnerLevel()`, and the
+        // wizard's own level read); repeated here because this is the method
+        // that acts.
+        if ($this->getMemberLevelFromDb($db, $teamId, $callerUid) < 9) {
+            throw new AccessDeniedException('Only the team owner can hand the team over');
+        }
+        if ($newOwnerUid === '' || $newOwnerUid === $callerUid) {
+            throw new \InvalidArgumentException('Choose another member to hand the team to');
+        }
+        if ($this->userManager->get($newOwnerUid) === null) {
+            throw new \InvalidArgumentException('User not found');
+        }
+
+        // 1. A confirmed direct row to carry the level.
+        if ($this->directMemberRow($db, $teamId, $newOwnerUid, 'Member') === null) {
+            $this->createDirectMemberRow($db, $teamId, $newOwnerUid, $caller);
+        }
+        $target = $this->directMemberRow($db, $teamId, $newOwnerUid, 'Member');
+        if ($target === null) {
+            throw new \Exception('Member not found in this team');
+        }
+
+        // 2. Circles makes them owner and the caller admin.
+        $this->circlesSetMemberLevel($target['memberId'], 9, $caller);
+
+        // 3. The old owner steps down.
+        $result = ['previousOwner' => $callerUid, 'previousOwnerStatus' => 'admin'];
+        try {
+            if ($previousOwnerLeaves) {
+                $federatedUserService = $this->container->get(\OCA\Circles\Service\FederatedUserService::class);
+                $circleService        = $this->container->get(\OCA\Circles\Service\CircleService::class);
+                $federatedUserService->setLocalCurrentUser($caller);
+                $circleService->circleLeave($teamId);
+                $result['previousOwnerStatus'] = 'left';
+            } else {
+                $own = $this->directMemberRow($db, $teamId, $callerUid, 'Member');
+                if ($own !== null && $own['level'] !== 1) {
+                    $this->circlesSetMemberLevel($own['memberId'], 1, $caller);
+                }
+                $result['previousOwnerStatus'] = 'member';
+            }
+        } catch (\Throwable $e) {
+            $result['error'] = $e->getMessage();
+            $this->logger->warning('[TeamHub][MemberService] handOverOwnership: the team changed hands, the previous owner did not step down', [
+                'teamId' => $teamId, 'leave' => $previousOwnerLeaves,
+                'exception' => $e, 'app' => Application::APP_ID,
+            ]);
+        }
+
+        // No resource reconcile here: the caller runs it after Talk has
+        // changed hands ({@see MaintenanceService::handOverAsOwner()}).
+        return $result;
     }
 
     /**
@@ -1618,6 +1788,7 @@ class MemberService {
                 $qb->expr()->eq('m.circle_id', 'ms.single_id'),
                 $qb->expr()->eq('m.user_type', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)),
                 $qb->expr()->eq('m.user_id', $qb->createNamedParameter($userId)),
+                \OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'm.instance'),
             ))
             ->where($qb->expr()->eq('ms.circle_id', $qb->createNamedParameter($teamId)))
             ->executeQuery();
@@ -1679,12 +1850,20 @@ class MemberService {
         // person is already a member through their group, so there is nothing to
         // accept; the row exists only to carry a level. Confirm it, exactly as an
         // attached group is confirmed. The caller sets the real level next.
+        //
+        // v4.22.10 — one of the two direct member writes TeamHub keeps, with
+        // `confirmContainerRows()` (Justin, 2026-12-12; DESIGN §2.321). Circles
+        // has no call that confirms an invitation on somebody's behalf:
+        // `SingleMemberAdd` makes every new row on an invite-only team
+        // 'Invited', with no exception for an admin or a super session, and
+        // only the invitee's own `circleJoin()` accepts.
         $qb = $db->getQueryBuilder();
         $qb->update('circles_member')
             ->set('status', $qb->createNamedParameter('Member'))
             ->set('level',  $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
             ->where($qb->expr()->eq('circle_id', $qb->createNamedParameter($teamId)))
             ->andWhere($qb->expr()->eq('user_id', $qb->createNamedParameter($userId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'instance'))
             ->andWhere($qb->expr()->eq('user_type', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->andWhere($qb->expr()->eq('status', $qb->createNamedParameter('Invited')))
             ->executeStatement();
@@ -1710,11 +1889,35 @@ class MemberService {
         // that iterates getMembers() to find $userId hydrates every member
         // entity per call, which is materially more expensive than an
         // indexed lookup on (circle_id, user_id, status).
+
+        // v4.22.16 (DESIGN §2.325): a member from another server acting here
+        // through a signed federation request. Their uid is the full cloud id,
+        // so the local lookup below can never match them; their own row is
+        // the one carrying their server. Capped at Moderator, the highest
+        // level a member on another server can hold (§2.257).
+        $remote = $this->userSession->getUser();
+        if ($remote instanceof \OCA\TeamHub\Federation\RemoteMemberUser && $remote->getUID() === $userId) {
+            $rQb  = $db->getQueryBuilder();
+            $rRes = $rQb->select('level')
+                ->from('circles_member')
+                ->where($rQb->expr()->eq('circle_id', $rQb->createNamedParameter($teamId)))
+                ->andWhere($rQb->expr()->eq('user_id', $rQb->createNamedParameter($remote->remoteUserId())))
+                ->andWhere($rQb->expr()->eq('instance', $rQb->createNamedParameter($remote->instance())))
+                ->andWhere($rQb->expr()->eq('user_type', $rQb->createNamedParameter(\OCA\TeamHub\Constants\CirclesMemberType::TYPE_USER, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+                ->andWhere($rQb->expr()->eq('status', $rQb->createNamedParameter('Member')))
+                ->setMaxResults(1)
+                ->executeQuery();
+            $rRow = $rRes->fetch();
+            $rRes->closeCursor();
+            return $rRow ? min((int)$rRow['level'], 4) : 0;
+        }
+
         $qb = $db->getQueryBuilder();
         $result = $qb->select('level')
             ->from('circles_member')
             ->where($qb->expr()->eq('circle_id', $qb->createNamedParameter($teamId)))
             ->andWhere($qb->expr()->eq('user_id', $qb->createNamedParameter($userId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'instance'))
             ->andWhere($qb->expr()->eq('status', $qb->createNamedParameter('Member')))
             ->setMaxResults(1)
             ->executeQuery();
@@ -1758,6 +1961,7 @@ class MemberService {
                 ->from('circles_member')
                 ->where($qb->expr()->eq('circle_id', $qb->createNamedParameter($teamId)))
                 ->andWhere($qb->expr()->eq('user_id', $qb->createNamedParameter($userId)))
+                ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'instance'))
                 ->andWhere($qb->expr()->eq('user_type', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
                 ->andWhere($qb->expr()->eq('status', $qb->createNamedParameter('Member')))
                 ->setMaxResults(1)
@@ -1777,8 +1981,7 @@ class MemberService {
     /**
      * The team's display name from `circles_circle`, falling back to the id.
      *
-     * v4.13.18. The same read `sendJoinRequestNotification()` does inline; it
-     * is a helper now because the invitation notification needs it too, and a
+     * v4.13.18. A helper because the invitation notification needs it, and a
      * notification that says "invited you to join J3fC7wtl…" is not a
      * notification. Deliberately not `probeCircles()` — see
      * `TeamInvitationService::memberStatus()` for why that cannot answer for a
@@ -1817,6 +2020,7 @@ class MemberService {
                 ->from('circles_member')
                 ->where($qb->expr()->eq('circle_id', $qb->createNamedParameter($teamId)))
                 ->andWhere($qb->expr()->eq('user_id', $qb->createNamedParameter($userId)))
+                ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'instance'))
                 ->andWhere($qb->expr()->eq('user_type', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
                 ->setMaxResults(1)
                 ->executeQuery();
@@ -2041,9 +2245,13 @@ class MemberService {
             throw new \Exception('User not authenticated');
         }
 
-        // CircleService::circleLeave() throws CircleNotFoundException on circles with a
-        // non-zero config bitmask (same root cause as removeMember). Use a direct DB
-        // delete instead — safe because we verify membership and owner status first.
+        // v4.22.10 — through Circles' own `circleLeave()`, as the leaving user
+        // (DESIGN §2.321). The comment that stood here said it threw
+        // CircleNotFoundException on any team with config bits; walked on
+        // claudius 2026-12-12 it does not, on a TeamHub team with CFG_APP and
+        // federation. Circles deletes the row, rebuilds the membership cache
+        // and raises its events. The checks below stay: they give the
+        // sentences the frontend shows.
         try {
             $db  = $this->container->get(\OCP\IDBConnection::class);
             $uid = $user->getUID();
@@ -2067,33 +2275,20 @@ class MemberService {
                 throw new \Exception('Team owner cannot leave. Transfer ownership or delete the team first.');
             }
 
-            // Delete all rows for this user in this circle (covers Member + Requesting).
-            $delQb = $db->getQueryBuilder();
-            $delQb->delete('circles_member')
-                ->where($delQb->expr()->eq('circle_id', $delQb->createNamedParameter($teamId)))
-                ->andWhere($delQb->expr()->eq('user_id',   $delQb->createNamedParameter($uid)))
-                ->andWhere($delQb->expr()->eq('user_type', $delQb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->executeStatement();
-
-            // v4.4.8 — rebuild the circles_membership cache. A raw DELETE on
-            // circles_member does NOT touch it, and that cache is what
-            // TeamService::getUserTeams() and every share picker actually read.
-            // Skipping it left the departing user with a stale cache row: the
-            // team stayed in their sidebar with full access while their direct
-            // level dropped to 0 — which hides the Leave action, so they could
-            // not even retry. Same call, same reason, as removeMember() below.
-            $cacheRebuilt = true;
             try {
-                $membershipService = $this->container->get(\OCA\Circles\Service\MembershipService::class);
-                $membershipService->onUpdate($teamId);
+                $federatedUserService = $this->container->get(\OCA\Circles\Service\FederatedUserService::class);
+                $circleService        = $this->container->get(\OCA\Circles\Service\CircleService::class);
+                $federatedUserService->setLocalCurrentUser($user);
+                $circleService->circleLeave($teamId);
             } catch (\Throwable $e) {
-                $cacheRebuilt = false;
-                $this->logger->warning('[TeamHub][MemberService] leaveTeam: membership cache rebuild failed', [
-                    'teamId' => $teamId, 'uid' => $uid, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
+                $this->logger->error('[TeamHub][MemberService] leaveTeam: Circles refused the leave', [
+                    'teamId' => $teamId, 'exception' => $e, 'app' => Application::APP_ID,
                 ]);
+                throw new \Exception('Nextcloud Teams could not take you out of this team: ' . $e->getMessage());
             }
+            // Circles' `CircleLeave` rebuilds the membership cache itself.
 
-            $this->logger->info('[TeamHub][MemberService] leaveTeam: member removed via direct DB delete', [
+            $this->logger->info('[TeamHub][MemberService] leaveTeam: member left through Circles', [
                 'uid'    => $uid,
                 'teamId' => $teamId,
                 'app'    => Application::APP_ID,
@@ -2117,14 +2312,6 @@ class MemberService {
             // the (now-current) cache rather than assuming, so the caller can
             // tell the user the truth about a team they can still open.
             $stillMember = $this->isEffectiveMember($teamId, $uid, $db);
-
-            if ($stillMember && !$cacheRebuilt) {
-                // Distinguishable in the log from the legitimate group case:
-                // the user is stuck until an admin runs the membership repair.
-                $this->logger->error('[TeamHub][MemberService] leaveTeam: user still has access and the cache rebuild failed', [
-                    'teamId' => $teamId, 'uid' => $uid, 'app' => Application::APP_ID,
-                ]);
-            }
 
             // v4.8.7 (GitHub #95) — drop subscriptions to this team's
             // non-public threads. The helper re-tests effective membership, so
@@ -2169,6 +2356,17 @@ class MemberService {
 
         $db = $this->container->get(\OCP\IDBConnection::class);
 
+        $caller = $this->userSession->getUser();
+        if (!$caller) {
+            throw new \Exception('User not authenticated');
+        }
+
+        // v4.22.10 — every branch below removes through Circles'
+        // `MemberRemove`, a local member and an attached group or sub-team
+        // too (DESIGN §2.321). Walked on claudius 2026-12-12: Circles removes
+        // a member, a withdrawn invitation and a group row from a TeamHub
+        // team. The branches differ only in how the row is found.
+        //
         // v4.14.16 — a member on another server, removed through Circles so
         // their own instance hears about it (DESIGN §2.257). The raw delete
         // below is a local write that raises no federated event: applied to
@@ -2192,11 +2390,6 @@ class MemberService {
                 throw new \Exception('Cannot remove the team owner');
             }
 
-            $caller = $this->userSession->getUser();
-            if (!$caller) {
-                throw new \Exception('User not authenticated');
-            }
-
             $this->circlesRemoveMember($remote['memberId'], $caller);
 
             $this->logger->info('[TeamHub][MemberService] removeMember: member on another server removed through Circles', [
@@ -2207,7 +2400,7 @@ class MemberService {
         } elseif ($userType === 1) {
             // User rows: lookup by user_id (NC uid), verify not the owner
             $mQb  = $db->getQueryBuilder();
-            $mRes = $mQb->select('level')
+            $mRes = $mQb->select('level', 'member_id')
                 ->from('circles_member')
                 ->where($mQb->expr()->eq('circle_id', $mQb->createNamedParameter($teamId)))
                 ->andWhere($mQb->expr()->eq('user_id',  $mQb->createNamedParameter($targetId)))
@@ -2224,41 +2417,30 @@ class MemberService {
                 throw new \Exception('Cannot remove the team owner');
             }
 
-            // Delete by user_id
-            $delQb = $db->getQueryBuilder();
-            $delQb->delete('circles_member')
-                ->where($delQb->expr()->eq('circle_id', $delQb->createNamedParameter($teamId)))
-                ->andWhere($delQb->expr()->eq('user_id',  $delQb->createNamedParameter($targetId)))
-                ->andWhere($delQb->expr()->eq('user_type', $delQb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->executeStatement();
+            $this->circlesRemoveMember((string)$mRow['member_id'], $caller);
         } else {
             // Group (type=2) or circle (type=16) rows:
             // user_id stores a display label, NOT a lookup key.
             // The delete key is single_id (which = the sub-circle's unique_id).
             $mQb  = $db->getQueryBuilder();
-            $mRes = $mQb->select($mQb->func()->count('*', 'cnt'))
+            $mRes = $mQb->select('member_id')
                 ->from('circles_member')
                 ->where($mQb->expr()->eq('circle_id', $mQb->createNamedParameter($teamId)))
                 ->andWhere($mQb->expr()->eq('single_id', $mQb->createNamedParameter($targetId)))
                 ->andWhere($mQb->expr()->eq('user_type', $mQb->createNamedParameter($userType, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+                ->setMaxResults(1)
                 ->executeQuery();
-            $cnt = (int)$mRes->fetchOne();
+            $containerMemberId = $mRes->fetchOne();
             $mRes->closeCursor();
-            if ($cnt === 0) {
+            if ($containerMemberId === false) {
                 $typeName = $userType === 2 ? 'Group' : 'Team';
                 throw new \Exception($typeName . ' not found in this team');
             }
 
-            // Delete by single_id
-            $delQb = $db->getQueryBuilder();
-            $delQb->delete('circles_member')
-                ->where($delQb->expr()->eq('circle_id', $delQb->createNamedParameter($teamId)))
-                ->andWhere($delQb->expr()->eq('single_id', $delQb->createNamedParameter($targetId)))
-                ->andWhere($delQb->expr()->eq('user_type', $delQb->createNamedParameter($userType, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->executeStatement();
+            $this->circlesRemoveMember((string)$containerMemberId, $caller);
         }
 
-        $this->logger->info('[TeamHub][MemberService] removeMember: removed via direct DB delete', [
+        $this->logger->info('[TeamHub][MemberService] removeMember: removed through Circles', [
             'teamId'   => $teamId,
             'targetId' => $targetId,
             'userType' => $userType,
@@ -2306,6 +2488,12 @@ class MemberService {
      *
      * @return array{confirmed: bool, updated: int}
      */
+    // v4.22.10 — one of the two direct member writes TeamHub keeps, with the
+    // confirm in `createDirectMemberRow()` (Justin, 2026-12-12; DESIGN
+    // §2.321). Walked on claudius: a group added through Circles to an
+    // invite-only team lands 'Invited' at level 0, and Circles has no call
+    // that confirms it; a group cannot accept an invitation, and Circles'
+    // own UI leaves such a row 'Invited' for good.
     private function confirmContainerRows(\OCP\IDBConnection $db, string $teamId): array {
         $confirmed = false;
         $updated   = 0;
@@ -2415,15 +2603,26 @@ class MemberService {
                 return false;
             }
 
-            $delQb = $db->getQueryBuilder();
-            $delQb->delete('circles_member')
-                ->where($delQb->expr()->eq('circle_id', $delQb->createNamedParameter($teamId)))
-                ->andWhere($delQb->expr()->eq('single_id', $delQb->createNamedParameter($staleSingleId)))
-                ->andWhere($delQb->expr()->in(
+            // v4.22.10 — the stale copy goes through Circles' `MemberRemove`,
+            // with the owner still the initiator (DESIGN §2.321). If Circles
+            // cannot load the stale row, the catch below keeps it and says
+            // so; the Maintenance tab's ghost-member repair is the answer.
+            $staleQb  = $db->getQueryBuilder();
+            $staleRes = $staleQb->select('member_id')
+                ->from('circles_member')
+                ->where($staleQb->expr()->eq('circle_id', $staleQb->createNamedParameter($teamId)))
+                ->andWhere($staleQb->expr()->eq('single_id', $staleQb->createNamedParameter($staleSingleId)))
+                ->andWhere($staleQb->expr()->in(
                     'user_type',
-                    $delQb->createNamedParameter(CirclesMemberType::CONTAINERS, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT_ARRAY)
+                    $staleQb->createNamedParameter(CirclesMemberType::CONTAINERS, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT_ARRAY)
                 ))
-                ->executeStatement();
+                ->setMaxResults(1)
+                ->executeQuery();
+            $staleMemberId = $staleRes->fetchOne();
+            $staleRes->closeCursor();
+            if ($staleMemberId !== false) {
+                $circleMemberService->removeMember((string)$staleMemberId);
+            }
         } catch (\Throwable $e) {
             $this->logger->warning('[TeamHub][MemberService] relinkGroup failed', [
                 'teamId' => $teamId, 'groupId' => $groupId,
@@ -2473,6 +2672,7 @@ class MemberService {
         $res = $qb->select('user_id')
             ->from('circles_member')
             ->where($qb->expr()->eq('circle_id', $qb->createNamedParameter($teamId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'instance'))
             ->andWhere($qb->expr()->eq('user_type', $qb->createNamedParameter(CirclesMemberType::TYPE_USER, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->andWhere($qb->expr()->eq('level', $qb->createNamedParameter(9, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->andWhere($qb->expr()->eq('status', $qb->createNamedParameter('Member')))
@@ -2796,13 +2996,13 @@ class MemberService {
                             'app' => Application::APP_ID,
                         ]);
                         try {
-                            $delQb = $db->getQueryBuilder();
-                            $delQb->delete('circles_member')
-                                ->where($delQb->expr()->eq('circle_id', $delQb->createNamedParameter($teamId)))
-                                ->andWhere($delQb->expr()->eq('user_id',  $delQb->createNamedParameter($memberId)))
-                                ->andWhere($delQb->expr()->eq('user_type', $delQb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                                ->andWhere($delQb->expr()->eq('status',   $delQb->createNamedParameter('Invited')))
-                                ->executeStatement();
+                            // v4.22.10 — the stale invitation is withdrawn
+                            // through Circles (DESIGN §2.321); walked on
+                            // claudius, Circles removes an 'Invited' row.
+                            $staleInvite = $this->directMemberRow($db, $teamId, $memberId, 'Invited');
+                            if ($staleInvite !== null) {
+                                $circleMemberService->removeMember($staleInvite['memberId']);
+                            }
 
                             // Re-invite. If this second call still throws,
                             // we propagate — something else is wrong.
@@ -3073,244 +3273,28 @@ class MemberService {
             throw new \Exception('invite_only');
         }
 
-        // First try via Circles CircleService::circleJoin() — this is the same
-        // path the Circles UI uses (LocalController::circleJoin). It calls
-        // setCurrentFederatedUser() internally and does not require a manual
-        // startSession()/stopSession() dance, which is what caused "Circle not
-        // found" errors when the circle config bitmask is non-zero.
+        // v4.22.10 — Circles' `circleJoin()`, as the person asking, and
+        // nothing else (DESIGN §2.321). It is the path the Circles UI uses: it
+        // makes the row 'Requesting' on a team that asks for approval and
+        // 'Member' on one that does not, sends moderators Circles' own
+        // join-request notification, and raises the membership events that
+        // TeamHub's listener reconciles resources on. Walked on claudius
+        // 2026-12-12 on a TeamHub team, both ways. The table insert that used
+        // to follow a refusal, with its own status flip and notification, is
+        // gone: a refusal is the answer, and the closed-team check above has
+        // already turned the one refusal a person can cause into a sentence.
         try {
             $circleService = $this->container->get(\OCA\Circles\Service\CircleService::class);
             $federatedUserService = $this->container->get(\OCA\Circles\Service\FederatedUserService::class);
             $federatedUserService->setLocalCurrentUser($user);
             $circleService->circleJoin($teamId);
-            $this->logger->info('[TeamHub][MemberService] requestJoinTeam: circleJoin succeeded via CircleService', [
-                'uid'    => $user->getUID(),
-                'teamId' => $teamId,
-                'app'    => Application::APP_ID,
-            ]);
-            return;
-        } catch (\Throwable $e) {
-            $this->logger->warning('[TeamHub][MemberService] requestJoinTeam via CircleService::circleJoin failed, trying direct DB insert', [
-                'teamId' => $teamId,
-                'error'  => $e->getMessage(),
-                'app'    => Application::APP_ID,
-            ]);
-        }
-
-        // Fallback: insert a pending member row directly.
-        // status=Requesting, level=1 (member), user_type=1 (local user)
-        $uid = $user->getUID();
-
-        // Check not already a member or requesting
-        $checkQb  = $db->getQueryBuilder();
-        $checkRes = $checkQb->select('single_id')
-            ->from('circles_member')
-            ->where($checkQb->expr()->eq('circle_id', $checkQb->createNamedParameter($teamId)))
-            ->andWhere($checkQb->expr()->eq('user_id',   $checkQb->createNamedParameter($uid)))
-            ->andWhere($checkQb->expr()->eq('user_type', $checkQb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-            ->setMaxResults(1)
-            ->executeQuery();
-        $existing = $checkRes->fetch();
-        $checkRes->closeCursor();
-        if ($existing) {
+        } catch (\OCA\Circles\Exceptions\MemberAlreadyExistsException $e) {
             throw new \Exception('You are already a member or have a pending request for this team');
-        }
-
-        // Look up the user's real single_id from their personal circle.
-        //
-        // In NC32 Circles, personal circles are named 'user:{uid}:{randomId}' — NOT
-        // 'user:{uid}'. We cannot use a name lookup reliably. Instead we use two
-        // authoritative sources:
-        //   1. NC preferences: Circles writes the single_id to oc_preferences / oc_user_preferences
-        //      under app='circles', key='userSingleId' after creating the personal circle.
-        //   2. DB join on circles_circle + circles_member: find the CFG_SINGLE circle
-        //      (config & 1 > 0) where this user is the owner (level=9). CFG_SINGLE is
-        //      bit 0 (value 1), not 2048 as an earlier version of this code claimed.
-        //
-        // single_id is NOT a free-form ID — Circles uses it to resolve the member
-        // identity. Inserting a random value corrupts the circle for all members.
-
-        $singleId = $this->resolveUserSingleId($uid, $db);
-
-        if ($singleId === null) {
-            // Personal circle doesn't exist yet (brand new user who has never
-            // interacted with Circles). Generate it via Circles' own service.
-            $this->logger->info('[TeamHub][MemberService] requestJoinTeam: personal circle not found, generating it', [
-                'uid' => $uid, 'teamId' => $teamId, 'app' => Application::APP_ID,
-            ]);
-            try {
-                $federatedUserService = $this->container->get(\OCA\Circles\Service\FederatedUserService::class);
-                $generated = $federatedUserService->getLocalFederatedUser($uid, true, true);
-                $singleId  = $generated->getSingleId();
-                $this->logger->info('[TeamHub][MemberService] requestJoinTeam: personal circle generated', [
-                    'uid' => $uid, 'singleId' => $singleId, 'app' => Application::APP_ID,
-                ]);
-            } catch (\Throwable $e) {
-                $this->logger->error('[TeamHub][MemberService] requestJoinTeam: could not generate personal circle', [
-                    'uid' => $uid, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
-                ]);
-                throw new \Exception('Unable to request team membership: your Nextcloud account is not fully initialised. Please contact your administrator.');
-            }
-        }
-
-        if (!$singleId) {
-            throw new \Exception('Unable to request team membership: could not resolve your Nextcloud identity. Please contact your administrator.');
-        }
-
-        $this->logger->info('[TeamHub][MemberService] requestJoinTeam: resolved single_id for user', [
-            'uid' => $uid, 'singleId' => $singleId, 'app' => Application::APP_ID,
-        ]);
-
-        // Build insert with only columns that exist in this NC version's circles_member table
-        // getTableColumns() lives on ResourceService — injected via constructor
-        $qb           = $db->getQueryBuilder();
-        $existingCols = array_flip($this->resourceService->getTableColumns('circles_member'));
-        $values = [
-            'circle_id'  => $qb->createNamedParameter($teamId),
-            'single_id'  => $qb->createNamedParameter($singleId),
-            'user_id'    => $qb->createNamedParameter($uid),
-            'user_type'  => $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
-            // v4.14.7 — a generated id, never the uid. This is the line the
-            // other three raw-SQL inserts copied; see CirclesMemberId.
-            'member_id'  => $qb->createNamedParameter(CirclesMemberId::generate()),
-            'instance'   => $qb->createNamedParameter(''),
-            'level'      => $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
-            'status'     => $qb->createNamedParameter('Requesting'),
-            // circles_member.joined is a DATETIME column (not INT) — must be formatted as a date string.
-            // Passing time() as an integer causes SQLSTATE[22007] on MySQL/MariaDB.
-            'joined'     => $qb->createNamedParameter(date('Y-m-d H:i:s', time())),
-        ];
-        $optional = [
-            'display_name' => $qb->createNamedParameter($user->getDisplayName() ?: $uid),
-            'cached_name'  => $qb->createNamedParameter($user->getDisplayName() ?: $uid),
-            'note'         => $qb->createNamedParameter(''),
-            'contact_id'   => $qb->createNamedParameter(''),
-            'contact_meta' => $qb->createNamedParameter(''),
-        ];
-        foreach ($optional as $col => $val) {
-            if (isset($existingCols[$col])) {
-                $values[$col] = $val;
-            }
-        }
-
-        try {
-            $qb->insert('circles_member')->values($values)->executeStatement();
         } catch (\Throwable $e) {
-            $this->logger->error('[TeamHub][MemberService] requestJoinTeam DB fallback failed', [
-                'teamId' => $teamId,
-                'error'  => $e->getMessage(),
-                'app'    => Application::APP_ID,
+            $this->logger->error('[TeamHub][MemberService] requestJoinTeam: Circles refused the join', [
+                'teamId' => $teamId, 'exception' => $e, 'app' => Application::APP_ID,
             ]);
-            throw new \Exception('Failed to request team membership: ' . $e->getMessage());
-        }
-
-        // Does this join complete now, or wait for a moderator? Decided from the
-        // policy resolved at the top of the method — before the insert, and
-        // before any notification, so admins are only told about a request that
-        // actually needs them.
-        //
-        // v4.6.17 — this branch used to test CFG_OPEN alone, which is the gate
-        // on *whether* you may join, not on whether approval is needed. On a
-        // team configured "anyone can join, but a moderator approves" the
-        // fallback therefore flipped the row straight to Member and skipped the
-        // notification entirely: the moderator gate existed in the settings and
-        // nowhere else. CFG_REQUEST is what distinguishes the two, and
-        // joinPolicy() is where that reading lives now.
-        try {
-            $this->logger->info('[TeamHub][MemberService] requestJoinTeam: join policy check', [
-                'teamId' => $teamId, 'policy' => $policy, 'app' => Application::APP_ID,
-            ]);
-
-            if ($policy === CirclesConfig::JOIN_OPEN) {
-                // Open circle: auto-approve by flipping status straight to Member.
-                // Do NOT send a notification — no admin action is required.
-                //
-                // v3.100.8 (apps.md W-2) — try CirclesManager first so
-                // activity/notifications fire member_confirmed; fall back
-                // to the raw UPDATE that was previously the only path.
-                $confirmedViaApi = false;
-                try {
-                    $circlesMgr = $this->getCirclesManager();
-                    $circle = $circlesMgr->getCircle($teamId);
-                    foreach ($circle->getInheritedMembers(false) as $m) {
-                        if ($m->getUserId() === $uid
-                            && strcasecmp($m->getStatus(), 'Requesting') === 0
-                        ) {
-                            if (method_exists($circlesMgr, 'confirmMemberRequest')) {
-                                $circlesMgr->confirmMemberRequest($m);
-                                $confirmedViaApi = true;
-                            }
-                            break;
-                        }
-                    }
-                } catch (\Throwable $e) {
-                    $this->logger->debug('[TeamHub][MemberService] requestJoinTeam: CirclesManager path unavailable — using DB fallback', [
-                        'uid' => $uid, 'teamId' => $teamId,
-                        'reason' => $e->getMessage(), 'app' => Application::APP_ID,
-                    ]);
-                }
-                if (!$confirmedViaApi) {
-                    $approveQb = $db->getQueryBuilder();
-                    $approveQb->update('circles_member')
-                        ->set('status', $approveQb->createNamedParameter('Member'))
-                        ->set('level',  $approveQb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-                        ->where($approveQb->expr()->eq('circle_id', $approveQb->createNamedParameter($teamId)))
-                        ->andWhere($approveQb->expr()->eq('user_id',   $approveQb->createNamedParameter($uid)))
-                        ->andWhere($approveQb->expr()->eq('status',    $approveQb->createNamedParameter('Requesting')))
-                        ->executeStatement();
-                }
-                $this->logger->info('[TeamHub][MemberService] requestJoinTeam: open circle — auto-approved, no notification sent', [
-                    'uid' => $uid, 'teamId' => $teamId, 'viaApi' => $confirmedViaApi,
-                    'app' => Application::APP_ID,
-                ]);
-
-                // Audit: this is a direct join, not a pending request. Circles will
-                // also write a `member_added` activity row that the mirror job will
-                // pick up — this direct entry will be deduplicated against it.
-                $this->auditService->log(
-                    $teamId,
-                    'member.joined',
-                    $uid,
-                    'member',
-                    $uid,
-                    ['via' => 'open_circle_self_join'],
-                );
-
-                // v3.100.8 — add the newly joined user to the team's Talk room.
-                // Mirrors what approveRequest does; needed because inviteMembers
-                // now defers Talk sync for Invited users, so the only paths that
-                // trigger sync are (a) direct Member on invite, (b) admin
-                // approves pending request, (c) here — open-circle self-join.
-                $this->talkService->syncUserToTeamTalkRoom($teamId, $uid);
-
-                // v4.7.9 (GitHub #87) — and the same reconcile every other
-                // membership change ends with, so one joiner cannot be the one
-                // case where the guarantee is "the targeted call worked".
-                $this->resourceMembership->reconcileTeamMembership($teamId, 'member_self_joined');
-            } else {
-                // JOIN_REQUEST — the row stays `Requesting` and a moderator
-                // decides. (JOIN_CLOSED never reaches here: it is refused at
-                // the top of the method, before any row is written.)
-                $this->sendJoinRequestNotification($teamId, $uid, $db);
-                $this->logger->info('[TeamHub][MemberService] requestJoinTeam: approval required — notification sent to admins', [
-                    'uid' => $uid, 'teamId' => $teamId, 'app' => Application::APP_ID,
-                ]);
-
-                // Audit: pending join request awaiting admin approval.
-                $this->auditService->log(
-                    $teamId,
-                    'join.requested',
-                    $uid,
-                    'member',
-                    $uid,
-                    null,
-                );
-            }
-        } catch (\Throwable $e) {
-            // Non-fatal — user is Requesting and an admin can approve manually
-            $this->logger->warning('[TeamHub][MemberService] requestJoinTeam: join-policy handling failed, skipping notification', [
-                'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
-            ]);
+            throw new \Exception('Nextcloud Teams could not add your request to join: ' . $e->getMessage());
         }
     }
 
@@ -3334,82 +3318,6 @@ class MemberService {
      *
      * Returns null when no personal circle exists yet (new user).
      */
-    /**
-     * Send a join_request notification to all admins and owners of a team.
-     * Called after a Requesting row is inserted. Non-fatal — logged but never throws.
-     */
-    private function sendJoinRequestNotification(string $teamId, string $requestingUid, \OCP\IDBConnection $db): void {
-        try {
-            $notificationManager = $this->container->get(INotificationManager::class);
-            $urlGenerator        = $this->container->get(\OCP\IURLGenerator::class);
-
-            // Resolve the requesting user's display name
-            $requestingUser = $this->userManager->get($requestingUid);
-            $requesterName  = $requestingUser ? ($requestingUser->getDisplayName() ?: $requestingUid) : $requestingUid;
-
-            // Resolve the team name from circles_circle
-            $cQb  = $db->getQueryBuilder();
-            $cRes = $cQb->select('name')
-                ->from('circles_circle')
-                ->where($cQb->expr()->eq('unique_id', $cQb->createNamedParameter($teamId)))
-                ->setMaxResults(1)
-                ->executeQuery();
-            $cRow     = $cRes->fetch();
-            $cRes->closeCursor();
-            $teamName = $cRow ? (string)$cRow['name'] : $teamId;
-
-            // Find all admins (level >= 8) and owners (level >= 9) via DB
-            $aQb  = $db->getQueryBuilder();
-            $aRes = $aQb->select('user_id')
-                ->from('circles_member')
-                ->where($aQb->expr()->eq('circle_id',  $aQb->createNamedParameter($teamId)))
-                ->andWhere($aQb->expr()->eq('status',   $aQb->createNamedParameter('Member')))
-                ->andWhere($aQb->expr()->eq('user_type', $aQb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->andWhere($aQb->expr()->gte('level',   $aQb->createNamedParameter(8, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->executeQuery();
-
-            $link = $urlGenerator->linkToRouteAbsolute('teamhub.page.index') . '?team=' . urlencode($teamId);
-
-            while ($aRow = $aRes->fetch()) {
-                $adminUid = (string)$aRow['user_id'];
-                if ($adminUid === $requestingUid) continue;
-
-                try {
-                    $notification = $notificationManager->createNotification();
-                    $notification->setApp('teamhub')
-                        ->setUser($adminUid)
-                        ->setDateTime(new \DateTime())
-                        ->setObject('join_request', $teamId)
-                        ->setSubject('join_request', [
-                            'requestingUid'  => $requestingUid,
-                            'requesterName'  => $requesterName,
-                            'teamId'         => $teamId,
-                            'teamName'       => $teamName,
-                        ])
-                        ->setLink($link);
-                    $notificationManager->notify($notification);
-                } catch (\Throwable $e) {
-                    $this->logger->warning('[TeamHub][MemberService] sendJoinRequestNotification: failed for admin', [
-                        'adminUid' => $adminUid, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
-                    ]);
-                }
-            }
-            $aRes->closeCursor();
-
-            $this->logger->info('[TeamHub][MemberService] sendJoinRequestNotification: sent to team admins', [
-                'teamId' => $teamId, 'requester' => $requestingUid, 'app' => Application::APP_ID,
-            ]);
-        } catch (\Throwable $e) {
-            $this->logger->warning('[TeamHub][MemberService] sendJoinRequestNotification failed', [
-                'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
-            ]);
-        }
-    }
-
-    // -------------------------------------------------------------------------
-    // Effective-membership helpers (circles_membership as source of truth)
-    // -------------------------------------------------------------------------
-
     /**
      * Return the total number of users who effectively have access to a team
      * (or sub-circle), including those added via groups or nested teams.
@@ -3603,6 +3511,7 @@ class MemberService {
                 ->from('circles_circle', 'c')
                 ->join('c', 'circles_member', 'm', 'c.unique_id = m.circle_id')
                 ->where($cQb->expr()->eq('m.user_id',   $cQb->createNamedParameter($uid)))
+                ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($cQb, 'm.instance'))
                 ->andWhere($cQb->expr()->eq('m.user_type', $cQb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
                 ->andWhere($cQb->expr()->eq('m.level',   $cQb->createNamedParameter(9, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
                 ->andWhere(
@@ -3694,6 +3603,7 @@ class MemberService {
             ->from('circles_member')
             ->where($mQb->expr()->eq('circle_id', $mQb->createNamedParameter($teamId)))
             ->andWhere($mQb->expr()->eq('user_id', $mQb->createNamedParameter($userId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($mQb, 'instance'))
             ->andWhere($mQb->expr()->eq('status', $mQb->createNamedParameter('Requesting')))
             ->setMaxResults(1)
             ->executeQuery();
@@ -3704,51 +3614,32 @@ class MemberService {
             throw new \Exception('Pending request not found');
         }
 
-        // v3.100.8 (apps.md W-2) — API-first with fallback.
-        // Try CirclesManager first so activity/notification events fire
-        // (member_confirmed) and the audit picks them up. On hidden or
-        // otherwise API-refusing circles, fall through to the raw UPDATE
-        // that used to be the only path. The direct UPDATE is safe:
-        // requireAdminLevel() and the Requesting check above have already
-        // validated the operation.
-        $confirmedViaApi = false;
+        // v4.22.10 — approved through Circles' `addMember()`, as the
+        // approving admin: it is what Circles' own memberConfirm route calls,
+        // and on a 'Requesting' row it makes the person a member (DESIGN
+        // §2.321). Walked on claudius 2026-12-12 on a TeamHub team. The
+        // `CirclesManager::confirmMemberRequest()` this tried first does not
+        // exist in Circles, so every approval had taken the table UPDATE
+        // after it. A refusal is the answer; nothing is written locally.
         $singleId = (string)($mRow['single_id'] ?? '');
+        if (!$user) {
+            throw new \Exception('User not authenticated');
+        }
         try {
-            $circlesMgr = $this->getCirclesManager();
-            $circle = $circlesMgr->getCircle($teamId);
-            foreach ($circle->getInheritedMembers(false) as $m) {
-                if ($m->getUserId() === $userId
-                    && strcasecmp($m->getStatus(), 'Requesting') === 0
-                ) {
-                    if (method_exists($circlesMgr, 'confirmMemberRequest')) {
-                        $circlesMgr->confirmMemberRequest($m);
-                        $confirmedViaApi = true;
-                    }
-                    break;
-                }
-            }
+            $federatedUserService = $this->container->get(\OCA\Circles\Service\FederatedUserService::class);
+            $circleMemberService  = $this->container->get(\OCA\Circles\Service\MemberService::class);
+            $federatedUserService->setLocalCurrentUser($user);
+            $circleMemberService->addMember($teamId, $federatedUserService->generateFederatedUser($userId, CirclesMemberType::TYPE_USER));
         } catch (\Throwable $e) {
-            $this->logger->debug('[TeamHub][MemberService] approveRequest: CirclesManager path unavailable — using DB fallback', [
-                'teamId' => $teamId, 'userId' => $userId,
-                'reason' => $e->getMessage(), 'app' => Application::APP_ID,
+            $this->logger->error('[TeamHub][MemberService] approveRequest: Circles refused the approval', [
+                'teamId' => $teamId, 'exception' => $e, 'app' => Application::APP_ID,
             ]);
+            throw new \Exception('Failed to approve request: Nextcloud Teams refused it: ' . $e->getMessage());
         }
 
         try {
-            if (!$confirmedViaApi) {
-                $approveQb = $db->getQueryBuilder();
-                $approveQb->update('circles_member')
-                    ->set('status', $approveQb->createNamedParameter('Member'))
-                    ->set('level',  $approveQb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-                    ->where($approveQb->expr()->eq('circle_id', $approveQb->createNamedParameter($teamId)))
-                    ->andWhere($approveQb->expr()->eq('user_id',  $approveQb->createNamedParameter($userId)))
-                    ->andWhere($approveQb->expr()->eq('status',  $approveQb->createNamedParameter('Requesting')))
-                    ->executeStatement();
-            }
-
             $this->logger->info('[TeamHub][MemberService] approveRequest: member approved', [
                 'teamId' => $teamId, 'userId' => $userId,
-                'viaApi' => $confirmedViaApi,
                 'singleId' => $singleId,
                 'app' => Application::APP_ID,
             ]);
@@ -3799,10 +3690,11 @@ class MemberService {
         // Circles MemberService::removeMember() — same as memberRemove OCS route.
         $db = $this->container->get(\OCP\IDBConnection::class);
         $mQb = $db->getQueryBuilder();
-        $mRes = $mQb->select('single_id')
+        $mRes = $mQb->select('single_id', 'member_id')
             ->from('circles_member')
             ->where($mQb->expr()->eq('circle_id', $mQb->createNamedParameter($teamId)))
             ->andWhere($mQb->expr()->eq('user_id', $mQb->createNamedParameter($userId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($mQb, 'instance'))
             ->andWhere($mQb->expr()->eq('status', $mQb->createNamedParameter('Requesting')))
             ->setMaxResults(1)
             ->executeQuery();
@@ -3814,23 +3706,23 @@ class MemberService {
         }
 
         try {
-            // Reject by deleting the Requesting row directly — same rationale as
-            // removeMember() and approveRequest(): Circles API fails on hidden circles.
-            $rejectQb = $db->getQueryBuilder();
-            $rejectQb->delete('circles_member')
-                ->where($rejectQb->expr()->eq('circle_id', $rejectQb->createNamedParameter($teamId)))
-                ->andWhere($rejectQb->expr()->eq('user_id',  $rejectQb->createNamedParameter($userId)))
-                ->andWhere($rejectQb->expr()->eq('status',  $rejectQb->createNamedParameter('Requesting')))
-                ->executeStatement();
+            // v4.22.10 — rejected through Circles' `MemberRemove`, as the
+            // admin (DESIGN §2.321). The comment that stood here said Circles'
+            // API fails on hidden circles; walked on claudius 2026-12-12 it
+            // removes a 'Requesting' row from a TeamHub team, and raises its
+            // events where the table delete raised none.
+            if (!$user) {
+                throw new \Exception('User not authenticated');
+            }
+            $this->circlesRemoveMember((string)$mRow['member_id'], $user);
 
-            $this->logger->info('[TeamHub][MemberService] rejectRequest: request rejected via direct DB delete', [
+            $this->logger->info('[TeamHub][MemberService] rejectRequest: request rejected through Circles', [
                 'teamId' => $teamId, 'userId' => $userId, 'app' => Application::APP_ID,
             ]);
 
-            // Audit: admin rejected a pending join request. There is NO
-            // corresponding Circles activity for this — the row is silently
-            // deleted and no `member_*` event fires — so this is the only
-            // place a `join.rejected` event is ever recorded.
+            // Audit: admin rejected a pending join request. Circles records
+            // the removal as a removal; only this entry says it was a
+            // rejected request, so it stays.
             $this->auditService->log(
                 $teamId,
                 'join.rejected',

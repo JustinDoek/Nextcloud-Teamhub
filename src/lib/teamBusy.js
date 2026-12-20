@@ -29,13 +29,16 @@ export const MAX_BUSY_PEOPLE = 12
 const CALDAV_NS = 'urn:ietf:params:xml:ns:caldav'
 const DAV_NS = 'DAV:'
 
-/**
- * The kinds of busy the timeline draws. `BUSY-UNAVAILABLE` is left out on
- * purpose: it is Nextcloud's "outside working hours" from the person's
- * Availability settings, which would grey every evening and weekend of every
- * person and bury the appointments the timeline is for.
- */
+/** The kinds of busy the timeline draws as bars: appointments. */
 export const SHOWN_TYPES = ['BUSY', 'BUSY-TENTATIVE']
+
+/**
+ * Nextcloud's "outside working hours", from the person's Availability
+ * settings. Drawn as a grey background behind the bars, never as a bar: it is
+ * no appointment (v4.22.56, DESIGN §2.337). Somebody who set no hours has no
+ * such periods, and nothing is greyed for them.
+ */
+export const OFF_HOURS_TYPES = ['BUSY-UNAVAILABLE']
 
 /** A Date as an iCalendar UTC date-time, `20261116T090000Z`. */
 export function toIcsUtc(date) {
@@ -360,13 +363,14 @@ export function trackOffset(windows, ms) {
  *
  * @param {Array<{ start: Date, end: Date, type: string }>} periods
  * @param {Array<{ start: number, end: number }>} windows
+ * @param {string[]} types  the kinds of period to place: appointments, or `OFF_HOURS_TYPES`
  * @return {Array<{ offset: number, size: number, type: string, start: number, end: number }>}
  */
-export function trackBars(periods, windows) {
+export function trackBars(periods, windows, types = SHOWN_TYPES) {
 	const part = 100 / windows.length
 	const bars = []
 	for (const period of periods || []) {
-		if (!SHOWN_TYPES.includes(period.type)) {
+		if (!types.includes(period.type)) {
 			continue
 		}
 		const ps = period.start.getTime()

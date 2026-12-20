@@ -66,6 +66,8 @@ export const FIELD = {
 	// v4.13.17 — how often this kind of team's member list must be
 	// recertified. On the profile, not the template: see PolicyField.
 	MEMBER_REVIEW_MONTHS: 'member_review_months',
+	// v4.22.34 — was a team admin's own switch in Manage team.
+	MEMBER_MAIL: 'member_mail',
 	// Expiry left this list in v4.8.3 — whether a kind of team can expire, and
 	// for how long by default, is a property of the template rather than of how
 	// sensitive the team is.
@@ -113,6 +115,8 @@ export function fieldLabel(fieldKey) {
 	case FIELD.MEMBER_REVIEW_MONTHS:
 		// TRANSLATORS: policy setting — how many months may pass before a team's member list must be reviewed again
 		return t('teamhub', 'Membership review period (months)')
+	case FIELD.MEMBER_MAIL:
+		return t('teamhub', 'Email all members')
 	default:
 		return fieldKey
 	}
@@ -149,6 +153,12 @@ export function fieldHint(fieldKey) {
 		// value and has to be named: an administrator reading only "months"
 		// would have no way to express "never" except by ungoverning the field.
 		return t('teamhub', 'The team admins are asked to confirm the member list this often. 0 asks for no review.')
+	case FIELD.MEMBER_MAIL:
+		// Names what the inert state does, because the column heading alone
+		// would promise a team-level switch that no longer exists. The
+		// exception is real: see TeamMailSettingService.
+		// TRANSLATORS: {option} is the name of the column "Team decides"
+		return t('teamhub', 'Lets members write one email to the whole team from the team menu in the sidebar. Teams have no switch of their own: under "{option}" it is on, except where a team admin switched it off earlier.', { option: t('teamhub', 'Team decides') })
 	default:
 		return ''
 	}

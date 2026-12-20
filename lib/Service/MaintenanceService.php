@@ -313,6 +313,29 @@ class MaintenanceService {
                 ]);
             }
 
+            // ── Step 5e: claims (v4.22.42, DESIGN §2.333) ─────────────────────
+            // A team another app claims is removed from TeamHub, not
+            // destroyed; the delete dialog says so and names where the rest
+            // is deleted. Only the rare claimed row pays for the re-check
+            // that a claimed collective still exists.
+            $claims = [];
+            try {
+                $raw = $this->container->get(\OCA\TeamHub\Db\TeamRegistryMapper::class)->claimsFor($pageIds);
+                if ($raw !== []) {
+                    $teamService = $this->container->get(\OCA\TeamHub\Service\TeamService::class);
+                    foreach (array_keys($raw) as $claimedId) {
+                        $claim = $teamService->effectiveClaim((string)$claimedId);
+                        if ($claim !== null) {
+                            $claims[(string)$claimedId] = $claim;
+                        }
+                    }
+                }
+            } catch (\Throwable $e) {
+                $this->logger->warning('[TeamHub][MaintenanceService] Claim lookup failed for teams grid', [
+                    'error' => $e->getMessage(), 'app' => Application::APP_ID,
+                ]);
+            }
+
             // ── Step 6: assemble ──────────────────────────────────────────────
             $teams = [];
             foreach ($page_rows as $r) {
@@ -344,6 +367,9 @@ class MaintenanceService {
                     // project, null otherwise. The frontend shows the project
                     // under the name and offers Unlink only on a linked row.
                     'openproject'        => $openProjectLinks[$r['_id']] ?? null,
+                    // v4.22.42 — 'collectives' | 'app' when another app
+                    // claims the circle: Delete removes it from TeamHub only.
+                    'claimed_by'         => $claims[$r['_id']] ?? null,
                     // v4.6.17 — where the Email owner button goes, or null when
                     // the team has no owner or the owner has no address. The
                     // frontend hides the button on null rather than offering one
@@ -559,6 +585,19 @@ class MaintenanceService {
         }
         $adminUid = $adminUser->getUID();
 
+        // v4.22.42 (DESIGN §2.333) — an adopted team whose circle another app
+        // claims is removed from TeamHub, never destroyed, from here as from
+        // Manage team. TeamService's delete body knows how; this method's own
+        // steps below would reset the circle's config and destroy it.
+        $registry = $this->container->get(TeamRegistryService::class);
+        if ($registry->isTeamHubTeam($teamId)) {
+            $teamService = $this->container->get(TeamService::class);
+            if ($teamService->effectiveClaim($teamId) !== null) {
+                $teamService->purgeTeamAsSystem($teamId);
+                return;
+            }
+        }
+
         // ── Step 0: the team's sub-teams first (v4.21.44) ────────────────────
         // The same rule as TeamService::deleteTeam() (DESIGN §2.179): a
         // sub-team that outlives its parent has no administrator at all, so
@@ -611,6 +650,7 @@ class MaintenanceService {
             ->from('circles_member')
             ->where($checkQb->expr()->eq('circle_id',  $checkQb->createNamedParameter($teamId)))
             ->andWhere($checkQb->expr()->eq('user_id',   $checkQb->createNamedParameter($adminUid)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($checkQb, 'instance'))
             ->andWhere($checkQb->expr()->eq('user_type', $checkQb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->setMaxResults(1)
             ->executeQuery();
@@ -625,6 +665,7 @@ class MaintenanceService {
                     ->set('status', $promQb->createNamedParameter('Member'))
                     ->where($promQb->expr()->eq('circle_id',  $promQb->createNamedParameter($teamId)))
                     ->andWhere($promQb->expr()->eq('user_id',   $promQb->createNamedParameter($adminUid)))
+                    ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($promQb, 'instance'))
                     ->andWhere($promQb->expr()->eq('user_type', $promQb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
                     ->executeStatement();
             } else {
@@ -969,6 +1010,7 @@ class MaintenanceService {
             ->from('circles_member')
             ->where($checkQb->expr()->eq('circle_id',  $checkQb->createNamedParameter($teamId)))
             ->andWhere($checkQb->expr()->eq('user_id',   $checkQb->createNamedParameter($userId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($checkQb, 'instance'))
             ->andWhere($checkQb->expr()->eq('user_type', $checkQb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->setMaxResults(1)
             ->executeQuery();
@@ -1062,6 +1104,7 @@ class MaintenanceService {
             ->from('circles_member')
             ->where($verifyQb->expr()->eq('circle_id',  $verifyQb->createNamedParameter($teamId)))
             ->andWhere($verifyQb->expr()->eq('user_id',   $verifyQb->createNamedParameter($userId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($verifyQb, 'instance'))
             ->andWhere($verifyQb->expr()->eq('user_type', $verifyQb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->setMaxResults(1)
             ->executeQuery();
@@ -1138,6 +1181,62 @@ class MaintenanceService {
             }
         }
 
+        $this->finishHandOver($teamId, $userId, $adminUser, $previousOwnerUid, [
+            'enforced_admin'         => $enforceNcAdmin,
+            // v4.6.6 — distinguishes "demoted to moderator" from "removed
+            // from the team", which is the whole difference between the
+            // Maintenance repair path and the bulk importer.
+            'removed_previous_owner' => $removePreviousOwner,
+        ]);
+    }
+
+    /**
+     * An owner hands their team to another member (v4.22.25, DESIGN §2.328):
+     * Manage team's *Transfer ownership* and the create wizard's appointed
+     * owner.
+     *
+     * The membership goes through Circles, as the owner
+     * ({@see MemberService::handOverOwnership()}); the team's config is not
+     * touched. Then the same follow-up as {@see assignOwner()}: calendars,
+     * Deck boards and conversations follow the team, the new owner is told,
+     * and the audit row is written. `assignOwner()` stays for what is not an
+     * owner's hand-over: the Maintenance tab, the importer and the sync,
+     * where the caller is an administrator and often not the owner.
+     *
+     * MemberService is resolved from the container, as in
+     * {@see resolveSingleIdOrFail()}: injecting it closes a cycle.
+     *
+     * @return array{previousOwner: string, previousOwnerStatus: string, error?: string}
+     */
+    public function handOverAsOwner(string $teamId, string $newOwnerUid, bool $previousOwnerLeaves): array {
+        $actor = $this->userSession->getUser();
+        if (!$actor) {
+            throw new \Exception('No authenticated session');
+        }
+        $result = $this->container->get(MemberService::class)
+            ->handOverOwnership($teamId, $newOwnerUid, $previousOwnerLeaves);
+        $this->finishHandOver($teamId, $newOwnerUid, $actor, $actor->getUID(), [
+            'through_circles'        => true,
+            'removed_previous_owner' => $result['previousOwnerStatus'] === 'left',
+            'previous_owner_status'  => $result['previousOwnerStatus'],
+        ]);
+        // Last, after Talk has changed hands: the reconcile never removes a
+        // room owner, so run before the old owner was demoted in the room it
+        // left a creator who had left the team as the room's moderator
+        // (walked 2026-12-14).
+        $this->resourceMembership->reconcileTeamMembership($teamId, 'owner_handed_over');
+        return $result;
+    }
+
+    /**
+     * What follows any change of owner: the team's calendars, Deck boards and
+     * conversations move to the new owner, the new owner is notified, and the
+     * audit row is written. Split out of {@see assignOwner()} in 4.22.25 so
+     * {@see handOverAsOwner()} shares it.
+     *
+     * @param array<string, mixed> $how audit fields saying how the owner changed
+     */
+    private function finishHandOver(string $teamId, string $userId, \OCP\IUser $adminUser, ?string $previousOwnerUid, array $how): void {
         // ── Step 4d: move the team's calendars to the new owner (v4.6.20) ─────
         // A CalDAV calendar belongs to a person — there is no calendar home for
         // a circle principal — so a team calendar always sits in somebody's
@@ -1156,13 +1255,13 @@ class MaintenanceService {
         try {
             $calendarTransfer = $this->calendarService->transferTeamCalendars($teamId, $userId);
             if ($calendarTransfer['failed'] !== []) {
-                $this->logger->warning('[TeamHub][MaintenanceService] assignOwner: some calendars did not move', [
+                $this->logger->warning('[TeamHub][MaintenanceService] finishHandOver: some calendars did not move', [
                     'teamId' => $teamId, 'newOwner' => $userId,
                     'failed' => $calendarTransfer['failed'], 'app' => Application::APP_ID,
                 ]);
             }
         } catch (\Throwable $e) {
-            $this->logger->warning('[TeamHub][MaintenanceService] assignOwner: calendar transfer failed', [
+            $this->logger->warning('[TeamHub][MaintenanceService] finishHandOver: calendar transfer failed', [
                 'teamId' => $teamId, 'newOwner' => $userId,
                 'error'  => $e->getMessage(), 'app' => Application::APP_ID,
             ]);
@@ -1182,13 +1281,13 @@ class MaintenanceService {
         try {
             $deckTransfer = $this->deckService->transferTeamBoards($teamId, $userId);
             if ($deckTransfer['failed'] !== []) {
-                $this->logger->warning('[TeamHub][MaintenanceService] assignOwner: some Deck boards did not move', [
+                $this->logger->warning('[TeamHub][MaintenanceService] finishHandOver: some Deck boards did not move', [
                     'teamId' => $teamId, 'newOwner' => $userId,
                     'failed' => $deckTransfer['failed'], 'app' => Application::APP_ID,
                 ]);
             }
         } catch (\Throwable $e) {
-            $this->logger->warning('[TeamHub][MaintenanceService] assignOwner: Deck transfer failed', [
+            $this->logger->warning('[TeamHub][MaintenanceService] finishHandOver: Deck transfer failed', [
                 'teamId' => $teamId, 'newOwner' => $userId,
                 'error'  => $e->getMessage(), 'app' => Application::APP_ID,
             ]);
@@ -1207,13 +1306,13 @@ class MaintenanceService {
         try {
             $talkTransfer = $this->talkService->transferTeamRoomOwnership($teamId, $userId);
             if ($talkTransfer['failed'] !== []) {
-                $this->logger->warning('[TeamHub][MaintenanceService] assignOwner: some conversations did not change hands', [
+                $this->logger->warning('[TeamHub][MaintenanceService] finishHandOver: some conversations did not change hands', [
                     'teamId' => $teamId, 'newOwner' => $userId,
                     'failed' => $talkTransfer['failed'], 'app' => Application::APP_ID,
                 ]);
             }
         } catch (\Throwable $e) {
-            $this->logger->warning('[TeamHub][MaintenanceService] assignOwner: Talk transfer failed', [
+            $this->logger->warning('[TeamHub][MaintenanceService] finishHandOver: Talk transfer failed', [
                 'teamId' => $teamId, 'newOwner' => $userId,
                 'error'  => $e->getMessage(), 'app' => Application::APP_ID,
             ]);
@@ -1234,11 +1333,7 @@ class MaintenanceService {
             [
                 'previous_owner'         => $previousOwnerUid,
                 'new_owner'              => $userId,
-                'enforced_admin'         => $enforceNcAdmin,
-                // v4.6.6 — distinguishes "demoted to moderator" from "removed
-                // from the team", which is the whole difference between the
-                // Maintenance repair path and the bulk importer.
-                'removed_previous_owner' => $removePreviousOwner,
+            ] + $how + [
                 // v4.6.20 — which calendars followed the team, and which did
                 // not. Recorded because a calendar left on the old owner is a
                 // deletion risk somebody has to know about, and because a moved
@@ -1921,6 +2016,7 @@ class MaintenanceService {
             ->from('circles_member')
             ->where($qb->expr()->eq('circle_id',  $qb->createNamedParameter($teamId)))
             ->andWhere($qb->expr()->eq('user_id',  $qb->createNamedParameter($userId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'instance'))
             ->andWhere($qb->expr()->eq('user_type', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->andWhere($qb->expr()->eq('status',   $qb->createNamedParameter('Member')))
             ->orderBy('level', 'DESC')
@@ -2335,6 +2431,7 @@ class MaintenanceService {
         $qb = $this->db->getQueryBuilder();
         $qb->delete('circles_member')
             ->where($qb->expr()->eq('user_id', $qb->createNamedParameter($userId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'instance'))
             ->andWhere($qb->expr()->eq('user_type', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
 
         if ($teamId !== null) {
@@ -2600,6 +2697,7 @@ class MaintenanceService {
             ->from('circles_member', 'm')
             ->innerJoin('m', 'circles_circle', 'c', $qb->expr()->eq('c.unique_id', 'm.circle_id'))
             ->where($qb->expr()->eq('m.user_id',  $qb->createNamedParameter($userId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'm.instance'))
             ->andWhere($qb->expr()->eq('m.user_type', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->andWhere($qb->expr()->eq('c.source',    $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->setMaxResults(1);
@@ -2714,6 +2812,7 @@ class MaintenanceService {
             ->from('circles_member')
             ->where($dQb->expr()->in('circle_id', $dQb->createNamedParameter($teamIds, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_STR_ARRAY)))
             ->andWhere($dQb->expr()->eq('user_id',  $dQb->createNamedParameter($userId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($dQb, 'instance'))
             ->andWhere($dQb->expr()->eq('user_type', $dQb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->andWhere($dQb->expr()->eq('status',    $dQb->createNamedParameter('Member')))
             ->executeQuery();
@@ -2945,6 +3044,7 @@ class MaintenanceService {
             ->from('circles_member')
             ->where($mQb->expr()->eq('circle_id', $mQb->createNamedParameter($teamId)))
             ->andWhere($mQb->expr()->eq('user_id',  $mQb->createNamedParameter($userId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($mQb, 'instance'))
             ->andWhere($mQb->expr()->eq('user_type', $mQb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->setMaxResults(1)
             ->executeQuery();
@@ -2963,6 +3063,7 @@ class MaintenanceService {
         $delQb->delete('circles_member')
             ->where($delQb->expr()->eq('circle_id', $delQb->createNamedParameter($teamId)))
             ->andWhere($delQb->expr()->eq('user_id',  $delQb->createNamedParameter($userId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($delQb, 'instance'))
             ->andWhere($delQb->expr()->eq('user_type', $delQb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->executeStatement();
 
@@ -3062,6 +3163,7 @@ class MaintenanceService {
             ->from('circles_member')
             ->where($mQb->expr()->eq('circle_id', $mQb->createNamedParameter($teamId)))
             ->andWhere($mQb->expr()->eq('user_id',  $mQb->createNamedParameter($userId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($mQb, 'instance'))
             ->andWhere($mQb->expr()->eq('user_type', $mQb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->setMaxResults(1)
             ->executeQuery();
@@ -3096,6 +3198,7 @@ class MaintenanceService {
         }
         $upQb->where($upQb->expr()->eq('circle_id', $upQb->createNamedParameter($teamId)))
             ->andWhere($upQb->expr()->eq('user_id',  $upQb->createNamedParameter($userId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($upQb, 'instance'))
             ->andWhere($upQb->expr()->eq('user_type', $upQb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->executeStatement();
 
@@ -3222,6 +3325,7 @@ class MaintenanceService {
             ->from('circles_member')
             ->where($lvlQb->expr()->eq('circle_id', $lvlQb->createNamedParameter($teamId)))
             ->andWhere($lvlQb->expr()->eq('user_id', $lvlQb->createNamedParameter($callerUid)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($lvlQb, 'instance'))
             ->andWhere($lvlQb->expr()->eq('user_type', $lvlQb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->setMaxResults(1)
             ->executeQuery();
@@ -3258,8 +3362,12 @@ class MaintenanceService {
                 continue;
             }
 
+            // v4.22.25 — through Circles, as the owner, with Manage team's
+            // own checks (`MemberService::changeMemberLevel()`), no longer the
+            // Maintenance tab's direct write. An invitee who has not accepted
+            // is confirmed first, as before (DESIGN §2.328).
             try {
-                $this->adminSetMemberLevel($teamId, $id, $level, false);
+                $this->container->get(MemberService::class)->changeMemberLevel($teamId, $id, $level, true);
                 $out['levels'][$id] = 'ok';
             } catch (\Throwable $e) {
                 $out['levels'][$id] = 'failed';
@@ -3293,13 +3401,14 @@ class MaintenanceService {
         $removePreviousOwner = !$creatorIsIntendedMember;
 
         try {
-            $this->assignOwner($teamId, $newOwnerUid, false, $removePreviousOwner);
+            $handOver = $this->handOverAsOwner($teamId, $newOwnerUid, $removePreviousOwner);
             $out['owner'] = [
                 'uid'    => $newOwnerUid,
                 'status' => 'transferred',
                 // The wizard needs this: once the creator has left, "Open team"
-                // would send them to a team they are no longer in.
-                'creatorLeft' => $removePreviousOwner,
+                // would send them to a team they are no longer in. What
+                // happened, not what was asked: Circles may refuse the leave.
+                'creatorLeft' => $handOver['previousOwnerStatus'] === 'left',
             ];
         } catch (\Throwable $e) {
             // Reported, never thrown: the team exists and is usable, and the

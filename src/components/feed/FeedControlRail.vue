@@ -2,7 +2,7 @@
     <!-- v4.5.39 — on a narrow screen this is a drawer that slides in from the
          right, not a block stacked above the feed. It used to take the top of
          every phone-sized page before a single message was visible. Above
-         900px `open` means nothing: the rail is a permanent sidebar there and
+         1200px `open` means nothing: the rail is a permanent sidebar there and
          the CSS ignores the class. -->
     <aside
         class="feed-rail"
@@ -264,7 +264,7 @@ export default {
         },
         /**
          * Whether the drawer is showing (v4.5.39). Narrow screens only — above
-         * 900px the rail is a permanent sidebar and this is ignored, so the
+         * 1200px the rail is a permanent sidebar and this is ignored, so the
          * parent never has to know which layout is on screen.
          */
         open: {
@@ -369,7 +369,7 @@ export default {
     // scroll container to cover the screen. Width is capped so the page behind
     // stays partly visible, which is what makes it read as a drawer over the
     // feed rather than as a new page.
-    @media (max-width: 900px) {
+    @media (max-width: 1200px) {
         position: fixed;
         // Below Nextcloud's own header, which sits at z-index 2000 and would
         // otherwise crop the top of the drawer.
@@ -408,13 +408,14 @@ export default {
     gap: 8px;
 }
 
-// Drawer chrome only — above 900px there is nothing to close.
-.feed-rail__close {
+// Drawer chrome only — above 1200px there is nothing to close.
+// Doubled to outrank NcButton's own `display` (v4.22.52).
+.feed-rail__close.feed-rail__close {
     display: none;
 }
 
-@media (max-width: 900px) {
-    .feed-rail__close {
+@media (max-width: 1200px) {
+    .feed-rail__close.feed-rail__close {
         display: inline-flex;
         align-items: center;
         justify-content: center;

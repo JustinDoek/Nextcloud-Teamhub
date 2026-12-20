@@ -1,29 +1,6 @@
 <template>
 	<div class="team-export">
 
-		<p class="team-export__intro">
-			{{ t('teamhub', 'Write teams out to a CSV file in the same format the importer reads. Account names, groups, the template, its policy and the expiration date all come along. Apps and modules are not written. A re-imported team is provisioned from its template, exactly as the New Team wizard would.') }}
-		</p>
-
-		<!-- Said here rather than discovered later: the importer refuses a name
-		     that already exists, so feeding an unedited export straight back in
-		     skips every row. That is correct — it is an importer, not a sync —
-		     but it is the first thing an admin will try. -->
-		<p class="team-export__intro team-export__intro--caution">
-			{{ t('teamhub', 'Importing this file back into the same server creates nothing: every team in it already exists, and the importer skips a name it already knows. Use it to move teams to another server, to build new teams by editing the rows first, or as a record of how things are set up today.') }}
-		</p>
-
-		<!-- Transient status region, matching the import panel: a screen reader
-		     hears the outcome of an action whose result renders elsewhere. -->
-		<div class="team-export__status" role="status" aria-live="polite">
-			<template v-if="busyLabel">
-				<NcLoadingIcon :size="iconBody" />
-				<span>{{ busyLabel }}</span>
-			</template>
-			<span v-else-if="error" class="team-export__status-err">{{ error }}</span>
-			<span v-else-if="notice" class="team-export__status-ok">{{ notice }}</span>
-		</div>
-
 		<!-- ── Scope ──────────────────────────────────────────────────── -->
 		<fieldset class="team-export__scope">
 			<legend class="team-export__legend">{{ t('teamhub', 'What to export') }}</legend>
@@ -99,6 +76,18 @@
 				<template #icon><DownloadIcon :size="iconBody" /></template>
 				{{ t('teamhub', 'Download CSV') }}
 			</NcButton>
+		</div>
+
+		<!-- Transient status region: a screen reader hears the outcome of an
+		     action whose result renders elsewhere. Under the buttons, where
+		     the action was (v4.22.66). -->
+		<div class="team-export__status" role="status" aria-live="polite">
+			<template v-if="busyLabel">
+				<NcLoadingIcon :size="iconBody" />
+				<span>{{ busyLabel }}</span>
+			</template>
+			<span v-else-if="error" class="team-export__status-err">{{ error }}</span>
+			<span v-else-if="notice" class="team-export__status-ok">{{ notice }}</span>
 		</div>
 
 		<!-- ── Preview ────────────────────────────────────────────────── -->
@@ -348,29 +337,18 @@ export default {
 	max-width: 980px;
 }
 
-.team-export__intro {
-	margin: 0;
-	color: var(--color-text-light);
-	font-size: var(--th-font-body, 14px);
-	line-height: var(--th-line-height-body, 1.4);
-}
-
-/* A standing caveat rather than an alert — it is always true, so it gets
-   the muted colour rather than a warning background that would
-   read as something having gone wrong. */
-.team-export__intro--caution {
-	color: var(--color-text-maxcontrast);
-	font-size: var(--th-font-meta, 12px);
-}
-
-/* Reserves its height when empty so nothing shifts as messages appear —
-   same treatment as the import panel directly above it. */
 .team-export__status {
 	display: flex;
 	align-items: center;
 	gap: 8px;
 	min-height: 24px;
 	font-size: var(--th-font-body, 14px);
+}
+
+/* Nothing to say takes no room: without this the panel's gap counts twice. */
+.team-export__status:empty {
+	min-height: 0;
+	margin-block-end: calc(-1 * var(--th-space-lg));
 }
 
 .team-export__status-err {

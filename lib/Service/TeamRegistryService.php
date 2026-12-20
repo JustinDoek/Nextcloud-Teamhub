@@ -31,14 +31,15 @@ use Psr\Log\LoggerInterface;
  *     write, so a team admin toggling privacy settings in Contacts cannot
  *     drop it.
  *
- * **The bit is written to the row, not through `CirclesManager::flagAsAppManaged()`.**
- * Circles' API runs the change through `CircleConfig::verify()`, which
- * refuses the whole update for a circle carrying a core-filter bit
- * (`CFG_SINGLE`/`CFG_PERSONAL`/`CFG_SYSTEM`, DESIGN §2.78) — a legacy team
- * that would be forever unlockable — and needs a super session opened and
- * closed around the user's own. `TeamService::updateTeamConfig()` has written
- * every config bit to the row for the same reason since 3.39; the 4.10.6
- * migration backfill has to as well. One write path, one behaviour.
+ * **The bit goes through `CirclesManager::flagAsAppManaged()`** (4.22.8; until
+ * then it was written to the row). That is the call Collectives uses for the
+ * same bit. It needs a Circles super session, which {@see CirclesActingSession}
+ * opens and closes around the user's own. Circles runs it through
+ * `CircleConfig::verify()`, which refuses a circle carrying a bit it does not
+ * allow on a user team (DESIGN §2.78); such a team needs the Maintenance
+ * repair first, and {@see relockAll()} logs it and goes on with the others.
+ * The 4.10.6 migration backfill still writes the row: a migration has no
+ * Circles session and may not use app classes.
  *
  * **The bit is shared with Collectives.** A team's collective (Manage team →
  * Wiki) is bound to the team's own circle, and Collectives sets the same bit
@@ -48,7 +49,7 @@ use Psr\Log\LoggerInterface;
  * purge, and {@see relockAll()} is the hourly backstop for every other way
  * the bit can go missing.
  *
- * A DI leaf: IDBConnection, the mapper and the logger only.
+ * A DI leaf: IDBConnection, the mapper, the logger and CirclesActingSession.
  */
 class TeamRegistryService {
 
@@ -56,6 +57,7 @@ class TeamRegistryService {
         private TeamRegistryMapper $mapper,
         private IDBConnection      $db,
         private LoggerInterface    $logger,
+        private CirclesActingSession $circlesActing,
     ) {}
 
     // ------------------------------------------------------------------
@@ -101,9 +103,13 @@ class TeamRegistryService {
      * (v4.10.50, {@see \OCA\TeamHub\Service\TeamAdoptionService}), and lock
      * it — from here on it is a TeamHub team like any other. Same
      * best-effort lock as {@see registerCreated()}.
+     *
+     * v4.22.42 — `$claimedBy` is the app that held the circle at that moment
+     * (`TeamRegistryMapper::CLAIM_*`), or null. It is what makes a later
+     * delete a removal from TeamHub instead of a destroy (DESIGN §2.333).
      */
-    public function registerAdopted(string $teamId, string $ownerUid): void {
-        $this->mapper->insert($teamId, TeamRegistryMapper::ORIGIN_ADOPTED, $ownerUid !== '' ? $ownerUid : null);
+    public function registerAdopted(string $teamId, string $ownerUid, ?string $claimedBy = null): void {
+        $this->mapper->insert($teamId, TeamRegistryMapper::ORIGIN_ADOPTED, $ownerUid !== '' ? $ownerUid : null, $claimedBy);
         try {
             $this->lock($teamId);
         } catch (\Throwable $e) {
@@ -111,6 +117,15 @@ class TeamRegistryService {
                 'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
             ]);
         }
+    }
+
+    /**
+     * The app that claimed an adopted team's circle when it was accepted
+     * (`TeamRegistryMapper::CLAIM_*`), or null: every team TeamHub made, and
+     * every adopted team nobody claimed. v4.22.42.
+     */
+    public function claimedBy(string $teamId): ?string {
+        return $this->mapper->find($teamId)['claimed_by'] ?? null;
     }
 
     /** Remove the row. After the circle is destroyed; nothing to unlock by then. */
@@ -160,8 +175,14 @@ class TeamRegistryService {
                 if (($config & CirclesConfig::CFG_APP) !== 0) {
                     continue;
                 }
-                $this->writeConfig($teamId, $config | CirclesConfig::CFG_APP);
-                $relocked++;
+                try {
+                    $this->flagAppManaged($teamId, true);
+                    $relocked++;
+                } catch (\Throwable $e) {
+                    $this->logger->warning('[TeamHub][TeamRegistryService] could not re-lock a team; it may need the Maintenance repair', [
+                        'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
+                    ]);
+                }
             }
         }
 
@@ -186,7 +207,7 @@ class TeamRegistryService {
         if ($new === $config) {
             return;
         }
-        $this->writeConfig($teamId, $new);
+        $this->flagAppManaged($teamId, $on);
     }
 
     // The three row accessors are `protected` so a unit test can hold the
@@ -224,11 +245,10 @@ class TeamRegistryService {
         return $out;
     }
 
-    protected function writeConfig(string $teamId, int $config): void {
-        $qb = $this->db->getQueryBuilder();
-        $qb->update('circles_circle')
-            ->set('config', $qb->createNamedParameter($config, IQueryBuilder::PARAM_INT))
-            ->where($qb->expr()->eq('unique_id', $qb->createNamedParameter($teamId)))
-            ->executeStatement();
+    /** Circles' own app-managed flag, in a super session. */
+    protected function flagAppManaged(string $teamId, bool $on): void {
+        $this->circlesActing->asSuperSession(
+            fn () => $this->circlesActing->manager()->flagAsAppManaged($teamId, $on),
+        );
     }
 }

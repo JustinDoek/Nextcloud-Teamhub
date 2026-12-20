@@ -5,6 +5,8 @@ namespace OCA\TeamHub\BackgroundJob;
 
 use OCA\TeamHub\AppInfo\Application;
 use OCA\TeamHub\Db\TeamAdoptionMapper;
+use OCA\TeamHub\Db\TeamRegistryMapper;
+use OCA\TeamHub\Service\CollectivesService;
 use OCA\TeamHub\Service\PolicyPropagationService;
 use OCA\TeamHub\Service\ResourceDiscoveryService;
 use OCA\TeamHub\Service\TeamService;
@@ -32,6 +34,10 @@ use Psr\Log\LoggerInterface;
  *   1. The policy's governed privacy bits, applied over the team's own
  *      (`updateTeamConfig()` with the current config: the owner's choices
  *      on ungoverned bits stay, the policy's win where it governs).
+ *   1b. v4.22.42 — a circle Collectives claimed at acceptance gets that
+ *      collective as its wiki (DESIGN §2.333): bound before discovery, so
+ *      discovery records it as the team's own, and before the template, so
+ *      the template's wiki step finds it instead of making a second one.
  *   2. Discovery (`ResourceDiscoveryService::reconcileTeam()`): a Deck
  *      board or Talk room the team already has is found before the template
  *      is applied, so it is not made twice. On Nextcloud 35 the team's space
@@ -55,6 +61,8 @@ class TeamAdoptionProvisionJob extends QueuedJob {
         private IUserSession             $userSession,
         private IDBConnection            $db,
         private LoggerInterface          $logger,
+        private TeamRegistryMapper       $registry,
+        private CollectivesService       $collectives,
     ) {
         parent::__construct($time);
     }
@@ -98,6 +106,20 @@ class TeamAdoptionProvisionJob extends QueuedJob {
                 }
             }
 
+            // 1b. The collective that claimed the circle becomes its wiki.
+            $collectiveId = null;
+            if (($this->registry->find($teamId)['claimed_by'] ?? null) === TeamRegistryMapper::CLAIM_COLLECTIVES) {
+                try {
+                    $collectiveId = $this->collectives->collectiveIdForCircle($teamId);
+                    if ($collectiveId !== null) {
+                        $this->collectives->bindTeamCollective($teamId, $collectiveId);
+                    }
+                } catch (\Throwable $e) {
+                    $collectiveId = null;
+                    $notes[] = 'wiki: ' . $e->getMessage();
+                }
+            }
+
             try {
                 $this->discovery->reconcileTeam($teamId);
             } catch (\Throwable $e) {
@@ -106,6 +128,18 @@ class TeamAdoptionProvisionJob extends QueuedJob {
                 $this->logger->warning('[TeamHub][TeamAdoptionProvisionJob] discovery failed before the template', [
                     'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
                 ]);
+            }
+
+            // A row discovery wrote while the circle was not a team yet (the
+            // pending row 4.22.41 stopped writing) is accepted here rather
+            // than left for a team admin to review: the collective is
+            // already this team's wiki.
+            if ($collectiveId !== null) {
+                try {
+                    $this->discovery->acceptResource($teamId, 'collectives', (string)$collectiveId, $owner->getUID());
+                } catch (\RuntimeException) {
+                    // Not pending: discovery already recorded it as active.
+                }
             }
 
             $result = $this->propagation->applyTemplateToTeam($teamId, (string)$row['templateKey'], $owner->getUID());

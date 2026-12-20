@@ -15,7 +15,9 @@
          Everything comes from Talk's own API, as the viewer (talkApi.js), so
          Talk decides what this person may see and write. Reading here never
          marks the conversation as read. -->
-    <div class="th-chat-widget">
+    <!-- v4.22.49 - on another server, and not switched on here. -->
+    <RemoteAppNotice v-if="resources.unavailable?.talk" app="talk" :reason="resources.unavailable.talk" compact />
+    <div v-else class="th-chat-widget">
         <!-- Talk refused this viewer: not a participant of the team room. -->
         <div v-if="talkStatus.available === false" class="th-widget__state th-widget__state--empty">
             <span class="th-widget__state-text">{{ t('teamhub', 'You are not a participant in the team conversation.') }}</span>
@@ -258,6 +260,7 @@ import NcDialog from '@nextcloud/vue/components/NcDialog'
 import NcCounterBubble from '@nextcloud/vue/components/NcCounterBubble'
 import NcLoadingIcon from '@nextcloud/vue/components/NcLoadingIcon'
 import NcTextField from '@nextcloud/vue/components/NcTextField'
+import RemoteAppNotice from './RemoteAppNotice.vue'
 import Check from 'vue-material-design-icons/Check.vue'
 import Phone from 'vue-material-design-icons/Phone.vue'
 import ReplyIcon from 'vue-material-design-icons/Reply.vue'
@@ -293,6 +296,7 @@ export default {
     name: 'TeamChatWidget',
 
     components: {
+        RemoteAppNotice,
         NcButton, NcCheckboxRadioSwitch, NcCounterBubble, NcDialog, NcLoadingIcon, NcTextField,
         Check, Phone, ReplyIcon,
     },
@@ -332,7 +336,7 @@ export default {
     },
 
     computed: {
-        ...mapState(['talkStatus']),
+        ...mapState(['talkStatus', 'resources']),
 
         token() {
             return this.talkStatus.token

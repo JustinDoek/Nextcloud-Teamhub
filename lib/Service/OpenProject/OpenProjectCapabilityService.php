@@ -4,6 +4,7 @@ declare(strict_types=1);
 namespace OCA\TeamHub\Service\OpenProject;
 
 use OCA\TeamHub\Exception\OpenProjectException;
+use OCA\TeamHub\Service\OpenProject\Transport\OpenProjectCredentialStore;
 use OCP\IUserSession;
 
 /**
@@ -12,8 +13,7 @@ use OCP\IUserSession;
  * The answer is a flat, structured array — every flag a boolean the frontend
  * can branch on, plus one `errorCode` naming the first thing that is wrong,
  * in the order a person would fix them: module licensed → module switched on
- * (v4.9.16) → app installed → app enabled → host configured → user connected →
- * API reachable. Nothing in it is a secret:
+ * (v4.9.16) → connection configured → user connected → API reachable. Nothing in it is a secret:
  * the host is the URL users are sent to anyway, and the OpenProject user is
  * the name they see in OpenProject's own header.
  *
@@ -38,14 +38,15 @@ class OpenProjectCapabilityService {
         private OpenProjectMessages            $messages,
         private OpenProjectProvisioningService $provisioning,
         private IUserSession                   $userSession,
+        // v4.22.39 — the probe records the viewer's OpenProject user id.
+        private OpenProjectCredentialStore     $credentials,
     ) {
     }
 
     /**
      * @return array{
      *   moduleLicensed: bool, moduleEnabled: bool, moduleAvailable: bool,
-     *   integrationAppInstalled: bool, integrationAppEnabled: bool, hostConfigured: bool,
-     *   transport: string, workPackageEditAvailable: bool,
+     *   hostConfigured: bool, workPackageEditAvailable: bool,
      *   host: ?string, authMethod: string, userConnected: bool, apiReachable: ?bool,
      *   projectReadAvailable: bool, workPackageReadAvailable: bool,
      *   workPackageCreateAvailable: bool, provisioningAvailable: bool,
@@ -58,34 +59,20 @@ class OpenProjectCapabilityService {
         $user   = $this->userSession->getUser();
         $userId = $user?->getUID() ?? '';
 
-        // v4.9.16 — the module's three facts travel beside the app's, and the
-        // app's are reported raw (`isIntegrationAppEnabled()`): the wizard
-        // hides its card on `moduleAvailable`, and an administrator reading
-        // the envelope must be able to tell "module off" from "app off".
-        $module    = $this->module->describe();
-        $installed = $this->client->isIntegrationInstalled();
-        $enabled   = $installed && $this->client->isIntegrationAppEnabled();
-
-        // v4.13.4 — the host is the active transport's, not the official
-        // app's. Before the seam the two were the same thing and the host
-        // was read only when that app was enabled; an instance on the
-        // direct transport has a host with no official app at all, and
-        // gating on `$enabled` would have hidden it.
-        $host = $this->client->getHost();
+        // v4.9.16 — the module's three facts: the wizard hides its card on
+        // `moduleAvailable`, and an administrator reading the envelope must
+        // be able to tell "module off" from "not configured".
+        $module = $this->module->describe();
+        $host   = $this->client->getHost();
 
         $caps = [
             'moduleLicensed'             => $module['licensed'],
             'moduleEnabled'              => $module['enabled'],
             'moduleAvailable'            => $module['available'],
-            'integrationAppInstalled'    => $installed,
-            'integrationAppEnabled'      => $enabled,
             'hostConfigured'             => $host !== '',
-            // v4.13.4 — which route answers for this viewer, and whether it
-            // can write. `workPackageEditAvailable` is a fact about the
-            // transport, not about a permission: OpenProject's own `update`
-            // link still decides per work package, and the surface needs
-            // both to be true before it offers an edit.
-            'transport'                  => $this->client->transportId(),
+            // v4.13.4 — a fact about the connection, not a permission:
+            // OpenProject's own `update` link still decides per work
+            // package, and the surface needs both before it offers an edit.
             'workPackageEditAvailable'   => $this->client->supportsMethod('PATCH'),
             'host'                       => $host !== '' ? $host : null,
             'authMethod'                 => $this->client->getAuthMethod(),
@@ -148,6 +135,13 @@ class OpenProjectCapabilityService {
                 'id'   => isset($me['id']) && is_numeric($me['id']) ? (int)$me['id'] : null,
                 'name' => OpenProjectNormalizer::text((string)($me['name'] ?? '')),
             ];
+            // v4.22.39 — remembered so a news author or a team member can be
+            // matched to this account exactly. Covers OIDC users and those
+            // who connected before the id was recorded at connect time.
+            $opUserId = $caps['openProjectUser']['id'];
+            if ($opUserId !== null && $this->credentials->getOpenProjectUserId($userId) !== $opUserId) {
+                $this->credentials->setOpenProjectUserId($userId, $opUserId);
+            }
             // v4.9.6 — may this user create projects. A failure of this
             // second probe alone leaves the reads available and the flag
             // false: not being able to ask is not being allowed.

@@ -16,7 +16,8 @@
         </p>
 
         <template v-else>
-            <p v-if="!providers.length && !failed.length" class="th-shared__empty">
+            <p v-if="tablesOff" class="th-shared__note">{{ tablesOff }}</p>
+            <p v-else-if="!providers.length && !failed.length" class="th-shared__empty">
                 {{ t('teamhub', 'Nothing else is shared with this team.') }}
             </p>
 
@@ -86,6 +87,7 @@ import { mapState } from 'vuex'
 import LinkVariant from 'vue-material-design-icons/LinkVariant.vue'
 import OpenInNew from 'vue-material-design-icons/OpenInNew.vue'
 import { ICON_BODY, ICON_INLINE } from '../constants/uiTokens.js'
+import { unavailableReason, unavailableText } from '../lib/remoteApps.js'
 
 /**
  * Shared with team (v4.20.39): what other apps registered for this team
@@ -125,7 +127,12 @@ export default {
         }
     },
     computed: {
-        ...mapState(['currentTeamId']),
+        ...mapState(['currentTeamId', 'resources']),
+        /** v4.22.49 - the team's tables are on another server, and off here. */
+        tablesOff() {
+            const reason = unavailableReason(this.resources, 'tables')
+            return reason ? unavailableText('tables', reason) : ''
+        },
         failedNames() {
             const names = this.failed.map(f => f.name)
             try {
@@ -156,7 +163,6 @@ export default {
                 this.available = data?.available !== false
                 this.providers = Array.isArray(data?.providers) ? data.providers : []
                 this.failed = Array.isArray(data?.failed) ? data.failed : []
-                console.log('[TeamHub][SharedWithTeamWidget] loaded:', { providers: this.providers.length, failed: this.failed.map(f => f.id) })
             } catch (e) {
                 if (teamId === this.currentTeamId) this.error = true
             } finally {

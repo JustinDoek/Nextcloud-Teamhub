@@ -9,6 +9,7 @@ use OCP\Http\Client\IClient;
 use OCP\Http\Client\IClientService;
 use OCP\IConfig;
 use OCP\IURLGenerator;
+use OCP\Security\ICrypto;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -45,9 +46,10 @@ use Psr\Log\LoggerInterface;
 class RoomVoxClient {
 
     /**
-     * Config key holding the Bearer token. Stored via setAppValue; never
-     * returned to the UI (see TeamService::getAdminSettings — only a
-     * boolean "configured" flag is surfaced).
+     * Config key holding the Bearer token, encrypted with the instance
+     * secret since 4.22.30. Written only by `setToken()`; never returned to
+     * the UI (see TeamService::getAdminSettings — only a boolean
+     * "configured" flag is surfaced).
      */
     public const APP_VALUE_TOKEN = 'roomvox_api_token';
 
@@ -57,6 +59,12 @@ class RoomVoxClient {
     /** Connect timeout — even tighter; localhost should never take this long to accept. */
     private const CONNECT_TIMEOUT = 3;
 
+    /**
+     * How every RoomVox token starts. A stored value with this prefix was
+     * written before 4.22.30 and is not encrypted (`ICrypto` output is hex).
+     */
+    private const TOKEN_PREFIX = 'rvx_';
+
     private ?IClient $client = null;
 
     public function __construct(
@@ -64,6 +72,7 @@ class RoomVoxClient {
         private IConfig          $config,
         private IURLGenerator    $urlGenerator,
         private LoggerInterface  $logger,
+        private ICrypto          $crypto,
     ) {
     }
 
@@ -258,10 +267,39 @@ class RoomVoxClient {
     }
 
     /**
-     * Read the stored token. Empty string = none configured.
+     * Store the token, encrypted. An empty string removes it, so that "is one
+     * configured" stays answerable from the raw value.
+     */
+    public function setToken(string $token): void {
+        if ($token === '') {
+            $this->config->deleteAppValue(Application::APP_ID, self::APP_VALUE_TOKEN);
+            return;
+        }
+        $this->config->setAppValue(Application::APP_ID, self::APP_VALUE_TOKEN, $this->crypto->encrypt($token));
+    }
+
+    /**
+     * Read the stored token. Empty string = none configured, or one this
+     * instance can no longer read (its secret was replaced), which needs the
+     * same answer: enter the token again.
+     *
+     * A value from before 4.22.30 is still readable, so bookings keep working
+     * until the repair step `EncryptRoomVoxToken` has run.
      */
     private function getToken(): string {
-        return $this->config->getAppValue(Application::APP_ID, self::APP_VALUE_TOKEN, '');
+        $stored = $this->config->getAppValue(Application::APP_ID, self::APP_VALUE_TOKEN, '');
+        if ($stored === '' || str_starts_with($stored, self::TOKEN_PREFIX)) {
+            return $stored;
+        }
+        try {
+            return $this->crypto->decrypt($stored);
+        } catch (\Throwable) {
+            // Neither the value nor the exception's text: it may carry input.
+            $this->logger->warning('[TeamHub][RoomVoxClient] The stored RoomVox token could not be decrypted', [
+                'app' => Application::APP_ID,
+            ]);
+            return '';
+        }
     }
 
     private function httpClient(): IClient {

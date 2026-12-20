@@ -17,179 +17,157 @@
             :initial-features="roomBrowser.features || []"
             @pick="onRoomPicked"
             @back="closeRoomBrowser({})" />
-        <div v-show="!roomBrowser" class="suggest-wizard">
-            <h2 class="suggest-wizard__heading">
-                <AccountGroupIcon v-if="!lockAttendees" :size="ICON_BODY" aria-hidden="true" />
-                <CalendarClock v-else :size="ICON_BODY" aria-hidden="true" />
-                {{ headingLabel }}
-            </h2>
+        <!-- v4.22.52 (DESIGN §2.336) — one question per slide. The slides move
+             sideways and all stay mounted (v-show), so going back loses
+             nothing. Which slides there are and what each one needs is in
+             src/lib/meetingSteps.js. -->
+        <div v-show="!roomBrowser" ref="wizard" class="suggest-wizard">
+            <header class="suggest-wizard__header">
+                <p class="suggest-wizard__progress">
+                    {{ headingLabel }} · {{ t('teamhub', 'Step {current} of {total}', { current: stepIndex + 1, total: steps.length }) }}
+                </p>
+                <!-- Takes the focus when the slide changes, so a screen reader
+                     reads the new subject and Tab goes on from there. -->
+                <h2 ref="heading" class="suggest-wizard__heading" tabindex="-1">{{ stepLabel(step) }}</h2>
+            </header>
 
-            <!-- Step indicator — two compact pills -->
-            <ol class="suggest-wizard__stepbar" aria-label="meeting wizard progress">
-                <li :class="['suggest-wizard__stepbar-item', { 'suggest-wizard__stepbar-item--active': step === 1 }]">
-                    {{ t('teamhub', '1. Who & When') }}
-                </li>
-                <li :class="['suggest-wizard__stepbar-item', { 'suggest-wizard__stepbar-item--active': step === 2 }]">
-                    {{ t('teamhub', '2. Setup') }}
-                </li>
-            </ol>
-
-            <!-- ────────────────────────────────────────────────────────────────
-                 STEP 1 — Who & When
-                 Combines the legacy steps 1 (attendees), 2 (meeting type),
-                 3 (target date), and 4 (suggestions) into a single screen.
-                 Suggestions auto-load when date or meeting-type changes.
-            ──────────────────────────────────────────────────────────────── -->
-            <div v-if="step === 1" class="suggest-wizard__step">
-
-                <!-- Title — moved up so it carries through the whole flow -->
-                <div class="suggest-wizard__field">
-                    <label class="suggest-wizard__label" for="meeting-title">
-                        {{ t('teamhub', 'Title') }}
-                    </label>
-                    <NcTextField
-                        id="meeting-title"
-                        v-model="title"
-                        class="suggest-wizard__input"
-                        :class="{ 'suggest-wizard__input--error': !!titleError }"
-                        :placeholder="t('teamhub', 'e.g. Weekly sync')"
-                        label-outside />
-                    <p v-if="titleError" class="suggest-wizard__error">{{ titleError }}</p>
-                </div>
-
-                <!-- Two-column row: attendees on the left, schedule controls on the right -->
-                <div class="suggest-wizard__two-col">
-                    <!-- Left: attendees -->
-                    <section class="suggest-wizard__col" :aria-label="t('teamhub', 'Attendees')">
-                        <div v-if="prefillBanner" class="suggest-wizard__prefill-banner" role="status">
-                            {{ prefillBanner }}
+            <div class="suggest-wizard__viewport">
+                <!-- What: title, online or office, description -->
+                <Transition :name="slideName">
+                    <section v-show="step === 'what'" class="suggest-wizard__slide" :aria-label="stepLabel('what')">
+                        <p v-if="prefillBanner" class="suggest-wizard__hint">{{ prefillBanner }}</p>
+                        <div>
+                            <label class="suggest-wizard__label" for="meeting-title">{{ t('teamhub', 'Title') }}</label>
+                            <NcTextField
+                                id="meeting-title"
+                                v-model="title"
+                                :placeholder="t('teamhub', 'e.g. Weekly sync')"
+                                :error="!!titleError"
+                                :helper-text="titleError"
+                                label-outside
+                                @keydown.enter.prevent="next" />
                         </div>
-                        <div class="suggest-wizard__col-header">
+                        <div>
+                            <span class="suggest-wizard__label">{{ t('teamhub', 'Meeting type') }}</span>
+                            <div class="suggest-wizard__pills" role="group" :aria-label="t('teamhub', 'Meeting type')">
+                                <NcButton
+                                    v-for="opt in meetingTypes"
+                                    :key="opt.id"
+                                    class="suggest-wizard__pill"
+                                    :pressed="meetingType === opt.id"
+                                    @click="onMeetingTypeChange(opt.id)">
+                                    <template #icon><component :is="opt.icon" :size="ICON_BODY" /></template>
+                                    {{ opt.label }}
+                                </NcButton>
+                            </div>
+                        </div>
+                        <!-- An approver meeting comes with its people. -->
+                        <div v-if="lockAttendees">
                             <span class="suggest-wizard__label">{{ t('teamhub', 'Attendees') }}</span>
-                            <button
-                                v-if="!lockAttendees && members.length > 0"
-                                type="button"
-                                class="suggest-wizard__toolbtn"
-                                @click="toggleSelectAll">
-                                {{ allSelected ? t('teamhub', 'Clear all') : t('teamhub', 'Select all') }}
-                            </button>
+                            <NcLoadingIcon v-if="loadingMembers" :size="ICON_BODY" />
+                            <p v-else class="suggest-wizard__text">{{ attendeeNames }}</p>
                         </div>
-                        <p v-if="!lockAttendees" class="suggest-wizard__hint suggest-wizard__count">
-                            {{ n('teamhub', '%n member selected', '%n members selected', selectedCount, { n: selectedCount }) }}
-                        </p>
+                        <div>
+                            <label class="suggest-wizard__label" for="meeting-description">{{ t('teamhub', 'Description (optional)') }}</label>
+                            <NcTextArea
+                                id="meeting-description"
+                                v-model="description"
+                                rows="3"
+                                label-outside />
+                        </div>
+                        <div>
+                            <label class="suggest-wizard__label" for="meeting-category">{{ t('teamhub', 'Category (optional)') }}</label>
+                            <NcTextField
+                                id="meeting-category"
+                                v-model="categories"
+                                label-outside />
+                        </div>
+                    </section>
+                </Transition>
+
+                <!-- Who: the attendees -->
+                <Transition :name="slideName">
+                    <section v-show="step === 'who'" class="suggest-wizard__slide" :aria-label="stepLabel('who')">
+                        <div class="suggest-wizard__bar">
+                            <span class="suggest-wizard__hint" aria-live="polite">
+                                {{ n('teamhub', '%n member selected', '%n members selected', selectedCount, { n: selectedCount }) }}
+                            </span>
+                            <NcButton v-if="members.length > 0" variant="tertiary" @click="toggleSelectAll">
+                                {{ allSelected ? t('teamhub', 'Clear all') : t('teamhub', 'Select all') }}
+                            </NcButton>
+                        </div>
+                        <NcTextField
+                            v-if="members.length > memberSearchFrom"
+                            v-model="memberQuery"
+                            type="search"
+                            :label="t('teamhub', 'Search members')" />
                         <NcLoadingIcon v-if="loadingMembers" :size="ICON_LARGE" />
+                        <p v-else-if="members.length > 0 && displayedMembers.length === 0" class="suggest-wizard__hint">
+                            {{ t('teamhub', 'No members match the search.') }}
+                        </p>
                         <ul v-else class="suggest-wizard__members">
-                            <li
-                                v-for="m in displayedMembers"
-                                :key="m.userId"
-                                class="suggest-wizard__member">
+                            <li v-for="m in displayedMembers" :key="m.userId">
                                 <NcCheckboxRadioSwitch
                                     :model-value="!!checked[m.userId]"
-                                    :disabled="lockAttendees"
                                     @update:model-value="val => setChecked(m.userId, val)">
                                     {{ m.displayName || m.userId }}
                                 </NcCheckboxRadioSwitch>
                             </li>
                         </ul>
                     </section>
+                </Transition>
 
-                    <!-- Right: schedule (type + date + suggestions) -->
-                    <section class="suggest-wizard__col" :aria-label="t('teamhub', 'Schedule')">
-                        <span class="suggest-wizard__label">{{ t('teamhub', 'Meeting type') }}</span>
-                        <div class="suggest-wizard__pills" role="radiogroup" :aria-label="t('teamhub', 'Meeting type')">
-                            <NcButton
-                                v-for="opt in [
-                                    { v: 'online', label: t('teamhub', 'Online') },
-                                    { v: 'office', label: t('teamhub', 'Office') },
-                                ]"
-                                :key="opt.v"
-                                class="suggest-wizard__pill"
-                                :class="{ 'suggest-wizard__pill--selected': meetingType === opt.v }"
-                                @click="onMeetingTypeChange(opt.v)"
-                                :pressed="meetingType === opt.v"
-                                variant="tertiary">
-                                {{ opt.label }}
-                            </NcButton>
-                        </div>
-
-                        <!-- Presence-driven suggestion flow (default) -->
+                <!-- When: a suggested half-day and time, or a date by hand -->
+                <Transition :name="slideName">
+                    <section v-show="step === 'when'" class="suggest-wizard__slide" :aria-label="stepLabel('when')">
                         <template v-if="presenceAvailable">
-                            <label class="suggest-wizard__label" for="suggest-date">
-                                {{ t('teamhub', 'Target date') }}
-                            </label>
-                            <input
-                                id="suggest-date"
-                                v-model="pickedDate"
-                                type="date"
-                                :min="todayDate"
-                                class="suggest-wizard__input"
-                                @change="onTargetDateChange" />
+                            <div class="suggest-wizard__fields">
+                                <div>
+                                    <label class="suggest-wizard__label" for="suggest-date">{{ t('teamhub', 'Target date') }}</label>
+                                    <input
+                                        id="suggest-date"
+                                        v-model="pickedDate"
+                                        type="date"
+                                        :min="todayDate"
+                                        class="suggest-wizard__input"
+                                        @change="onTargetDateChange">
+                                </div>
+                                <!-- v4.20.17 — the Roster template picker's fix
+                                     (DESIGN §2.252): the select sits in a box of
+                                     its own width and fills it. -->
+                                <div class="suggest-wizard__duration">
+                                    <label for="suggest-wizard-duration" class="suggest-wizard__label">{{ t('teamhub', 'Duration') }}</label>
+                                    <div class="suggest-wizard__duration-field">
+                                        <NcSelect
+                                            v-model.number="durationMinutes"
+                                            input-id="suggest-wizard-duration"
+                                            :aria-label-combobox="t('teamhub', 'Duration')"
+                                            label-outside
+                                            :options="durationOptions"
+                                            :reduce="o => o.id"
+                                            :clearable="false"
+                                            @update:model-value="fetchTimeslots" />
+                                    </div>
+                                </div>
+                            </div>
                             <p class="suggest-wizard__hint">
                                 {{ t('teamhub', 'We’ll suggest the best half-days within three working days of this date.') }}
                             </p>
-                        </template>
 
-                        <!-- Manual schedule fallback — when the presence module
-                             is off (globally or for this team) we can't compute
-                             suggestions, so the user picks date/start/end by
-                             hand. eventDate / eventStart / eventEnd are the
-                             same fields the submit path reads from, so no
-                             extra plumbing is needed. -->
-                        <template v-else>
-                            <label class="suggest-wizard__label" for="manual-date">
-                                {{ t('teamhub', 'Date') }}
-                            </label>
-                            <input
-                                id="manual-date"
-                                v-model="eventDate"
-                                type="date"
-                                :min="todayDate"
-                                class="suggest-wizard__input" />
-                            <div class="suggest-wizard__time-row">
-                                <div class="suggest-wizard__time-col">
-                                    <label class="suggest-wizard__label" for="manual-start">
-                                        {{ t('teamhub', 'Start time') }}
-                                    </label>
-                                    <input
-                                        id="manual-start"
-                                        v-model="eventStart"
-                                        type="time"
-                                        class="suggest-wizard__input" />
-                                </div>
-                                <div class="suggest-wizard__time-col">
-                                    <label class="suggest-wizard__label" for="manual-end">
-                                        {{ t('teamhub', 'End time') }}
-                                    </label>
-                                    <input
-                                        id="manual-end"
-                                        v-model="eventEnd"
-                                        type="time"
-                                        class="suggest-wizard__input"
-                                        :class="{ 'suggest-wizard__input--error': eventEnd && eventStart && eventEnd <= eventStart }" />
-                                </div>
-                            </div>
-                            <p v-if="eventEnd && eventStart && eventEnd <= eventStart" class="suggest-wizard__error">
-                                {{ t('teamhub', 'End time must be after start time') }}
-                            </p>
-                            <p class="suggest-wizard__hint suggest-wizard__hint--info">
-                                {{ t('teamhub', 'Enable the People module for date/time suggestions.') }}
-                            </p>
-                        </template>
-
-                        <!-- Suggestions list — auto-loaded. Only relevant in
-                             the presence-driven flow. -->
-                        <div v-if="presenceAvailable && selectedCount > 0" class="suggest-wizard__suggest-block" aria-live="polite">
-                            <NcLoadingIcon v-if="loadingSuggestions" :size="ICON_BODY" />
-                            <template v-else>
-                                <p v-if="suggestions.length === 0" class="suggest-wizard__empty">
+                            <div aria-live="polite">
+                                <NcLoadingIcon v-if="loadingSuggestions" :size="ICON_BODY" />
+                                <p v-else-if="suggestions.length === 0" class="suggest-wizard__hint">
                                     {{ t('teamhub', 'No suitable half-days near that date. Try another date or meeting type.') }}
                                 </p>
+                                <!-- Selection tiles: a documented raw <button>
+                                     carve-out (ui-standards). -->
                                 <ul v-else class="suggest-wizard__suggestions">
                                     <li v-for="(s, i) in suggestions" :key="`half-${i}`" class="suggest-wizard__suggestion-row">
                                         <button
                                             type="button"
                                             class="suggest-wizard__suggestion"
                                             :class="{ 'suggest-wizard__suggestion--active': chosenIndex === i }"
+                                            :aria-pressed="chosenIndex === i ? 'true' : 'false'"
                                             @click="chooseSuggestion(i)">
                                             <span class="suggest-wizard__suggestion-when">{{ formatSuggestion(s) }}</span>
                                             <span class="suggest-wizard__suggestion-why">{{ describeSuggestion(s) }}</span>
@@ -198,306 +176,250 @@
                                         <UnavailableAttendees :people="s.unavailable || []" />
                                     </li>
                                 </ul>
+                            </div>
 
-                                <!-- Inline timeslot picker, shown after a half-day is selected -->
-                                <div v-if="chosenIndex !== null" class="suggest-wizard__timeslots-inline" aria-live="polite">
-                                    <div class="suggest-wizard__timeslots-header">
-                                        <span class="suggest-wizard__label">{{ t('teamhub', 'Pick a time') }}</span>
-                                        <!-- v4.20.17 — the Roster template picker's
-                                             fix (DESIGN §2.252, §2.231): the select
-                                             sits in a box of its own width and fills
-                                             it, so closed, open and the menu are one
-                                             piece; `input-id` + `<label for>` instead
-                                             of a wrapping label, whose small text
-                                             size used to leak into the control. -->
-                                        <div class="suggest-wizard__duration">
-                                            <label for="suggest-wizard-duration" class="suggest-wizard__duration-label">
-                                                {{ t('teamhub', 'Duration') }}
-                                            </label>
-                                            <div class="suggest-wizard__duration-field">
-                                                <NcSelect
-                                                    v-model.number="durationMinutes"
-                                                    input-id="suggest-wizard-duration"
-                                                    :aria-label-combobox="t('teamhub', 'Duration')"
-                                                    @update:model-value="fetchTimeslots"
-                                                    label-outside
-                                                    :options="[{ id: 30, label: t('teamhub', '30 min') }, { id: 45, label: t('teamhub', '45 min') }, { id: 60, label: t('teamhub', '1 hour') }, { id: 90, label: t('teamhub', '1.5 hours') }, { id: 120, label: t('teamhub', '2 hours') }]"
-                                                    :reduce="o => o.id"
-                                                    :clearable="false" />
-                                            </div>
-                                        </div>
-                                    </div>
-                                    <NcLoadingIcon v-if="loadingTimeslots" :size="ICON_BODY" />
-                                    <template v-else>
-                                        <p v-if="timeslots.length === 0" class="suggest-wizard__empty">
-                                            {{ t('teamhub', 'No conflict-free windows in that half-day.') }}
-                                        </p>
-                                        <ul v-else class="suggest-wizard__suggestions">
-                                            <li v-for="(ts, i) in timeslots" :key="`ts-${i}`" class="suggest-wizard__suggestion-row">
-                                                <button
-                                                    type="button"
-                                                    class="suggest-wizard__suggestion suggest-wizard__suggestion--compact"
-                                                    :class="{ 'suggest-wizard__suggestion--active': chosenTimeslotIndex === i }"
-                                                    @click="chooseTimeslot(i)">
-                                                    <span class="suggest-wizard__suggestion-when">{{ ts.start }}–{{ ts.end }}</span>
-                                                    <span class="suggest-wizard__suggestion-why">{{ describeTimeslot(ts) }}</span>
-                                                </button>
-                                                <UnavailableAttendees :people="ts.unavailable || []" />
-                                            </li>
-                                        </ul>
-                                    </template>
+                            <div v-if="chosenIndex !== null" aria-live="polite">
+                                <h3 class="suggest-wizard__label">{{ t('teamhub', 'Pick a time') }}</h3>
+                                <NcLoadingIcon v-if="loadingTimeslots" :size="ICON_BODY" />
+                                <p v-else-if="timeslots.length === 0" class="suggest-wizard__hint">
+                                    {{ t('teamhub', 'No conflict-free windows in that half-day.') }}
+                                </p>
+                                <ul v-else class="suggest-wizard__suggestions">
+                                    <li v-for="(ts, i) in timeslots" :key="`ts-${i}`" class="suggest-wizard__suggestion-row">
+                                        <button
+                                            type="button"
+                                            class="suggest-wizard__suggestion"
+                                            :class="{ 'suggest-wizard__suggestion--active': chosenTimeslotIndex === i }"
+                                            :aria-pressed="chosenTimeslotIndex === i ? 'true' : 'false'"
+                                            @click="chooseTimeslot(i)">
+                                            <span class="suggest-wizard__suggestion-when">{{ ts.start }}-{{ ts.end }}</span>
+                                            <span class="suggest-wizard__suggestion-why">{{ describeTimeslot(ts) }}</span>
+                                        </button>
+                                        <UnavailableAttendees :people="ts.unavailable || []" />
+                                    </li>
+                                </ul>
+                            </div>
+                        </template>
+
+                        <!-- By hand: without the People module there is nothing to
+                             suggest from. The same fields the submit reads. -->
+                        <template v-else>
+                            <div class="suggest-wizard__fields">
+                                <div>
+                                    <label class="suggest-wizard__label" for="manual-date">{{ t('teamhub', 'Date') }}</label>
+                                    <input id="manual-date" v-model="eventDate" type="date" :min="todayDate" class="suggest-wizard__input">
                                 </div>
-                            </template>
+                                <div>
+                                    <label class="suggest-wizard__label" for="manual-start">{{ t('teamhub', 'Start time') }}</label>
+                                    <input id="manual-start" v-model="eventStart" type="time" class="suggest-wizard__input">
+                                </div>
+                                <div>
+                                    <label class="suggest-wizard__label" for="manual-end">{{ t('teamhub', 'End time') }}</label>
+                                    <input id="manual-end" v-model="eventEnd" type="time" class="suggest-wizard__input">
+                                </div>
+                            </div>
+                            <p class="suggest-wizard__hint">
+                                {{ t('teamhub', 'Enable the People module for date/time suggestions.') }}
+                            </p>
+                        </template>
+
+                        <!-- v4.20.8 — Repeat, as Nextcloud Calendar offers it.
+                             Licensed: hidden on an unlicensed instance, and the
+                             server refuses a series from one anyway. Before the
+                             room, so the finder checks every date. -->
+                        <div v-if="licensed">
+                            <RecurrenceEditor v-model="recurrence" :date="eventDate" />
                         </div>
-                        <p v-else-if="presenceAvailable" class="suggest-wizard__hint">
-                            {{ t('teamhub', 'Pick at least one attendee to see suggested times.') }}
-                        </p>
                     </section>
-                </div>
-            </div>
+                </Transition>
 
-            <!-- ────────────────────────────────────────────────────────────────
-                 STEP 2 — Setup
-                 Description, room, Talk, notes, agenda options. Submit.
-            ──────────────────────────────────────────────────────────────── -->
-            <div v-if="step === 2" class="suggest-wizard__step">
+                <!-- Where: a room or a location, and Talk. Built on the first
+                     visit, so the room finder asks nothing before there is a
+                     time to ask about. -->
+                <Transition :name="slideName">
+                    <section v-show="step === 'where'" class="suggest-wizard__slide" :aria-label="stepLabel('where')">
+                        <template v-if="reached.includes('where')">
+                            <div v-if="loadingRooms" class="suggest-wizard__hint">
+                                <NcLoadingIcon :size="ICON_BODY" /> {{ t('teamhub', 'Looking up rooms…') }}
+                            </div>
+                            <!-- v4.20.8 — an online meeting books no room: the
+                                 free-text location stays for a link. -->
+                            <div v-else-if="rooms.length > 0 && meetingType !== 'online'">
+                                <RoomFinder
+                                    ref="roomFinder"
+                                    v-model="selectedRoom"
+                                    :team-id="teamId"
+                                    :rooms="finderRooms"
+                                    :recurrence="recurrenceParam"
+                                    :date="eventDate"
+                                    :start-time="eventStart"
+                                    :end-time="eventEnd"
+                                    :people-count="selectedCount + 1"
+                                    :preferred-building="preferredBuilding"
+                                    equipment
+                                    @browse="v => roomBrowser = v" />
+                            </div>
+                            <div v-else>
+                                <label class="suggest-wizard__label" for="meeting-location">{{ t('teamhub', 'Location (optional)') }}</label>
+                                <NcTextField id="meeting-location" v-model="location" label-outside />
+                            </div>
+                            <div>
+                                <NcCheckboxRadioSwitch
+                                    type="checkbox"
+                                    :model-value="effectiveIncludeTalk"
+                                    :disabled="meetingType === 'online'"
+                                    @update:model-value="v => includeTalkChoice = v">
+                                    {{ t('teamhub', 'Add Talk meeting') }}
+                                </NcCheckboxRadioSwitch>
+                                <p v-if="meetingType === 'online'" class="suggest-wizard__hint">
+                                    {{ t('teamhub', 'Always included for online meetings.') }}
+                                </p>
+                            </div>
+                        </template>
+                    </section>
+                </Transition>
 
-                <!-- Summary banner: what we already have from step 1 -->
-                <div class="suggest-wizard__summary">
-                    <div class="suggest-wizard__summary-row">
-                        <strong>{{ title || t('teamhub', '(untitled)') }}</strong>
-                    </div>
-                    <div class="suggest-wizard__summary-row">
-                        <CalendarClock :size="ICON_INLINE" aria-hidden="true" />
-                        {{ formatChosenWhen() }}
-                    </div>
-                    <div class="suggest-wizard__summary-row">
-                        <AccountGroupIcon :size="ICON_INLINE" aria-hidden="true" />
-                        {{ n('teamhub', '%n attendee', '%n attendees', selectedCount, { n: selectedCount }) }}
-                    </div>
-                </div>
+                <!-- Meeting notes (Add meeting) or Check (approver meeting),
+                     with the whole meeting in one look. -->
+                <Transition :name="slideName">
+                    <section v-show="step === lastStep" class="suggest-wizard__slide" :aria-label="stepLabel(lastStep)">
+                        <!-- Only Add meeting makes notes: the approver meeting
+                             keeps the plain /calendar/events path. -->
+                        <template v-if="!lockAttendees">
+                            <p class="suggest-wizard__hint">
+                                {{ t('teamhub', 'A notes file is created in the team Meetings folder and linked from the calendar event.') }}
+                            </p>
+                            <div>
+                                <label class="suggest-wizard__label" for="meeting-filename">{{ t('teamhub', 'Notes filename') }}</label>
+                                <NcTextField
+                                    id="meeting-filename"
+                                    v-model="filename"
+                                    :helper-text="t('teamhub', 'Saved as {filename}.md', { filename: filename || '…' })"
+                                    label-outside />
+                            </div>
 
-                <!-- v4.20.8 — Repeat, as Nextcloud Calendar offers it. Licensed:
-                     hidden on an unlicensed instance, and the server refuses a
-                     series from one anyway. Above the room so the finder
-                     checks every date of the series. -->
-                <div v-if="licensed" class="suggest-wizard__field">
-                    <RecurrenceEditor v-model="recurrence" :date="eventDate" />
-                </div>
+                            <!-- Agenda sources -->
+                            <div class="suggest-wizard__agenda-grid">
+                                <NcCheckboxRadioSwitch
+                                    v-model="askAgenda"
+                                    type="checkbox"
+                                    :disabled="!effectiveIncludeTalk">
+                                    {{ t('teamhub', 'Ask team for agenda items') }}
+                                </NcCheckboxRadioSwitch>
+                                <NcCheckboxRadioSwitch v-model="includeOverdueTasks" type="checkbox">
+                                    {{ t('teamhub', 'Add overdue Deck tasks') }}
+                                </NcCheckboxRadioSwitch>
+                                <NcCheckboxRadioSwitch v-model="includeUnscheduledTasks" type="checkbox">
+                                    {{ t('teamhub', 'Add unscheduled Deck tasks') }}
+                                </NcCheckboxRadioSwitch>
+                                <NcCheckboxRadioSwitch v-model="includeProposals" type="checkbox">
+                                    {{ t('teamhub', 'Discuss proposals awaiting a decision') }}
+                                </NcCheckboxRadioSwitch>
+                            </div>
+                            <p v-if="askAgenda && !effectiveIncludeTalk" class="suggest-wizard__hint suggest-wizard__hint--warn">
+                                {{ t('teamhub', 'Asking for agenda items needs Talk. Turn on “Add Talk meeting” under Where.') }}
+                            </p>
 
-                <!-- v4.20.10 — a series in the Add meeting flow: each later date
-                     gets its own notes file and a reminder in the team chat
-                     this many days before it (MeetingSeriesPrepJob). -->
-                <div v-if="recurrenceParam && !lockAttendees" class="suggest-wizard__field">
-                    <label class="suggest-wizard__label" for="meeting-reminder-days">
-                        {{ t('teamhub', 'Notes and chat reminder') }}
-                    </label>
-                    <NcSelect
-                        v-model="reminderDays"
-                        input-id="meeting-reminder-days"
-                        class="suggest-wizard__input"
-                        label-outside
-                        :options="reminderOptions"
-                        :reduce="o => o.id"
-                        :clearable="false"
-                        :aria-label-combobox="t('teamhub', 'Notes and chat reminder')" />
-                    <p class="suggest-wizard__hint">
-                        {{ t('teamhub', 'Each meeting gets its own notes file, and the attendees are mentioned in the team chat with a link to it.') }}
-                    </p>
-                </div>
+                            <!-- Which categories the proposals come from. All are
+                                 on at first; none sends no filter, and the line
+                                 below says so. -->
+                            <div v-if="includeProposals && proposalCategories.length > 0">
+                                <div class="suggest-wizard__bar">
+                                    <span class="suggest-wizard__label">{{ t('teamhub', 'From categories') }}</span>
+                                    <NcButton variant="tertiary" @click="toggleAllProposalCategories">
+                                        {{ selectedProposalCategories.length === proposalCategories.length
+                                            ? t('teamhub', 'Clear all')
+                                            : t('teamhub', 'Select all') }}
+                                    </NcButton>
+                                </div>
+                                <div class="suggest-wizard__cat-chips" role="group" :aria-label="t('teamhub', 'Proposal categories')">
+                                    <NcButton
+                                        v-for="cat in proposalCategories"
+                                        :key="cat"
+                                        :pressed="selectedProposalCategories.includes(cat)"
+                                        @click="toggleProposalCategory(cat)">
+                                        {{ cat }}
+                                    </NcButton>
+                                </div>
+                                <p class="suggest-wizard__hint">{{ proposalCategoryHint }}</p>
+                            </div>
+                        </template>
 
-                <!-- Description -->
-                <div class="suggest-wizard__field">
-                    <label class="suggest-wizard__label" for="meeting-description">
-                        {{ t('teamhub', 'Description (optional)') }}
-                    </label>
-                    <NcTextArea
-                        id="meeting-description"
-                        v-model="description"
-                        rows="3"
-                        class="suggest-wizard__input suggest-wizard__textarea"
-                        label-outside />
-                </div>
-
-                <!-- Room finder (v4.20.0) — building, people, and which rooms
-                     are free in the slot chosen in step 1. Only when RoomVox /
-                     CRM rooms exist; otherwise the free-text location below.
-                     The RoomVox / invitation hint moved into RoomFinder, still
-                     following the picked room's `source` (v4.13.74). -->
-                <div v-if="loadingRooms" class="suggest-wizard__field">
-                    <NcLoadingIcon :size="ICON_BODY" /> {{ t('teamhub', 'Looking up rooms…') }}
-                </div>
-                <!-- v4.20.8 — an online meeting books no room: the finder is
-                     hidden and the free-text location stays for a link. -->
-                <div v-else-if="rooms.length > 0 && meetingType !== 'online'" class="suggest-wizard__field">
-                    <RoomFinder
-                        ref="roomFinder"
-                        v-model="selectedRoom"
-                        :team-id="teamId"
-                        :rooms="finderRooms"
-                        :recurrence="recurrenceParam"
-                        :date="eventDate"
-                        :start-time="eventStart"
-                        :end-time="eventEnd"
-                        :people-count="selectedCount + 1"
-                        :preferred-building="preferredBuilding"
-                        equipment
-                        @browse="v => roomBrowser = v" />
-                </div>
-                <div v-else class="suggest-wizard__field">
-                    <label class="suggest-wizard__label" for="meeting-location">
-                        {{ t('teamhub', 'Location (optional)') }}
-                    </label>
-                    <NcTextField
-                        id="meeting-location"
-                        v-model="location"
-                        class="suggest-wizard__input"
-                        label-outside />
-                </div>
-
-                <!-- Category — kept for the legacy approver-meeting flow; optional otherwise -->
-                <div class="suggest-wizard__field">
-                    <label class="suggest-wizard__label" for="meeting-category">
-                        {{ t('teamhub', 'Category (optional)') }}
-                    </label>
-                    <NcTextField
-                        id="meeting-category"
-                        v-model="categories"
-                        class="suggest-wizard__input"
-                        label-outside />
-                </div>
-
-                <!-- Talk toggle -->
-                <div class="suggest-wizard__field">
-                    <NcCheckboxRadioSwitch
-                        type="checkbox"
-                        :model-value="effectiveIncludeTalk"
-                        :disabled="meetingType === 'online'"
-                        @update:model-value="v => includeTalkChoice = v">
-                        {{ t('teamhub', 'Add Talk meeting') }}
-                    </NcCheckboxRadioSwitch>
-                    <p v-if="meetingType === 'online'" class="suggest-wizard__hint">
-                        {{ t('teamhub', 'Always included for online meetings.') }}
-                    </p>
-                </div>
-
-                <!-- Meeting notes section — only in the new Add Meeting flow.
-                     The approver-meeting flow (lockAttendees=true) keeps the
-                     simpler /calendar/events path with no notes file. -->
-                <div v-if="!lockAttendees" class="suggest-wizard__notes-block">
-                    <div class="suggest-wizard__notes-header">
-                        <FileDocumentIcon :size="ICON_BODY" aria-hidden="true" />
-                        <h3 class="suggest-wizard__notes-title">{{ t('teamhub', 'Meeting notes') }}</h3>
-                    </div>
-                    <p class="suggest-wizard__hint suggest-wizard__hint--block">
-                        {{ t('teamhub', 'A notes file is created in the team Meetings folder and linked from the calendar event.') }}
-                    </p>
-
-                    <div class="suggest-wizard__field">
-                        <label class="suggest-wizard__label" for="meeting-filename">
-                            {{ t('teamhub', 'Notes filename') }}
-                        </label>
-                        <NcTextField
-                            id="meeting-filename"
-                            v-model="filename"
-                            class="suggest-wizard__input"
-                            label-outside />
-                        <p class="suggest-wizard__hint">
-                            {{ t('teamhub', 'Saved as {filename}.md', { filename: filename || '…' }) }}
-                        </p>
-                    </div>
-
-                    <!-- Agenda sources -->
-                    <div class="suggest-wizard__agenda-grid">
-                        <NcCheckboxRadioSwitch
-                            v-model="askAgenda"
-                            type="checkbox"
-                            :disabled="!effectiveIncludeTalk">
-                            {{ t('teamhub', 'Ask team for agenda items') }}
-                        </NcCheckboxRadioSwitch>
-                        <NcCheckboxRadioSwitch
-                            v-model="includeOverdueTasks"
-                            type="checkbox">
-                            {{ t('teamhub', 'Add overdue Deck tasks') }}
-                        </NcCheckboxRadioSwitch>
-                        <NcCheckboxRadioSwitch
-                            v-model="includeUnscheduledTasks"
-                            type="checkbox">
-                            {{ t('teamhub', 'Add unscheduled Deck tasks') }}
-                        </NcCheckboxRadioSwitch>
-                        <NcCheckboxRadioSwitch
-                            v-model="includeProposals"
-                            type="checkbox">
-                            {{ t('teamhub', 'Discuss proposals awaiting a decision') }}
-                        </NcCheckboxRadioSwitch>
-                    </div>
-
-                    <!-- Category multi-select for proposals. Only shown when
-                         the master toggle is on AND we successfully loaded a
-                         non-empty list of categories. Default selection =
-                         all categories ticked. Empty selection sends no
-                         filter — UI hint makes that explicit. -->
-                    <div v-if="includeProposals && proposalCategories.length > 0" class="suggest-wizard__cat-block">
-                        <div class="suggest-wizard__cat-header">
-                            <span class="suggest-wizard__label suggest-wizard__label--inline">
-                                {{ t('teamhub', 'From categories') }}
-                            </span>
-                            <NcButton
-                                class="suggest-wizard__toolbtn"
-                                @click="toggleAllProposalCategories"
-                                variant="tertiary">
-                                {{ selectedProposalCategories.length === proposalCategories.length
-                                ? t('teamhub', 'Clear all')
-                                : t('teamhub', 'Select all') }}
-                            </NcButton>
+                        <!-- v4.20.10 — each later date of a series gets its own
+                             notes file and a reminder in the team chat this many
+                             days before it (MeetingSeriesPrepJob). -->
+                        <div v-if="recurrenceParam && !lockAttendees">
+                            <label class="suggest-wizard__label" for="meeting-reminder-days">{{ t('teamhub', 'Notes and chat reminder') }}</label>
+                            <NcSelect
+                                v-model="reminderDays"
+                                input-id="meeting-reminder-days"
+                                label-outside
+                                :options="reminderOptions"
+                                :reduce="o => o.id"
+                                :clearable="false"
+                                :aria-label-combobox="t('teamhub', 'Notes and chat reminder')" />
+                            <p class="suggest-wizard__hint">
+                                {{ t('teamhub', 'Each meeting gets its own notes file, and the attendees are mentioned in the team chat with a link to it.') }}
+                            </p>
                         </div>
-                        <div class="suggest-wizard__cat-chips" role="group" :aria-label="t('teamhub', 'Proposal categories')">
-                            <NcButton
-                                v-for="cat in proposalCategories"
-                                :key="cat"
-                                class="suggest-wizard__chip"
-                                :class="{ 'suggest-wizard__chip--selected': selectedProposalCategories.includes(cat) }"
-                                @click="toggleProposalCategory(cat)"
-                                :pressed="selectedProposalCategories.includes(cat)"
-                                variant="tertiary">
-                                {{ cat }}
-                            </NcButton>
-                        </div>
-                        <p class="suggest-wizard__hint">
-                            {{ proposalCategoryHint }}
-                        </p>
+
+                        <dl class="suggest-wizard__summary">
+                            <div v-for="row in summaryRows" :key="row.key" class="suggest-wizard__summary-row">
+                                <dt>
+                                    <component :is="row.icon" :size="ICON_BODY" aria-hidden="true" />
+                                    <span class="hidden-visually">{{ stepLabel(row.key) }}</span>
+                                </dt>
+                                <dd>{{ row.text }}</dd>
+                                <dd v-if="steps.includes(row.key)" class="suggest-wizard__summary-edit">
+                                    <NcButton
+                                        variant="tertiary"
+                                        size="small"
+                                        :aria-label="t('teamhub', 'Edit {name}', { name: stepLabel(row.key) })"
+                                        @click="goTo(row.key)">
+                                        {{ t('teamhub', 'Edit') }}
+                                    </NcButton>
+                                </dd>
+                            </div>
+                        </dl>
+                    </section>
+                </Transition>
+            </div>
+
+            <!-- Always in view: the dialog scrolls behind it. -->
+            <footer class="suggest-wizard__footer">
+                <p v-if="problemText" class="suggest-wizard__problem" role="alert">{{ problemText }}</p>
+                <div class="suggest-wizard__nav">
+                    <div>
+                        <NcButton v-if="stepIndex > 0" variant="tertiary" :disabled="busy" @click="back">
+                            {{ t('teamhub', 'Back') }}
+                        </NcButton>
                     </div>
-
-                    <p v-if="askAgenda && !effectiveIncludeTalk" class="suggest-wizard__hint suggest-wizard__hint--warn">
-                        {{ t('teamhub', 'Ask-for-agenda needs Talk: enable “Add Talk meeting” above.') }}
-                    </p>
+                    <!-- Raw <button>: round step dots, a shape no NC component
+                         has (ui-standards carve-out). -->
+                    <ol class="suggest-wizard__dots">
+                        <li v-for="key in steps" :key="key">
+                            <button
+                                type="button"
+                                class="suggest-wizard__dot"
+                                :class="{ 'suggest-wizard__dot--active': key === step }"
+                                :aria-label="stepLabel(key)"
+                                :title="stepLabel(key)"
+                                :aria-current="key === step ? 'step' : null"
+                                :disabled="busy || (key !== step && !canOpen(key))"
+                                @click="goTo(key)" />
+                        </li>
+                    </ol>
+                    <NcButton v-if="step !== lastStep" variant="primary" @click="next">
+                        {{ t('teamhub', 'Next') }}
+                    </NcButton>
+                    <NcButton v-else variant="primary" :disabled="busy" @click="submit">
+                        <template v-if="busy" #icon>
+                            <NcLoadingIcon :size="ICON_BODY" />
+                        </template>
+                        {{ submitLabel }}
+                    </NcButton>
                 </div>
-            </div>
-
-            <!-- Footer nav -->
-            <div class="suggest-wizard__footer">
-                <NcButton v-if="step > 1" type="tertiary" :disabled="busy" @click="back">
-                    {{ t('teamhub', 'Back') }}
-                </NcButton>
-                <span class="suggest-wizard__spacer" />
-                <NcButton
-                    v-if="step < 2"
-                    variant="primary"
-                    :disabled="!canAdvance || busy"
-                    @click="next">
-                    {{ t('teamhub', 'Next') }}
-                </NcButton>
-                <NcButton
-                    v-else
-                    variant="primary"
-                    :disabled="busy"
-                    @click="submit">
-                    <template #icon>
-                        <NcLoadingIcon v-if="busy" :size="ICON_BODY" />
-                    </template>
-                    {{ busy ? t('teamhub', 'Creating…') : submitLabel }}
-                </NcButton>
-            </div>
+            </footer>
         </div>
     </NcModal>
 </template>
@@ -514,18 +436,24 @@ import { getCurrentUser } from '@nextcloud/auth'
 import axios from '@nextcloud/axios'
 import AccountGroupIcon from 'vue-material-design-icons/AccountGroup.vue'
 import CalendarClock from 'vue-material-design-icons/CalendarClock.vue'
-import FileDocumentIcon from 'vue-material-design-icons/FileDocument.vue'
+import MapMarkerIcon from 'vue-material-design-icons/MapMarker.vue'
+import OfficeBuildingIcon from 'vue-material-design-icons/OfficeBuilding.vue'
+import TextIcon from 'vue-material-design-icons/Text.vue'
+import VideoIcon from 'vue-material-design-icons/Video.vue'
 import RecurrenceEditor from './RecurrenceEditor.vue'
 import RoomBrowser from './RoomBrowser.vue'
 import RoomFinder from './RoomFinder.vue'
 import UnavailableAttendees from './UnavailableAttendees.vue'
-import { ICON_BODY, ICON_INLINE, ICON_LARGE } from '../constants/uiTokens.js'
+import { ICON_BODY, ICON_LARGE } from '../constants/uiTokens.js'
+import { canOpenStep, firstOpenStep, meetingSteps, stepProblem } from '../lib/meetingSteps.js'
 import { defaultRecurrence, isRecurring, recurrenceProblem, serializeRecurrence, weekdayCode } from '../lib/meetingRecurrence.js'
 
 export default {
     name: 'SuggestMeetingWizard',
-    components: {    NcSelect, NcTextArea, NcTextField, NcModal, NcButton, NcLoadingIcon, NcCheckboxRadioSwitch,
-        AccountGroupIcon, CalendarClock, FileDocumentIcon, RecurrenceEditor, RoomBrowser, RoomFinder, UnavailableAttendees },
+    components: {
+        NcSelect, NcTextArea, NcTextField, NcModal, NcButton, NcLoadingIcon, NcCheckboxRadioSwitch,
+        RecurrenceEditor, RoomBrowser, RoomFinder, UnavailableAttendees,
+    },
     props: {
         teamId: { type: String, required: true },
         calendars: { type: Array, default: () => [] },
@@ -548,10 +476,17 @@ export default {
         const iso = todayIso()
         return {
             ICON_BODY,
-            ICON_INLINE,
             ICON_LARGE,
-            step: 1,
+            // The open slide, the ones opened so far, and which way it moves.
+            step: 'what',
+            reached: ['what'],
+            slideName: 'slide-next',
+            // What is missing, set when Next or Create is pressed too early.
+            problem: '',
             members: [],
+            memberQuery: '',
+            // A search field above the list from this many members.
+            memberSearchFrom: 10,
             checked: {},
             loadingMembers: false,
             meetingType: 'online',
@@ -560,7 +495,7 @@ export default {
             loadingSuggestions: false,
             suggestions: [],
             chosenIndex: null,
-            // Step-2 event fields — initialised from prefill props (empty by default).
+            // Event fields — initialised from prefill props (empty by default).
             title: this.prefilledTitle || '',
             eventDate: iso,
             eventStart: '10:00',
@@ -570,7 +505,6 @@ export default {
             categories: this.prefilledCategory || '',
             filename: '',
             includeTalkChoice: false,
-            titleError: '',
             busy: false,
             durationMinutes: 60,
             loadingTimeslots: false,
@@ -603,6 +537,84 @@ export default {
 
     computed: {
         ...mapState(['presenceModuleEnabled', 'presenceConfig', 'licensed']),
+
+        steps() {
+            return meetingSteps(this.lockAttendees)
+        },
+        stepIndex() {
+            return this.steps.indexOf(this.step)
+        },
+        lastStep() {
+            return this.steps[this.steps.length - 1]
+        },
+        /** What src/lib/meetingSteps.js judges a slide by. */
+        stepForm() {
+            return {
+                title: this.title,
+                attendees: this.selectedCount,
+                suggesting: this.presenceAvailable,
+                timeChosen: this.chosenIndex !== null && this.chosenTimeslotIndex !== null,
+                date: this.eventDate,
+                start: this.eventStart,
+                end: this.eventEnd,
+                repeatBlocked: this.recurrenceBlocked,
+            }
+        },
+        titleError() {
+            return this.problem === 'title' ? t('teamhub', 'Title is required') : ''
+        },
+        /** The missing thing in words, above the buttons. The title says it at its own field. */
+        problemText() {
+            switch (this.problem) {
+            case 'attendees': return t('teamhub', 'Pick at least one attendee to see suggested times.')
+            case 'pick-time': return t('teamhub', 'Pick a time')
+            case 'time-range': return t('teamhub', 'End time must be after start time')
+            case 'repeat': return t('teamhub', 'Check the repeat settings first.')
+            default: return ''
+            }
+        },
+        meetingTypes() {
+            return [
+                { id: 'online', label: t('teamhub', 'Online'), icon: VideoIcon },
+                { id: 'office', label: t('teamhub', 'Office'), icon: OfficeBuildingIcon },
+            ]
+        },
+        durationOptions() {
+            return [
+                { id: 30, label: t('teamhub', '30 min') },
+                { id: 45, label: t('teamhub', '45 min') },
+                { id: 60, label: t('teamhub', '1 hour') },
+                { id: 90, label: t('teamhub', '1.5 hours') },
+                { id: 120, label: t('teamhub', '2 hours') },
+            ]
+        },
+        /** The whole meeting on the last slide, each line with its way back. */
+        summaryRows() {
+            const room = this.meetingType !== 'online' && this.selectedRoom ? this.selectedRoom.displayName : ''
+            const type = this.meetingTypes.find(o => o.id === this.meetingType).label
+            const join = parts => parts.filter(Boolean).join(' · ')
+            return [
+                { key: 'what', icon: TextIcon, text: this.title },
+                {
+                    key: 'who',
+                    icon: AccountGroupIcon,
+                    text: n('teamhub', '%n attendee', '%n attendees', this.selectedCount, { n: this.selectedCount }),
+                },
+                {
+                    key: 'when',
+                    icon: CalendarClock,
+                    text: join([this.formatChosenWhen(), this.recurrenceParam ? t('teamhub', 'Repeats') : '']),
+                },
+                {
+                    key: 'where',
+                    icon: MapMarkerIcon,
+                    text: join([room || this.location.trim() || type, this.effectiveIncludeTalk ? t('teamhub', 'Talk') : '']),
+                },
+            ]
+        },
+        attendeeNames() {
+            return this.members.filter(m => this.checked[m.userId]).map(m => m.displayName || m.userId).join(', ')
+        },
 
         /**
          * v4.20.8 — the repeat setting as sent to the server, or '' for a
@@ -673,29 +685,9 @@ export default {
             return this.members.map(m => m.userId).filter(id => this.checked[id])
         },
         displayedMembers() {
-            if (this.lockAttendees) {
-                return this.members.filter(m => this.checked[m.userId])
-            }
-            return this.members
-        },
-        canAdvance() {
-            if (this.step === 1) {
-                if (!this.title.trim()) return false
-                // Approver-meeting and full Add Meeting both need at least
-                // one attendee on the invite list.
-                if (this.selectedCount === 0) return false
-                if (this.presenceAvailable) {
-                    // Suggestion-driven flow: user must have picked a
-                    // half-day AND a concrete timeslot inside it.
-                    return this.chosenIndex !== null
-                        && this.chosenTimeslotIndex !== null
-                }
-                // Manual schedule fallback: user typed date + valid times.
-                if (!this.eventDate) return false
-                if (!this.eventStart || !this.eventEnd) return false
-                return this.eventEnd > this.eventStart
-            }
-            return true
+            const query = this.memberQuery.trim().toLowerCase()
+            if (!query) return this.members
+            return this.members.filter(m => `${m.displayName || ''} ${m.userId}`.toLowerCase().includes(query))
         },
         effectiveIncludeTalk() {
             return this.meetingType === 'online' ? true : !!this.includeTalkChoice
@@ -738,6 +730,10 @@ export default {
         // Auto-derive filename from title + meeting date until the user
         // touches it directly (any manual edit detaches it from the title).
         title() { this.updateFilename() },
+        // A named problem goes away once it is solved.
+        stepForm() {
+            if (this.problem && this.problem !== stepProblem(this.step, this.stepForm)) this.problem = ''
+        },
         eventDate(value) {
             this.updateFilename()
             // An unrepeated meeting that moves keeps repeating on its own day
@@ -933,11 +929,39 @@ export default {
             this._suggestTimer = setTimeout(() => this.fetchSuggestions(), 250)
         },
 
+        stepLabel(key) {
+            switch (key) {
+            case 'what': return t('teamhub', 'What')
+            case 'who': return t('teamhub', 'Who')
+            case 'when': return t('teamhub', 'When')
+            case 'where': return t('teamhub', 'Where')
+            case 'notes': return t('teamhub', 'Meeting notes')
+            default: return t('teamhub', 'Check')
+            }
+        },
+        canOpen(key) {
+            return canOpenStep(this.steps, key, this.reached, this.stepForm)
+        },
         back() {
-            if (this.step > 1) this.step -= 1
+            if (this.stepIndex > 0) this.goTo(this.steps[this.stepIndex - 1])
         },
         next() {
-            if (this.canAdvance) this.step = 2
+            this.problem = stepProblem(this.step, this.stepForm)
+            if (this.problem || this.step === this.lastStep) return
+            this.goTo(this.steps[this.stepIndex + 1])
+        },
+        /** Slide to a step, forward or back, and start the reader at its top. */
+        goTo(key) {
+            const index = this.steps.indexOf(key)
+            if (index === -1 || index === this.stepIndex) return
+            this.slideName = index > this.stepIndex ? 'slide-next' : 'slide-back'
+            this.problem = ''
+            if (!this.reached.includes(key)) this.reached = [...this.reached, key]
+            this.step = key
+            this.$nextTick(() => {
+                this.$refs.wizard?.closest('.modal-container__content')?.scrollTo({ top: 0 })
+                this.$refs.heading?.focus({ preventScroll: true })
+            })
         },
 
         async fetchSuggestions() {
@@ -1009,7 +1033,7 @@ export default {
                 )
                 this.timeslots = Array.isArray(data?.suggestions) ? data.suggestions : []
                 // Auto-select the first timeslot — users overwhelmingly pick
-                // it, and pre-selecting lets canAdvance gate on chosenTimeslotIndex
+                // it, and pre-selecting completes the When slide (meetingSteps.js)
                 // without forcing an extra click.
                 if (this.timeslots.length > 0) {
                     this.chooseTimeslot(0)
@@ -1092,12 +1116,17 @@ export default {
             }
             const count = reason => people.filter(p => p.reason === reason).length
             const off = count('off')
+            const hours = count('hours')
             const calendar = count('calendar')
             const unchecked = count('unchecked')
             let out = ''
             if (off > 0) {
                 // TRANSLATORS: part of a meeting suggestion, e.g. "2 of 3 available · 1 is not working"
                 out += ' · ' + n('teamhub', '%n is not working', '%n are not working', off, { n: off })
+            }
+            if (hours > 0) {
+                // TRANSLATORS: part of a meeting suggestion, e.g. "2 of 3 available · 1 is outside working hours"
+                out += ' · ' + n('teamhub', '%n is outside working hours', '%n are outside working hours', hours, { n: hours })
             }
             if (calendar > 0) {
                 out += ' · ' + n('teamhub', '%n has a calendar conflict', '%n have a calendar conflict', calendar, { n: calendar })
@@ -1117,7 +1146,7 @@ export default {
             if (!this.presenceAvailable || this.chosenIndex !== null) {
                 const dayLabel = formatIsoDate(this.eventDate,
                     { weekday: 'long', day: 'numeric', month: 'long' })
-                return `${dayLabel} · ${this.eventStart}–${this.eventEnd}`
+                return `${dayLabel} · ${this.eventStart}-${this.eventEnd}`
             }
             return t('teamhub', 'not chosen yet')
         },
@@ -1137,18 +1166,17 @@ export default {
         },
 
         async submit() {
-            this.titleError = ''
-            if (!this.title.trim()) {
-                this.titleError = t('teamhub', 'Title is required')
+            // Going back can undo an earlier answer: other attendees clear the
+            // chosen time. Open that slide and say what is missing.
+            const open = firstOpenStep(this.steps, this.stepForm)
+            if (open) {
+                this.goTo(open)
+                this.problem = stepProblem(open, this.stepForm)
                 return
             }
             this.busy = true
             try {
                 const picked = this.meetingType === 'online' ? null : this.selectedRoom
-                if (this.recurrenceBlocked) {
-                    showError(t('teamhub', 'Check the repeat settings first.'))
-                    return
-                }
                 if (this.lockAttendees) {
                     // Legacy approver-meeting path — write a calendar event,
                     // no notes file. Matches pre-3.81 behaviour exactly.
@@ -1223,12 +1251,13 @@ export default {
         /**
          * v4.20.0 — the server refused because the picked room was taken
          * between the finder loading and Create. Says so in the user's
-         * language and leaves the wizard open on step 2 so another room can be
-         * picked. True when it handled the error.
+         * language and opens the Where slide, so another room can be picked.
+         * True when it handled the error.
          */
         reportRoomBusy(e) {
             const data = e?.response?.data
             if (e?.response?.status !== 409 || data?.code !== 'room_busy') return false
+            this.goTo('where')
             const room = data.room || this.selectedRoom?.displayName || ''
             const dates = Array.isArray(data.dates) ? data.dates : []
             if (dates.length > 0) {
@@ -1318,293 +1347,392 @@ export default {
 
 <style scoped>
 .suggest-wizard {
-    padding: 20px 24px 24px;
-    max-width: 760px;
-    min-width: 360px;
+    padding: var(--th-space-xl) var(--th-space-xl) 0;
 }
-@media (max-width: 768px) {
-    .suggest-wizard {
-        min-width: 0;
-        padding: 12px;
-    }
+
+.suggest-wizard__header {
+    /* Clear of the dialog's own close button. */
+    padding-inline-end: var(--default-clickable-area);
+    margin-block-end: var(--th-space-lg);
 }
-.suggest-wizard__heading {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin: 0 0 12px;
-    font-size: 1.2rem;
-}
-.suggest-wizard__stepbar {
-    display: flex;
-    gap: 8px;
-    list-style: none;
-    padding: 0;
-    margin: 0 0 16px;
-}
-.suggest-wizard__stepbar-item {
-    flex: 1;
-    padding: 8px 8px;
-    border-radius: var(--border-radius-pill);
-    background: var(--color-background-dark);
+
+.suggest-wizard__progress {
+    margin: 0;
+    font-size: var(--th-font-meta);
     color: var(--color-text-maxcontrast);
-    font-size: 0.85rem;
-    text-align: center;
 }
-.suggest-wizard__stepbar-item--active {
-    background: var(--color-primary-element);
-    color: var(--color-primary-element-text);
-    font-weight: 600;
+
+.suggest-wizard__heading {
+    margin: 0;
+    font-size: var(--th-font-title);
+    line-height: var(--th-line-height-tight);
 }
-.suggest-wizard__step { display: flex; flex-direction: column; gap: 12px; }
-.suggest-wizard__two-col {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
-    gap: 16px;
+
+/* Focused by script on every slide. It is not a control, so it has no ring. */
+.suggest-wizard__heading:focus {
+    outline: none;
 }
-@media (max-width: 700px) {
-    .suggest-wizard__two-col { grid-template-columns: 1fr; }
+
+/* ── The slides ─────────────────────────────────────────────────────────── */
+
+/* A floor under the height, so a short slide does not make the dialog jump.
+   Clipped, not hidden: `hidden` would make a second scroller, and the dialog
+   scrolls once (widget-tokens.css). The margin keeps focus rings whole. */
+.suggest-wizard__viewport {
+    --suggest-wizard-dir: 1;
+    position: relative;
+    min-height: calc(90 * var(--default-grid-baseline));
+    overflow: clip;
+    overflow-clip-margin: var(--th-space-xs);
 }
-.suggest-wizard__col {
+
+[dir="rtl"] .suggest-wizard__viewport {
+    --suggest-wizard-dir: -1;
+}
+
+.suggest-wizard__slide {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    min-width: 0;
+    gap: var(--th-space-lg);
 }
-.suggest-wizard__col-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
+
+.slide-next-enter-active,
+.slide-next-leave-active,
+.slide-back-enter-active,
+.slide-back-leave-active {
+    transition: transform var(--animation-slow) ease;
 }
-.suggest-wizard__count { margin: 0; }
-.suggest-wizard__members {
-    max-height: 260px;
-    overflow-y: auto;
-    padding: 0;
-    margin: 0;
-    list-style: none;
+
+/* The slide that leaves lies beside the one that comes, not above it. */
+.slide-next-leave-active,
+.slide-back-leave-active {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: 0;
 }
-.suggest-wizard__member { padding: 2px 0; }
+
+.slide-next-enter-from,
+.slide-back-leave-to {
+    transform: translateX(calc(var(--suggest-wizard-dir) * (100% + var(--th-space-xl))));
+}
+
+.slide-next-leave-to,
+.slide-back-enter-from {
+    transform: translateX(calc(var(--suggest-wizard-dir) * -1 * (100% + var(--th-space-xl))));
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .slide-next-enter-active,
+    .slide-next-leave-active,
+    .slide-back-enter-active,
+    .slide-back-leave-active {
+        transition: none;
+    }
+}
+
+/* ── Fields ─────────────────────────────────────────────────────────────── */
+
 .suggest-wizard__label {
     display: block;
-    margin: 4px 0 4px;
-    font-weight: 600;
-    font-size: 0.9rem;
+    margin: 0 0 var(--th-space-xs);
+    font-size: var(--th-font-body);
+    font-weight: var(--th-font-weight-semibold);
 }
-.suggest-wizard__field { margin-top: 4px; }
-.suggest-wizard__input {
-    width: 100%;
-    box-sizing: border-box;
+
+.suggest-wizard__text {
+    margin: 0;
 }
-.suggest-wizard__input:focus,
-.suggest-wizard__input--error { border-color: var(--color-error); }
-.suggest-wizard__pills {
-    display: flex;
-    gap: 8px;
-    margin: 4px 0 8px;
-}
-.suggest-wizard__pill {
-    flex: 1;
-}
+
 .suggest-wizard__hint {
+    margin: 0;
+    font-size: var(--th-font-meta);
     color: var(--color-text-maxcontrast);
-    font-size: 0.85rem;
-    margin: 4px 0 0;
 }
-.suggest-wizard__hint--block { margin: 0 0 8px; }
+
 .suggest-wizard__hint--warn {
     color: var(--color-warning-text);
 }
-.suggest-wizard__hint--info {
-    padding: 8px 8px;
-    background: var(--color-primary-element);
-    color: var(--color-primary-element-text);
-    border-radius: var(--border-radius-small);
-    margin-top: 8px;
-}
-.suggest-wizard__time-row {
+
+.suggest-wizard__fields {
     display: flex;
-    gap: 8px;
-    margin-top: 4px;
+    flex-wrap: wrap;
+    gap: var(--th-space-md) var(--th-space-lg);
 }
-.suggest-wizard__time-col { flex: 1; min-width: 0; }
-.suggest-wizard__error {
-    color: var(--color-text-error);
-    font-size: 0.85rem;
-    margin: 4px 0 0;
+
+.suggest-wizard__fields > * {
+    flex: 1 1 calc(36 * var(--default-grid-baseline));
+    min-width: 0;
 }
-.suggest-wizard__suggest-block { margin-top: 8px; }
-.suggest-wizard__suggestions {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    padding: 0;
+
+.suggest-wizard__input {
+    width: 100%;
     margin: 0;
+    box-sizing: border-box;
+}
+
+.suggest-wizard__pills {
+    display: flex;
+    gap: var(--th-space-sm);
+}
+
+.suggest-wizard__pill {
+    flex: 1;
+}
+
+.suggest-wizard__bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--th-space-sm);
+}
+
+.suggest-wizard__members {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(55 * var(--default-grid-baseline))), 1fr));
+    gap: 0 var(--th-space-lg);
+    margin: 0;
+    padding: 0;
     list-style: none;
 }
-.suggest-wizard__suggestion {
-    width: 100%;
-    text-align: start;
-    padding: 8px 12px;
-    border: 2px solid var(--color-border);
-    border-radius: var(--border-radius-element);
-    background: var(--color-main-background);
-    cursor: pointer;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
+
+/* ── When ───────────────────────────────────────────────────────────────── */
+
+/* v4.20.17 — the Roster template picker's fix (DESIGN §2.252): the width
+   belongs to a box around the select and the select fills it, so closed, open
+   and the menu are one width. */
+.suggest-wizard__duration-field {
+    inline-size: calc(40 * var(--default-grid-baseline));
+    max-inline-size: 100%;
 }
-.suggest-wizard__suggestion--compact { padding: 6px 10px; }
+
+/* (0,4,0) through :deep(), so it beats @nextcloud/vue's own (0,2,0) rule
+   wherever the stylesheets land (TeamRosterView carries the same note). */
+.suggest-wizard__duration-field :deep(.v-select.select) {
+    inline-size: 100%;
+    min-inline-size: 0;
+    margin-block-end: 0;
+    margin-block-start: 0;
+}
+
+.suggest-wizard__suggestions {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(60 * var(--default-grid-baseline))), 1fr));
+    gap: var(--th-space-sm);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
 /* v4.20.14 — the card and the "who cannot come" icon side by side. The icon is
    a sibling, not inside the card: a button inside a button is invalid. */
 .suggest-wizard__suggestion-row {
     display: flex;
     align-items: center;
     gap: var(--th-space-xs);
+    min-width: 0;
 }
-.suggest-wizard__suggestion-row > .suggest-wizard__suggestion {
+
+.suggest-wizard__suggestion {
+    display: flex;
     flex: 1 1 auto;
-    min-inline-size: 0;
+    flex-direction: column;
+    align-self: stretch;
+    gap: var(--th-space-xs);
+    min-width: 0;
+    margin: 0;
+    padding: var(--th-space-sm) var(--th-space-md);
+    border: 2px solid var(--color-border);
+    border-radius: var(--th-radius-control);
+    background: var(--color-main-background);
+    color: var(--color-main-text);
+    /* Nextcloud sets every raw button to bold. */
+    font-weight: var(--th-font-weight-regular);
+    text-align: start;
+    white-space: normal;
+    cursor: pointer;
 }
-.suggest-wizard__suggestion:hover { background: var(--color-background-hover); }
+
+/* Nextcloud's own margin on a raw button outweighs one class. */
+.suggest-wizard__suggestion.suggest-wizard__suggestion,
+.suggest-wizard__dot.suggest-wizard__dot {
+    margin: 0;
+}
+
+.suggest-wizard__suggestion:hover {
+    background: var(--color-background-hover);
+}
+
 .suggest-wizard__suggestion:focus-visible {
     outline: 2px solid var(--color-primary-element);
     outline-offset: 2px;
 }
-.suggest-wizard__suggestion--active { border-color: var(--color-primary-element); }
-.suggest-wizard__suggestion-when { font-weight: 600; }
+
+.suggest-wizard__suggestion--active {
+    border-color: var(--color-primary-element);
+    background: var(--color-primary-element-light);
+}
+
+.suggest-wizard__suggestion-when {
+    font-weight: var(--th-font-weight-semibold);
+}
+
 .suggest-wizard__suggestion-why {
-    color: var(--color-text-maxcontrast);
-    font-size: 0.85rem;
-    /* The card is a <button>, and Nextcloud's own theme sets every button to
-       bold -- so this line inherited bold and read as a second heading rather
-       than as the detail under one. The weight has to be stated; there is
-       nothing to inherit it from. */
-    font-weight: var(--th-font-weight-regular);
-}
-.suggest-wizard__empty {
-    color: var(--color-text-maxcontrast);
-    margin: 8px 0;
-}
-.suggest-wizard__timeslots-inline {
-    margin-top: 8px;
-    padding-top: 8px;
-    border-top: 1px solid var(--color-border);
-}
-.suggest-wizard__timeslots-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 8px;
-}
-.suggest-wizard__duration {
-    display: flex;
-    align-items: center;
-    gap: var(--th-space-sm);
-}
-/* Only the label is small. v4.20.12 set the small size on a <label> that
-   wrapped the select, so the control's own text inherited it and read
-   smaller than every other field in the wizard. */
-.suggest-wizard__duration-label {
     font-size: var(--th-font-meta);
     color: var(--color-text-maxcontrast);
 }
-/* v4.20.17 — the Roster template picker's fix, as it is there (DESIGN
-   §2.252). v4.20.12 put the width, a 0 padding and the wizard's input class
-   on the NcSelect root itself, which still let the open control and its menu
-   come apart. The width belongs to a box around the select, and the select
-   fills it; closed, open and the menu are then one width. */
-.suggest-wizard__duration-field {
-    flex: 0 0 auto;
-    inline-size: calc(40 * var(--default-grid-baseline));
-    max-inline-size: 100%;
-    font-size: var(--th-font-body);
-}
-/* (0,4,0) through :deep(), so it beats @nextcloud/vue's own (0,2,0) rule
-   wherever the stylesheets land (TeamRosterView carries the same note). The
-   4px bottom margin NcSelect keeps for stacked forms would lift it off the
-   line *Pick a time* sits on. */
-.suggest-wizard__duration-field :deep(.v-select.select) {
-    inline-size: 100%;
-    margin-block-end: 0;
-}
-.suggest-wizard__prefill-banner {
-    background: var(--color-success);
-    color: var(--color-success-text);
-    padding: 8px 8px;
-    border-radius: var(--border-radius-small);
-    margin-bottom: 8px;
-    font-size: 0.85rem;
-    line-height: 1.4;
-}
-.suggest-wizard__summary {
-    background: var(--color-background-dark);
-    border-radius: var(--border-radius-element);
-    padding: 8px 16px;
-    margin-bottom: 8px;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-}
-.suggest-wizard__summary-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 0.9rem;
-    color: var(--color-main-text);
-}
-.suggest-wizard__notes-block {
-    margin-top: 8px;
-    padding: 12px;
-    border: 1px solid var(--color-border);
-    border-radius: var(--border-radius-element);
-    background: var(--color-background-hover);
-}
-.suggest-wizard__notes-header {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 4px;
-}
-.suggest-wizard__notes-title {
-    margin: 0;
-    font-size: 1rem;
-}
+
+/* ── Notes and the summary ──────────────────────────────────────────────── */
+
 .suggest-wizard__agenda-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 4px 16px;
-    margin-top: 8px;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(60 * var(--default-grid-baseline))), 1fr));
+    gap: 0 var(--th-space-lg);
 }
-@media (max-width: 540px) {
-    .suggest-wizard__agenda-grid { grid-template-columns: 1fr; }
-}
-.suggest-wizard__cat-block {
-    margin-top: 8px;
-    padding: 8px 8px;
-    border: 1px dashed var(--color-border);
-    border-radius: var(--border-radius-small);
-    background: var(--color-main-background);
-}
-.suggest-wizard__cat-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 8px;
-}
-.suggest-wizard__label--inline { margin: 0; }
+
 .suggest-wizard__cat-chips {
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
-    margin-bottom: 4px;
+    gap: var(--th-space-sm);
+    margin-block: var(--th-space-xs);
 }
-.suggest-wizard__footer {
+
+.suggest-wizard__summary {
+    margin: 0;
+    padding: var(--th-space-sm) var(--th-space-lg);
+    border-radius: var(--th-radius-card);
+    background: var(--color-background-dark);
+}
+
+.suggest-wizard__summary-row {
     display: flex;
     align-items: center;
-    margin-top: 16px;
-    gap: 8px;
+    gap: var(--th-space-sm);
+    min-height: var(--default-clickable-area);
 }
-.suggest-wizard__spacer { flex: 1; }
+
+.suggest-wizard__summary-row dt {
+    display: inline-flex;
+    flex: 0 0 auto;
+    width: auto;
+    padding: 0;
+}
+
+.suggest-wizard__summary-row dd {
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    overflow-wrap: anywhere;
+}
+
+.suggest-wizard__summary-row .suggest-wizard__summary-edit {
+    flex: 0 0 auto;
+    margin-inline-start: auto;
+}
+
+/* ── Back, where you are, Next ──────────────────────────────────────────── */
+
+.suggest-wizard__footer {
+    position: sticky;
+    inset-block-end: 0;
+    z-index: 1;
+    margin-block-start: var(--th-space-lg);
+    margin-inline: calc(-1 * var(--th-space-xl));
+    padding: var(--th-space-md) var(--th-space-xl);
+    border-block-start: 1px solid var(--color-border);
+    background: var(--color-main-background);
+}
+
+.suggest-wizard__problem {
+    margin: 0 0 var(--th-space-sm);
+    color: var(--color-text-error);
+}
+
+/* The dots stay in the middle whatever the two buttons say. */
+.suggest-wizard__nav {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: var(--th-space-sm);
+}
+
+.suggest-wizard__nav > :last-child {
+    justify-self: end;
+}
+
+.suggest-wizard__dots {
+    display: flex;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+/* A 24px target around a 12px dot. Six locks: Nextcloud's raw-button rule sets
+   a minimum width and height (ui-standards, round shapes). */
+.suggest-wizard__dot {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: var(--clickable-area-small);
+    height: var(--clickable-area-small);
+    min-width: var(--clickable-area-small);
+    min-height: var(--clickable-area-small);
+    max-width: var(--clickable-area-small);
+    max-height: var(--clickable-area-small);
+    margin: 0;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    cursor: pointer;
+}
+
+.suggest-wizard__dot::before {
+    content: '';
+    box-sizing: border-box;
+    width: var(--th-space-md);
+    height: var(--th-space-md);
+    border: 2px solid var(--color-primary-element);
+    border-radius: 50%;
+}
+
+/* Nextcloud fills a disabled or hovered raw button; the dot shows the state. */
+.suggest-wizard__dot:hover,
+.suggest-wizard__dot:disabled {
+    background: transparent;
+}
+
+.suggest-wizard__dot:disabled {
+    cursor: default;
+    opacity: 1;
+}
+
+.suggest-wizard__dot:disabled::before {
+    border-color: var(--color-border-maxcontrast);
+}
+
+.suggest-wizard__dot:hover:not(:disabled)::before {
+    background: var(--color-primary-element-light);
+}
+
+.suggest-wizard__dot--active::before,
+.suggest-wizard__dot--active:hover:not(:disabled)::before {
+    background: var(--color-primary-element);
+}
+
+.suggest-wizard__dot:focus-visible {
+    outline: 2px solid var(--color-primary-element);
+}
+
+@media (max-width: 768px) {
+    .suggest-wizard {
+        padding: var(--th-space-lg) var(--th-space-lg) 0;
+    }
+
+    .suggest-wizard__footer {
+        margin-inline: calc(-1 * var(--th-space-lg));
+        padding-inline: var(--th-space-lg);
+    }
+}
 </style>

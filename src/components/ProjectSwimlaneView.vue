@@ -1061,15 +1061,22 @@ export default {
 .th-sl__toolbar {
     display: flex;
     align-items: center;
+    /* v4.22.52 — a second line on a narrow screen, never a crushed button. */
+    flex-wrap: wrap;
     gap: 4px;
     padding: 8px 12px;
     border-bottom: 1px solid var(--color-border);
     flex-shrink: 0;
 }
 
+.th-sl__toolbar > :deep(.button-vue) {
+    flex-shrink: 0;
+}
+
 .th-sl__period {
     margin-inline-start: 8px;
     font-weight: bold;
+    white-space: nowrap;
 }
 
 .th-sl__spacer {
@@ -1089,8 +1096,13 @@ export default {
     color: var(--color-text-maxcontrast);
     white-space: nowrap;
 }
-.th-sl__vm-select {
-    min-width: 110px;
+/* Three times: NcSelect sets `min-width: 260px` with three classes and loads later. Also, the Tables app leaves an unscoped `.v-select.select { width: 100% }`
+   on the page, and it outranks one scoped class. */
+.th-sl__vm-select.th-sl__vm-select.th-sl__vm-select {
+    flex: 0 0 auto;
+    width: 160px;
+    min-width: 0;
+    margin: 0;
 }
 
 .th-sl__status {
@@ -1302,7 +1314,8 @@ export default {
     border: 1px solid var(--color-border);
     box-shadow: 0 2px 12px var(--color-box-shadow);
 }
-.th-sl__popover-close {
+/* Doubled to outrank NcButton's own `position: relative` (v4.22.52). */
+.th-sl__popover-close.th-sl__popover-close {
     position: absolute;
     top: 6px;
     inset-inline-end: 6px;

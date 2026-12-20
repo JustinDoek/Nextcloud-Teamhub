@@ -130,7 +130,8 @@ class MeetingSuggestionService {
 
         // 5. Build candidate (date, half) pairs in organiser-local time:
         //    WINDOW_WORKING_DAYS either side of the pick, Mon–Fri, AM + PM.
-        $candidates = $this->buildCandidates($pickedDate, $organiserTz);
+        //    What is already over is not a suggestion (v4.22.53).
+        $candidates = self::upcoming($this->buildCandidates($pickedDate, $organiserTz), time());
         if ($candidates === []) {
             return [];
         }
@@ -398,6 +399,23 @@ class MeetingSuggestionService {
 
         usort($candidates, fn ($a, $b) => $a['startTs'] <=> $b['startTs']);
         return $candidates;
+    }
+
+    /**
+     * The half-days a meeting can still start in. An afternoon runs to midnight
+     * as a presence slot, so its last start is taken from the end of the hours
+     * the timeslot list offers.
+     *
+     * @param array<int, array{date: string, half: int, startTs: int, endTs: int}> $candidates
+     * @return array<int, array{date: string, half: int, startTs: int, endTs: int}>
+     */
+    public static function upcoming(array $candidates, int $now): array {
+        return array_values(array_filter($candidates, static function (array $c) use ($now): bool {
+            $over = $c['half'] === 0
+                ? $c['endTs']
+                : $c['startTs'] + (TimeslotSuggestionService::AFTERNOON_SEARCH_END_HOUR - self::HALF_DAY_SPLIT_HOUR) * 3600;
+            return $over > $now;
+        }));
     }
 
     private function isWorkingDay(\DateTimeInterface $d): bool {

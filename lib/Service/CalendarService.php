@@ -51,17 +51,9 @@ class CalendarService {
             '{http://apple.com/ns/ical/}calendar-color' => '#' . $colour,
         ]);
 
-        $db = $this->container->get(\OCP\IDBConnection::class);
-
-        // Share with the circle via dav_shares (read-write, access=2)
-        $circlePublicUri = 'teamhub-' . substr($teamId, 0, 8) . '-' . $calendarId;
-        $db->insertIfNotExist('*PREFIX*dav_shares', [
-            'principaluri' => 'principals/circles/' . $teamId,
-            'type'         => 'calendar',
-            'access'       => 2,   // 2 = read-write
-            'resourceid'   => (int)$calendarId,
-            'publicuri'    => $circlePublicUri,
-        ], ['principaluri', 'resourceid']);
+        // Share with the circle, read-write, through CalDAV's own sharing
+        // service (4.22.7; until then TeamHub wrote the share row itself).
+        $this->shareWithTeam((int)$calendarId, $teamId);
 
         // v4.6.20 — the public share is gone. Until now every team calendar got
         // a second `dav_shares` row with `access = 4` and a random token,
@@ -95,12 +87,17 @@ class CalendarService {
      */
 
     /**
-     * Suspend team access to the calendar by removing the dav_shares row for the circle.
-     * The calendar and all its events remain under the owner's account.
+     * Suspend team access to the team's calendars by removing the circle's
+     * share from each. The calendars and their events stay with their owners.
      *
-     * Returns {calendar_id, principal_uri} for resume, or null if not found.
+     * Returns {calendar_id, calendar_ids, principal_uri} for resume, or null if
+     * the team has no calendar. `calendar_ids` lists every calendar the share
+     * was removed from; until 4.22.7 every share was removed but only the
+     * first calendar was recorded, so a restore gave a team with two calendars
+     * only one of them back. `calendar_id` is the first, kept for snapshots
+     * written before 4.22.7.
      *
-     * @return array{calendar_id: int, principal_uri: string}|null
+     * @return array{calendar_id: int, calendar_ids: list<int>, principal_uri: string}|null
      */
     public function suspendCalendarAccess(string $teamId, \OCP\IDBConnection $db): ?array {
         if (!$this->appManager->isInstalled('calendar')) {
@@ -109,35 +106,35 @@ class CalendarService {
         try {
             $principalUri = 'principals/circles/' . $teamId;
             $qb  = $db->getQueryBuilder();
-            $res = $qb->select('resourceid', 'principaluri')
+            $res = $qb->selectDistinct('resourceid')
                 ->from('dav_shares')
                 ->where($qb->expr()->eq('type', $qb->createNamedParameter('calendar')))
                 ->andWhere($qb->expr()->eq('principaluri', $qb->createNamedParameter($principalUri)))
-                ->setMaxResults(1)
+                ->orderBy('resourceid')
                 ->executeQuery();
-            $row = $res->fetch();
+            $calendarIds = [];
+            while ($row = $res->fetch()) {
+                $calendarIds[] = (int)$row['resourceid'];
+            }
             $res->closeCursor();
 
-            if (!$row) {
+            if ($calendarIds === []) {
                 return null;
             }
 
-            $calendarId  = (int)$row['resourceid'];
-            $ownerUri    = $this->resolveCalendarOwnerUri($calendarId, $db);
+            $ownerUri = $this->resolveCalendarOwnerUri($calendarIds[0], $db);
 
-            // Delete the dav_shares row for the circle principal.
-            $dqb = $db->getQueryBuilder();
-            $dqb->delete('dav_shares')
-                ->where($dqb->expr()->eq('type', $dqb->createNamedParameter('calendar')))
-                ->andWhere($dqb->expr()->eq('principaluri', $dqb->createNamedParameter($principalUri)))
-                ->executeStatement();
+            foreach ($calendarIds as $calendarId) {
+                $this->unshareFromTeam($calendarId, $teamId);
+            }
 
-            $this->logger->debug('[TeamHub][CalendarService] suspendCalendarAccess: dav_shares row removed', [
-                'teamId' => $teamId, 'calendarId' => $calendarId, 'app' => Application::APP_ID,
+            $this->logger->debug('[TeamHub][CalendarService] suspendCalendarAccess: team shares removed', [
+                'teamId' => $teamId, 'calendarIds' => $calendarIds, 'app' => Application::APP_ID,
             ]);
 
             return [
-                'calendar_id'   => $calendarId,
+                'calendar_id'   => $calendarIds[0],
+                'calendar_ids'  => $calendarIds,
                 'principal_uri' => $ownerUri,
             ];
         } catch (\Throwable $e) {
@@ -149,39 +146,25 @@ class CalendarService {
     }
 
     /**
-     * Resume team access to the calendar by re-inserting the dav_shares row.
+     * Resume team access to a calendar by sharing it with the circle again.
+     * CalDAV's sharing service replaces an existing share for the same
+     * principal, so a second resume is harmless.
      */
     public function resumeCalendarAccess(int $calendarId, string $teamId, \OCP\IDBConnection $db): bool {
         if (!$this->appManager->isInstalled('calendar')) {
             return false;
         }
         try {
-            $principalUri = 'principals/circles/' . $teamId;
-
-            // Idempotency check — skip if the row already exists.
-            $chk  = $db->getQueryBuilder();
-            $cres = $chk->select($chk->func()->count('*', 'cnt'))
-                ->from('dav_shares')
-                ->where($chk->expr()->eq('type', $chk->createNamedParameter('calendar')))
-                ->andWhere($chk->expr()->eq('principaluri', $chk->createNamedParameter($principalUri)))
-                ->andWhere($chk->expr()->eq('resourceid', $chk->createNamedParameter($calendarId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->executeQuery();
-            $exists = (int)$cres->fetchOne() > 0;
-            $cres->closeCursor();
-
-            if ($exists) {
+            if ($this->calendarRow($db, $calendarId) === null) {
+                // Deleted while the team was suspended: nothing to share again.
+                return false;
+            }
+            if ($this->teamShareExists($db, $teamId, $calendarId)) {
                 return true;
             }
+            $this->shareWithTeam($calendarId, $teamId);
 
-            $iqb = $db->getQueryBuilder();
-            $iqb->insert('dav_shares')
-                ->setValue('principaluri', $iqb->createNamedParameter($principalUri))
-                ->setValue('type',        $iqb->createNamedParameter('calendar'))
-                ->setValue('access',      $iqb->createNamedParameter(2))  // 2 = read-write
-                ->setValue('resourceid',  $iqb->createNamedParameter($calendarId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-                ->executeStatement();
-
-            $this->logger->debug('[TeamHub][CalendarService] resumeCalendarAccess: dav_shares row re-inserted', [
+            $this->logger->debug('[TeamHub][CalendarService] resumeCalendarAccess: team share restored', [
                 'teamId' => $teamId, 'calendarId' => $calendarId, 'app' => Application::APP_ID,
             ]);
 
@@ -342,31 +325,13 @@ class CalendarService {
 
             // Refuse only if this specific calendar is already connected to this team.
             // Multiple different calendars are allowed (multi-resource model).
-            $circlePrincipal = 'principals/circles/' . $teamId;
-            $chk = $db->getQueryBuilder();
-            $cres = $chk->select('resourceid')
-                ->from('dav_shares')
-                ->where($chk->expr()->eq('type', $chk->createNamedParameter('calendar')))
-                ->andWhere($chk->expr()->eq('principaluri', $chk->createNamedParameter($circlePrincipal)))
-                ->andWhere($chk->expr()->eq('resourceid', $chk->createNamedParameter($calendarId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->setMaxResults(1)
-                ->executeQuery();
-            $existing = $cres->fetch();
-            $cres->closeCursor();
-
-            if ($existing) {
+            if ($this->teamShareExists($db, $teamId, $calendarId)) {
                 return ['success' => false, 'error' => 'This calendar is already connected to this team'];
             }
 
-            // Insert dav_shares row granting the circle read-write access (access=2).
-            $circlePublicUri = 'teamhub-' . substr($teamId, 0, 8) . '-' . $calendarId;
-            $db->insertIfNotExist('*PREFIX*dav_shares', [
-                'principaluri' => $circlePrincipal,
-                'type'         => 'calendar',
-                'access'       => 2,
-                'resourceid'   => $calendarId,
-                'publicuri'    => $circlePublicUri,
-            ], ['principaluri', 'resourceid']);
+            // Share with the circle, read-write, through CalDAV's own sharing
+            // service (4.22.7; until then TeamHub wrote the share row itself).
+            $this->shareWithTeam($calendarId, $teamId);
 
             // v4.6.20 — no public token. This used to mirror createCalendar()
             // and publish the calendar with an `access = 4` row so the Calendar
@@ -398,24 +363,74 @@ class CalendarService {
 
     /**
      * Remove the team's circle access from a specific calendar (by ID).
-     * Deletes only the dav_shares row for the circle principal.
-     * The calendar itself and its events are preserved.
+     * Removes only the circle's share, through CalDAV's sharing service
+     * (4.22.7). The calendar itself and its events are preserved.
+     *
+     * Returns whether the team had a share to remove.
      */
     public function removeCalendarAccess(string $teamId, int $calendarId, \OCP\IDBConnection $db): bool {
         // v4.20.38: a failure throws. It used to return false, the same answer as "nothing to remove", so a caller could not tell a refused strip from a done one.
-        $principalUri = 'principals/circles/' . $teamId;
-        $qb = $db->getQueryBuilder();
-        $affected = $qb->delete('dav_shares')
-            ->where($qb->expr()->eq('type',         $qb->createNamedParameter('calendar')))
-            ->andWhere($qb->expr()->eq('principaluri', $qb->createNamedParameter($principalUri)))
-            ->andWhere($qb->expr()->eq('resourceid',   $qb->createNamedParameter($calendarId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-            ->executeStatement();
+        $existed = $this->teamShareExists($db, $teamId, $calendarId);
+        $this->unshareFromTeam($calendarId, $teamId);
 
-        $this->logger->debug('[TeamHub][CalendarService] removeCalendarAccess: dav_shares row removed', [
+        $this->logger->debug('[TeamHub][CalendarService] removeCalendarAccess: team share removed', [
             'teamId' => $teamId, 'calendarId' => $calendarId,
-            'affected' => $affected, 'app' => Application::APP_ID,
+            'existed' => $existed, 'app' => Application::APP_ID,
         ]);
-        return $affected > 0;
+        return $existed;
+    }
+
+    // =========================================================================
+    // Team shares through CalDAV's sharing service (4.22.7)
+    // =========================================================================
+
+    /**
+     * `dav_shares.access` for read-write, `OCA\DAV\DAV\Sharing\Backend::ACCESS_READ_WRITE`.
+     * Copied rather than referenced so this file loads without the DAV app's
+     * classes in a unit test.
+     */
+    private const DAV_ACCESS_READ_WRITE = 2;
+
+    /**
+     * CalDAV's own sharing service, `OCA\DAV\CalDAV\Sharing\Service`.
+     *
+     * Why this class and not `CalDavBackend::updateShares()`, which is what
+     * the Calendar app calls: updateShares() looks the sharee up through DAV's
+     * principal backend, and that answers a circle principal only while a user
+     * is logged in (`Principal::getPrincipalPropertiesByPath()`). Without one
+     * it skips the sharee without an error. TeamHub shares calendars from
+     * background jobs (team adoption, provisioning, calendar sync, suspension
+     * on directory changes), where nobody is logged in, so updateShares()
+     * would leave those calendars shared with nobody. The sharing service is
+     * the layer below it: it writes the same row with or without a session.
+     * What it skips is the activity entry updateShares() posts ("X shared a
+     * calendar with team Y"), which TeamHub never posted either.
+     */
+    private function davSharing(): object {
+        return $this->container->get(\OCA\DAV\CalDAV\Sharing\Service::class);
+    }
+
+    private function shareWithTeam(int $calendarId, string $teamId): void {
+        $this->davSharing()->shareWith($calendarId, 'principals/circles/' . $teamId, self::DAV_ACCESS_READ_WRITE);
+    }
+
+    private function unshareFromTeam(int $calendarId, string $teamId): void {
+        $this->davSharing()->deleteShare($calendarId, 'principals/circles/' . $teamId);
+    }
+
+    private function teamShareExists(\OCP\IDBConnection $db, string $teamId, int $calendarId): bool {
+        $qb  = $db->getQueryBuilder();
+        $res = $qb->select('id')
+            ->from('dav_shares')
+            ->where($qb->expr()->eq('type', $qb->createNamedParameter('calendar')))
+            ->andWhere($qb->expr()->eq('principaluri', $qb->createNamedParameter('principals/circles/' . $teamId)))
+            ->andWhere($qb->expr()->eq('resourceid', $qb->createNamedParameter($calendarId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($qb->expr()->neq('access', $qb->createNamedParameter(5, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->setMaxResults(1)
+            ->executeQuery();
+        $row = $res->fetch();
+        $res->closeCursor();
+        return $row !== false;
     }
 
     /**
@@ -423,25 +438,13 @@ class CalendarService {
      */
     public function deleteCalendarById(int $calendarId, \OCP\IDBConnection $db): array {
         try {
-            // Delete via CalDavBackend (cascades events, attendees, alarms).
-            try {
-                $caldav = $this->container->get(\OCA\DAV\CalDAV\CalDavBackend::class);
-                $caldav->deleteCalendar($calendarId, true);
-            } catch (\Throwable $e) {
-                // Fallback: manual QB delete
-                $this->logger->warning('[TeamHub][CalendarService] deleteCalendarById: CalDavBackend failed, using QB', [
-                    'calendarId' => $calendarId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
-                ]);
-                foreach (['dav_shares', 'calendarobjects', 'calendars'] as $tbl) {
-                    $col = ($tbl === 'dav_shares') ? 'resourceid' : (($tbl === 'calendars') ? 'id' : 'calendarid');
-                    try {
-                        $dqb = $db->getQueryBuilder();
-                        $dqb->delete($tbl)
-                            ->where($dqb->expr()->eq($col, $dqb->createNamedParameter($calendarId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                            ->executeStatement();
-                    } catch (\Throwable) {}
-                }
-            }
+            // Delete via CalDavBackend (cascades events, shares, alarms). When
+            // CalDAV refuses, the delete fails and says so: until 4.22.7 a
+            // fallback deleted the rows from dav_shares, calendarobjects and
+            // calendars itself, which left CalDAV's properties, reminders,
+            // change log and sync tokens behind and fired none of its events.
+            $caldav = $this->container->get(\OCA\DAV\CalDAV\CalDavBackend::class);
+            $caldav->deleteCalendar($calendarId, true);
             $this->logger->info('[TeamHub][CalendarService] deleteCalendarById: calendar deleted', [
                 'calendarId' => $calendarId, 'app' => Application::APP_ID,
             ]);
@@ -487,13 +490,14 @@ class CalendarService {
      * user who already had it — moving that out of their account because a team
      * changed hands would be taking someone's personal calendar away.
      *
-     * The `occ dav:move-calendar` command exists for this and does the same
-     * `UPDATE`, but its safety checks live in the command rather than in
-     * `CalDavBackend::moveCalendar()` — which is a bare two-column update that
-     * silently matches nothing if the source is wrong. Those checks are
-     * reproduced here: the destination must exist, a URI collision is resolved
-     * rather than left to violate `calendars_index` (UNIQUE on
-     * `principaluri, uri`), and the row count is verified afterwards.
+     * The move itself is `CalDavBackend::moveCalendar()`, the call behind
+     * `occ dav:move-calendar` (4.22.7; until then TeamHub wrote the same
+     * UPDATE itself). The command's safety checks live in the command rather
+     * than in moveCalendar(), which is a bare two-column update that silently
+     * matches nothing if the source is wrong. Those checks are reproduced in
+     * moveCalendarTo(): the destination must exist, a URI collision is
+     * resolved rather than left to violate `calendars_index` (UNIQUE on
+     * `principaluri, uri`), and the calendar is read back afterwards.
      *
      * Sharees keep access — `dav_shares` rows are keyed on `resourceid`, not on
      * the owner — but their CalDAV URL changes, because a shared calendar is
@@ -521,48 +525,23 @@ class CalendarService {
 
         foreach ($this->teamOwnedCalendarIds($db, $teamId) as $calendarId) {
             try {
-                $current = $this->calendarRow($db, $calendarId);
-                if ($current === null) {
-                    // Registered but gone from oc_calendars — a stale registry
-                    // row, not a failure worth reporting to the user.
+                $result = $this->moveCalendarTo($db, $calendarId, $newPrincipal);
+                if ($result['status'] === 'missing' || $result['status'] === 'already') {
+                    // Missing: registered but gone from oc_calendars, a stale
+                    // registry row, not a failure worth reporting to the user.
+                    // Already: the transfer is a no-op for it.
                     continue;
                 }
-                if ($current['principaluri'] === $newPrincipal) {
-                    continue; // Already there; the transfer is a no-op for it.
-                }
-
-                $targetUri = $this->freeCalendarUri($db, $newPrincipal, (string)$current['uri']);
-                if ($targetUri === null) {
-                    $failed[] = [
-                        'calendarId' => $calendarId,
-                        'reason'     => 'no free calendar name on the destination account',
-                    ];
-                    continue;
-                }
-
-                $qb       = $db->getQueryBuilder();
-                $affected = $qb->update('calendars')
-                    ->set('principaluri', $qb->createNamedParameter($newPrincipal))
-                    ->set('uri', $qb->createNamedParameter($targetUri))
-                    ->where($qb->expr()->eq('id', $qb->createNamedParameter($calendarId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                    // Scoped to the principal read a moment ago, so two
-                    // concurrent transfers cannot both believe they moved it.
-                    ->andWhere($qb->expr()->eq('principaluri', $qb->createNamedParameter($current['principaluri'])))
-                    ->executeStatement();
-
-                if ($affected === 0) {
-                    // The update is WHERE-scoped, so "nothing matched" is a
-                    // silent no-op rather than an error — it has to be checked
-                    // for explicitly or a failed move reports as a success.
-                    $failed[] = ['calendarId' => $calendarId, 'reason' => 'calendar was modified concurrently'];
+                if ($result['status'] === 'failed') {
+                    $failed[] = ['calendarId' => $calendarId, 'reason' => $result['reason']];
                     continue;
                 }
 
                 $moved[] = [
                     'calendarId' => $calendarId,
-                    'from'       => (string)$current['principaluri'],
+                    'from'       => $result['from'],
                     'to'         => $newPrincipal,
-                    'renamedTo'  => $targetUri === (string)$current['uri'] ? null : $targetUri,
+                    'renamedTo'  => $result['renamedTo'],
                 ];
             } catch (\Throwable $e) {
                 $failed[] = ['calendarId' => $calendarId, 'reason' => $e->getMessage()];
@@ -579,6 +558,65 @@ class CalendarService {
             // True whenever anything actually moved: every sharee's CalDAV URL
             // for that calendar now carries a different `_shared_by_` segment.
             'sharedUrlsChanged' => $moved !== [],
+        ];
+    }
+
+    /**
+     * Hand one calendar to `$newOwnerUid` when its owner's account is being
+     * deleted (4.22.7, `UserDeletedListener`; it wrote `principaluri` itself
+     * and did not move the URI, so a name the new owner already had broke
+     * `calendars_index`). Throws when the calendar could not be moved.
+     */
+    public function transferCalendarOwner(int $calendarId, string $newOwnerUid): void {
+        $userManager = $this->container->get(\OCP\IUserManager::class);
+        if (!$userManager->userExists($newOwnerUid)) {
+            throw new \InvalidArgumentException('Cannot move a calendar to an account that does not exist.');
+        }
+        $db     = $this->container->get(\OCP\IDBConnection::class);
+        $result = $this->moveCalendarTo($db, $calendarId, 'principals/users/' . $newOwnerUid);
+        if ($result['status'] === 'missing') {
+            throw new \RuntimeException('Calendar ' . $calendarId . ' does not exist.');
+        }
+        if ($result['status'] === 'failed') {
+            throw new \RuntimeException($result['reason']);
+        }
+    }
+
+    /**
+     * Move one calendar to `$newPrincipal` through `CalDavBackend::moveCalendar()`.
+     *
+     * moveCalendar() is scoped to the source principal and URI and returns
+     * nothing, so a calendar that moved or was renamed meanwhile is a silent
+     * no-op. The calendar is read back to tell a move from that.
+     *
+     * @return array{status:'moved', from:string, renamedTo:?string}|array{status:'already'|'missing'}|array{status:'failed', reason:string}
+     */
+    private function moveCalendarTo(\OCP\IDBConnection $db, int $calendarId, string $newPrincipal): array {
+        $current = $this->calendarRow($db, $calendarId);
+        if ($current === null) {
+            return ['status' => 'missing'];
+        }
+        if ($current['principaluri'] === $newPrincipal) {
+            return ['status' => 'already'];
+        }
+
+        $targetUri = $this->freeCalendarUri($db, $newPrincipal, $current['uri']);
+        if ($targetUri === null) {
+            return ['status' => 'failed', 'reason' => 'no free calendar name on the destination account'];
+        }
+
+        $caldav = $this->container->get(\OCA\DAV\CalDAV\CalDavBackend::class);
+        $caldav->moveCalendar($current['uri'], $current['principaluri'], $newPrincipal, $targetUri);
+
+        $after = $this->calendarRow($db, $calendarId);
+        if ($after === null || $after['principaluri'] !== $newPrincipal) {
+            return ['status' => 'failed', 'reason' => 'calendar was modified concurrently'];
+        }
+
+        return [
+            'status'    => 'moved',
+            'from'      => $current['principaluri'],
+            'renamedTo' => $targetUri === $current['uri'] ? null : $targetUri,
         ];
     }
 
@@ -731,8 +769,8 @@ class CalendarService {
             throw new \InvalidArgumentException('The range end must be later than its start.');
         }
 
-        $db          = $this->container->get(\OCP\IDBConnection::class);
-        $calendars   = $this->teamCalendars($db, $teamId);
+        $db = $this->container->get(\OCP\IDBConnection::class);
+        [$calendars, $calendarType] = $this->rangeCalendars($db, $teamId, $this->userSession->getUser()->getUID());
         if ($calendars === []) {
             return ['events' => [], 'truncated' => false];
         }
@@ -749,6 +787,9 @@ class CalendarService {
                ->from('calendarobjects', 'co')
                ->where($qb->expr()->eq('co.calendarid', $qb->createNamedParameter($calendarId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
                ->andWhere($qb->expr()->eq('co.componenttype', $qb->createNamedParameter('VEVENT')))
+               // Calendar ids are numbered per type: a federated calendar and
+               // an ordinary one can share an id, and only the type tells them apart.
+               ->andWhere($qb->expr()->eq('co.calendartype', $qb->createNamedParameter($calendarType, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
                // Same exclusion the widget reader uses — NC keeps tombstones as
                // `<uri>-deleted.ics` rows rather than removing them outright.
                ->andWhere($qb->expr()->notLike('co.uri', $qb->createNamedParameter('%-deleted.ics')))
@@ -990,6 +1031,40 @@ class CalendarService {
         $objectId = rawurlencode(base64_encode($davPath));
 
         return '/apps/calendar/timeGridWeek/now/edit/sidebar/' . $objectId . '/' . $recurrenceId;
+    }
+
+    /**
+     * The calendars the range grid reads, and their CalDAV calendar type.
+     *
+     * v4.22.19 (DESIGN §2.327) — for a team another server owns these are this
+     * person's federated copies (type 2), which CalDAV keeps in the same
+     * objects table; for a team owned here, the calendars shared with its
+     * circle (type 0). A federated calendar lives in the person's own
+     * calendar home, so its owner for the edit link is the person.
+     *
+     * @return array{0: array<int, array<string,mixed>>, 1: int}
+     */
+    private function rangeCalendars(\OCP\IDBConnection $db, string $teamId, string $uid): array {
+        $remote = $this->container->get(\OCA\TeamHub\Federation\RemoteTeamResourceService::class)
+            ->resourcesFor($teamId, $uid);
+        if ($remote === null) {
+            return [$this->teamCalendars($db, $teamId), 0]; // CalDavBackend::CALENDAR_TYPE_CALENDAR
+        }
+        $calendars = [];
+        foreach ($remote['calendar'] ?? [] as $calendar) {
+            $id = (int)($calendar['id'] ?? 0);
+            if ($id <= 0) {
+                continue;
+            }
+            $calendars[$id] = [
+                'id'    => $id,
+                'name'  => (string)(($calendar['name'] ?? '') ?: ($calendar['uri'] ?? '')),
+                'uri'   => (string)($calendar['uri'] ?? ''),
+                'owner' => $uid,
+                'color' => null,
+            ];
+        }
+        return [$calendars, 2]; // CalDavBackend::CALENDAR_TYPE_FEDERATED
     }
 
     /**

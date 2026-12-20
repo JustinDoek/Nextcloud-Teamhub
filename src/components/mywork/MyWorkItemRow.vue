@@ -1,13 +1,18 @@
 <template>
 	<li class="mywork-row" :class="rowClasses">
-		<!-- ── Column 1: type glyph + title + resource name ─────────────── -->
-		<div class="mywork-row__main">
+		<!-- v4.22.36 — the row has the shape of a What's new card. Row one:
+		     the type glyph, the subject with its source beside it, then the
+		     person, the deadline, Open and the menu. Row two: what the item is
+		     about (resource, flags, the roster and steps disclosures), then
+		     the team on the right. The ⓘ behind the subject holds the reason
+		     and the rest of the detail (v4.22.37). It was five fixed columns (item, a 128px team,
+		     a 200px reason, deadline, actions): on a tablet the title ran into
+		     the team, and the reason was cut off mid-sentence. The layout
+		     follows the row's own width (a container query at the end of the
+		     styles), so it holds whatever sits beside the list. -->
+		<div class="mywork-row__grid">
 			<!-- The same glyph the team tab bar uses for this resource's tab,
-			     so the row says "this lives in Deck" before a word is read.
-			     v4.5.28 — tinted with its team's own colour, the one the team
-			     pill in the team column already carries, and with the grey
-			     chip behind it removed. Two things on a row that belong to the
-			     same team now say so in the same colour. -->
+			     so the row says "this lives in Deck" before a word is read. -->
 			<span
 				v-if="!brief"
 				class="mywork-row__glyph"
@@ -15,322 +20,320 @@
 				<component :is="resourceIcon" :size="iconToolbar" />
 			</span>
 
-			<span class="mywork-row__text">
-				<NcButton
-					class="mywork-row__title"
-					:title="t('teamhub', 'Open {title}', { title: item.title })"
-					@click="$emit('open', item)"
-					variant="tertiary">
-					{{ item.title }}
-				</NcButton>
-				<span v-if="!brief" class="mywork-row__sub">
-					<!-- Which source this came from, as a real chip rather
-					     than trailing grey text. With three providers this is
-					     the fastest way to tell a Deck card from a decision,
-					     and it carries the same glyph as the tab it opens. -->
-					<span class="mywork-row__source">
-						<component :is="providerIcon" :size="iconInline" aria-hidden="true" />
-						{{ providerName }}
-					</span>
-					<span v-if="item.subtitle" class="mywork-row__resource">{{ item.subtitle }}</span>
-					<!-- v4.10.20 — a row that is a step of a workflow between
-					     people says the word. It used to say it only through
-					     the branch glyph on the standalone workflow rows, and
-					     a glyph is not a label: the two kinds of row sit in
-					     one list, so the same chip marks both. Justin,
-					     2026-09-22: "the icon only is not enough." -->
-					<NcChip
-						v-if="workflow"
-						no-close
-						variant="tertiary"
-						class="mywork-row__flag"
-						:text="t('teamhub', 'Workflow')">
-						<template #icon><SourceBranch :size="iconInline" /></template>
-					</NcChip>
-					<!-- Only when the deadline column is not already saying it.
-					     On an overdue row "URGENT" beside "Overdue by 16 days"
-					     is the same fact twice, and it was the loudest thing
-					     on every row in Justin's screenshot. -->
-					<span
-						v-if="item.priority === 'urgent' && due.tone !== 'overdue'"
-						class="mywork-row__flag mywork-row__flag--urgent">
-						{{ priorityLabel(item.priority) }}
-					</span>
-					<span v-if="isSnoozed" class="mywork-row__flag" :title="snoozedLabel">
-						<AlarmSnooze :size="iconInline" aria-hidden="true" />
-						{{ t('teamhub', 'Snoozed') }}
-					</span>
-					<!-- v4.9.7 — a row that leaves TeamHub says so before it is
-					     opened. Generic on `metadata.opensIn` (the app's name,
-					     set by the provider): OpenProject is the first source
-					     whose rows open in another application entirely. -->
-					<span
-						v-if="opensIn"
-						class="mywork-row__flag mywork-row__flag--external"
-						:title="t('teamhub', 'Opens in {app}, in a new tab', { app: opensIn })">
-						<OpenInNew :size="iconInline" aria-hidden="true" />
-						{{ opensIn }}
-					</span>
-					<!-- v4.20.29 — the page a quick task was made on. The row's
-					     title opens the task; this opens what the task is about,
-					     so whoever picks it up lands where the problem was.
-					     Generic on `metadata.sourceUrl`; the server only sends
-					     one that points into this instance. -->
-					<a
-						v-if="sourceUrl"
-						class="mywork-row__flag mywork-row__flag--page"
-						:href="sourceUrl"
-						:title="t('teamhub', 'Open the page this task was made on')">
-						<LinkVariant :size="iconInline" aria-hidden="true" />
-						{{ t('teamhub', 'Open page') }}
-					</a>
-					<!-- v4.8.19 — who has answered, on any row whose source
-					     sends a roster. The provider has always put it in
-					     metadata; until now nothing rendered it, so "waiting
-					     for others" could not say which others. Generic on
-					     `metadata.reviewers`, not a file-review branch: the
-					     next source with a per-person roster gets it free. -->
+			<div class="mywork-row__head">
+				<!-- The subject and its ⓘ stay together on one line; on a
+				     narrow row the source chip wraps under them instead. -->
+				<span class="mywork-row__subject">
 					<NcButton
-						v-if="roster.length"
-						class="mywork-row__flag mywork-row__roster-toggle"
-						:aria-expanded="rosterOpen ? 'true' : 'false'"
-						:title="rosterSummary"
-						@click="rosterOpen = !rosterOpen"
+						class="mywork-row__title"
+						:title="t('teamhub', 'Open {title}', { title: item.title })"
+						@click="$emit('open', item)"
 						variant="tertiary">
-						<template #icon>
-							<ChevronDown v-if="!rosterOpen" :size="iconInline" aria-hidden="true" />
-							<ChevronUp v-else :size="iconInline" aria-hidden="true" />
-						</template>
-						{{ rosterSummary }}
+						{{ item.title }}
 					</NcButton>
-					<!-- v4.10.1 — a procedure on the row, on any row whose
-					     source sends one as `metadata.steps` (translated
-					     sentences, in order). The team-space administrator
-					     items are the first: the work they describe is done
-					     by somebody else's hands in Files and Manage team, so
-					     the row has to say what to do rather than offer a
-					     button. Same disclosure pattern as the roster. -->
-					<!-- v4.10.2 — a row that is one step of a workflow between
-					     people (`metadata.workflow`) says which step it is at,
-					     and folds out the whole workflow. One disclosure for
-					     the workflow and the procedure together: the tracker
-					     says where we are, the steps say what to do here. -->
-					<NcButton
-						v-if="steps.length || workflow"
-						class="mywork-row__flag mywork-row__roster-toggle"
-						:aria-expanded="stepsOpen ? 'true' : 'false'"
-						:title="stepsSummary"
-						@click="stepsOpen = !stepsOpen"
-						variant="tertiary">
-						<template #icon>
-							<ChevronDown v-if="!stepsOpen" :size="iconInline" aria-hidden="true" />
-							<ChevronUp v-else :size="iconInline" aria-hidden="true" />
+					<!-- v4.22.37 — the ⓘ sits right behind the subject, where a
+					     reader looks for more about the item (Justin, 2026-12-18).
+					     It holds what a reader looks up rather than scans for: why
+					     the item is here, the exact deadline, where it opens. The
+					     compact view keeps it, so the reason and the deadline it
+					     drops are one click away. Escape on the trigger and in the
+					     panel, as in PresencePlaceInfo: NcPopover never focuses a
+					     panel with nothing focusable in it. -->
+					<NcPopover
+						v-if="!brief && detailLines.length"
+						popup-role="dialog"
+						:shown="detailsOpen"
+						@update:shown="v => (detailsOpen = v)">
+						<template #trigger>
+							<NcButton
+								variant="tertiary"
+								size="small"
+								class="mywork-row__info"
+								:aria-label="detailsLabel"
+								:title="detailsLabel"
+								@click.stop
+								@keydown.esc="detailsOpen = false">
+								<template #icon>
+									<InformationOutline :size="iconInline" />
+								</template>
+							</NcButton>
 						</template>
-						{{ stepsSummary }}
-					</NcButton>
+						<ul class="mywork-row__details" @keydown.esc="detailsOpen = false">
+							<li v-for="(line, index) in detailLines" :key="index">{{ line }}</li>
+						</ul>
+					</NcPopover>
 				</span>
-			</span>
-		</div>
+				<!-- Which source this came from, as a chip beside the subject:
+				     where What's new puts the kind of a card. With several
+				     providers this is the fastest way to tell a Deck card from
+				     a decision, and it carries the same glyph as the tab it
+				     opens. -->
+				<span v-if="!brief" class="mywork-row__source">
+					<component :is="providerIcon" :size="iconInline" aria-hidden="true" />
+					{{ providerName }}
+				</span>
+			</div>
 
-		<!-- ── Column 2: team badge ─────────────────────────────────────── -->
-		<div class="mywork-row__cell mywork-row__cell--team">
-			<!-- v4.21.10 — a personal row (a setup task) has no team to open. -->
-			<NcButton
-				v-if="item.teamId"
-				class="mywork-row__team"
-				:title="t('teamhub', 'Open team {team}', { team: item.teamName })"
-				@click="$emit('open-team', item)"
-				variant="tertiary">
-				{{ item.teamName }}
-			</NcButton>
-			<span
-				v-if="extraTeamCount > 0"
-				class="mywork-row__team-more"
-				:title="t('teamhub', 'This resource is also linked to other teams you are in.')">
-				{{ n('teamhub', '+{n} other team', '+{n} other teams', extraTeamCount, { n: extraTeamCount }) }}
-			</span>
-		</div>
+			<div v-if="!brief && !compact && hasSubLine" class="mywork-row__sub">
+				<!-- v4.22.38 — the deadline as a label, first on the line under
+				     the subject (Justin, 2026-12-18). No icon: the label's
+				     colour and its words say it. Under the Overdue heading it
+				     is the count alone ("118 days"), because the heading says
+				     the rest; a screen reader still hears the whole phrase. -->
+				<NcChip
+					v-if="due.text"
+					no-close
+					:variant="dueVariant"
+					class="mywork-row__due"
+					:title="dueTitle">
+					<span v-if="dueShort" class="hidden-visually">{{ due.text }}</span>
+					<span :aria-hidden="dueShort ? 'true' : null">{{ dueShort || due.text }}</span>
+				</NcChip>
+				<span v-if="item.subtitle" class="mywork-row__resource">{{ item.subtitle }}</span>
+				<!-- v4.10.20 — a row that is a step of a workflow between
+				     people says the word. Justin, 2026-09-22: "the icon only
+				     is not enough." -->
+				<NcChip
+					v-if="workflow"
+					no-close
+					variant="tertiary"
+					class="mywork-row__flag"
+					:text="t('teamhub', 'Workflow')">
+					<template #icon><SourceBranch :size="iconInline" /></template>
+				</NcChip>
+				<!-- Only when the deadline is not already saying it. On an
+				     overdue row "URGENT" beside "Overdue by 16 days" is the
+				     same fact twice. -->
+				<span
+					v-if="item.priority === 'urgent' && due.tone !== 'overdue'"
+					class="mywork-row__flag mywork-row__flag--urgent">
+					{{ priorityLabel(item.priority) }}
+				</span>
+				<span v-if="isSnoozed" class="mywork-row__flag" :title="snoozedLabel">
+					<AlarmSnooze :size="iconInline" aria-hidden="true" />
+					{{ t('teamhub', 'Snoozed') }}
+				</span>
+				<!-- v4.20.29 — the page a quick task was made on. The title
+				     opens the task; this opens what the task is about. The
+				     server only sends one that points into this instance. -->
+				<a
+					v-if="sourceUrl"
+					class="mywork-row__flag mywork-row__flag--page"
+					:href="sourceUrl"
+					:title="t('teamhub', 'Open the page this task was made on')">
+					<LinkVariant :size="iconInline" aria-hidden="true" />
+					{{ t('teamhub', 'Open page') }}
+				</a>
+				<!-- v4.8.19 — who has answered, on any row whose source sends
+				     a roster (`metadata.reviewers`). -->
+				<NcButton
+					v-if="roster.length"
+					class="mywork-row__flag mywork-row__roster-toggle"
+					:aria-expanded="rosterOpen ? 'true' : 'false'"
+					:title="rosterSummary"
+					@click="rosterOpen = !rosterOpen"
+					variant="tertiary">
+					<template #icon>
+						<ChevronDown v-if="!rosterOpen" :size="iconInline" aria-hidden="true" />
+						<ChevronUp v-else :size="iconInline" aria-hidden="true" />
+					</template>
+					<span class="mywork-row__toggle-label">{{ rosterSummary }}</span>
+				</NcButton>
+				<!-- v4.10.1 / v4.10.2 — the procedure (`metadata.steps`) and
+				     the workflow (`metadata.workflow`) behind one disclosure:
+				     the tracker says where we are, the steps what to do. -->
+				<NcButton
+					v-if="steps.length || workflow"
+					class="mywork-row__flag mywork-row__roster-toggle"
+					:aria-expanded="stepsOpen ? 'true' : 'false'"
+					:title="stepsSummary"
+					@click="stepsOpen = !stepsOpen"
+					variant="tertiary">
+					<template #icon>
+						<ChevronDown v-if="!stepsOpen" :size="iconInline" aria-hidden="true" />
+						<ChevronUp v-else :size="iconInline" aria-hidden="true" />
+					</template>
+					<span class="mywork-row__toggle-label">{{ stepsSummary }}</span>
+				</NcButton>
+			</div>
 
-		<!-- ── Column 3: why is this here, and who is it on ─────────────── -->
-		<div v-if="!brief" class="mywork-row__cell mywork-row__cell--reason">
-			<NcAvatar
-				v-if="reasonAvatarUid"
-				:user="reasonAvatarUid"
-				:display-name="reasonAvatarName"
-				:size="AVATAR_SM"
-				:hide-status="true"
-				:disable-menu="true"
-				class="mywork-row__avatar" />
-			<span v-else class="mywork-row__reason-glyph" aria-hidden="true">
-				<InformationOutline :size="iconInline" />
-			</span>
-			<span class="mywork-row__reason-text" :title="fullReason">{{ shortReason }}</span>
-		</div>
+			<!-- v4.22.36 — the team, quiet, where What's new puts it: plain
+			     regular text on the right of the second line. Open team is in
+			     the menu. -->
+			<div v-if="!compact" class="mywork-row__teamline">
+				<!-- v4.21.10 — a personal row (a setup task) has no team. -->
+				<AccountGroup v-if="item.teamId" :size="iconInline" aria-hidden="true" />
+				<span v-if="item.teamId" class="mywork-row__team">{{ item.teamName }}</span>
+				<span
+					v-if="item.teamId && extraTeamCount > 0"
+					class="mywork-row__team-more"
+					:title="t('teamhub', 'This resource is also linked to other teams you are in.')">
+					{{ n('teamhub', '+{n} other team', '+{n} other teams', extraTeamCount, { n: extraTeamCount }) }}
+				</span>
+			</div>
 
-		<!-- ── Column 4: deadline ───────────────────────────────────────── -->
-		<div v-if="!brief" class="mywork-row__cell mywork-row__cell--due">
-			<span
-				v-if="due.text"
-				class="mywork-row__due"
-				:class="'mywork-row__due--' + due.tone"
-				:title="dueTitle">
-				<AlertCircleOutline v-if="due.tone === 'overdue'" :size="iconInline" aria-hidden="true" />
-				{{ due.text }}
-			</span>
-			<span v-else class="mywork-row__due mywork-row__due--none">—</span>
-		</div>
-
-		<!-- ── Column 5: actions ────────────────────────────────────────────
-		     v4.5.25 — one button and a menu, per Justin's mockup. Up to three
-		     labelled action buttons used to sit here; with four sources and
-		     twenty rows that was the loudest part of the page, and every row
-		     shouting equally is the same as no row shouting. Open is the only
-		     thing promoted because it is the only action every row has, and it
-		     is the one that leads to all the others. Nothing was removed —
-		     Approve, Reject and Complete are one click further away, in the
-		     menu, where the deliberate actions belong. -->
-		<div class="mywork-row__actions">
-			<!-- v4.13.60 — in the compact view the button carries the verb
-			     instead of the glyph: a row with no second line cannot show
-			     what else is possible, so the one action worth taking is the
-			     one thing that says itself. Open goes back into the menu,
-			     which `visibleMenuActions` handles, so no row loses it. -->
-			<NcButton
-				v-if="compact && !brief"
-				class="mywork-row__primary"
-				variant="secondary"
-				:disabled="busy"
-				:aria-label="compactActionName"
-				:title="compactActionName"
-				@click="runAction(compactAction)">
-				<template #icon><component :is="actionIcon(compactAction)" :size="iconBody" /></template>
-				{{ actionLabel(compactAction) }}
-			</NcButton>
-			<NcButton
-				v-else
-				variant="secondary"
-				:disabled="busy"
-				:aria-label="t('teamhub', 'Open {title}', { title: item.title })"
-				:title="t('teamhub', 'Open {title}', { title: item.title })"
-				@click="$emit('open', item)">
-				<template #icon><OpenInNew :size="iconBody" /></template>
-			</NcButton>
-
-			<NcActions
-				v-if="visibleMenuActions.length || canSnooze"
-				:aria-label="t('teamhub', 'More actions for {title}', { title: item.title })"
-				:disabled="busy">
-				<template v-for="action in visibleMenuActions" :key="action">
-					<NcActionButton
-						v-if="action !== 'snooze'"
-						close-after-click
-						@click="runAction(action)">
-						<template #icon>
-							<component :is="actionIcon(action)" :size="iconNav" />
-						</template>
-						{{ actionLabel(action) }}
-					</NcActionButton>
-				</template>
-
-				<template v-if="canSnooze">
-					<NcActionSeparator v-if="visibleMenuActions.length" />
-					<NcActionCaption :name="t('teamhub', 'Snooze until')" />
-					<NcActionButton
-						v-for="preset in snoozeOptions"
-						:key="preset.key"
-						close-after-click
-						@click="$emit('snooze', { item, preset: preset.key })">
-						<template #icon><AlarmSnooze :size="iconNav" /></template>
-						{{ preset.label }}
-					</NcActionButton>
-				</template>
-			</NcActions>
-		</div>
-
-		<!-- ── Full-width roster panel (v4.8.19) ────────────────────────────
-		     Spans every column so the names line up under the title rather
-		     than inside the 200px reason cell. Only rendered when open, so a
-		     list of twenty rows costs nothing until somebody asks. -->
-		<ul v-if="rosterOpen && roster.length" class="mywork-row__roster">
-			<li
-				v-for="person in roster"
-				:key="person.uid"
-				class="mywork-row__roster-item">
+			<div class="mywork-row__aside">
+				<!-- Who the item is about or waiting on, where What's new
+				     shows the author. Their name is on the avatar and the
+				     sentence is behind the ⓘ. The deadline moved to the
+				     start of the second line in v4.22.38. -->
 				<NcAvatar
-					:user="person.uid"
-					:display-name="person.displayName"
+					v-if="!brief && !compact && reasonAvatarUid"
+					:user="reasonAvatarUid"
+					:display-name="reasonAvatarName"
 					:size="AVATAR_SM"
 					:hide-status="true"
 					:disable-menu="true"
 					class="mywork-row__avatar" />
-				<span class="mywork-row__roster-name">{{ person.displayName }}</span>
-				<span
-					v-if="person.completedAt"
-					class="mywork-row__roster-state mywork-row__roster-state--done">
-					<Check :size="iconInline" aria-hidden="true" />
-					{{ t('teamhub', 'Completed {date}', { date: formatAbsolute(person.completedAt) }) }}
-				</span>
-				<span v-else class="mywork-row__roster-state">
-					{{ t('teamhub', 'Not yet') }}
-				</span>
-				<!-- The remark is the reviewer's own words and the only part
-				     of their reasoning that outlives the review's chat room,
-				     so it is shown in full rather than truncated. -->
-				<span v-if="person.remark" class="mywork-row__roster-remark">
-					“{{ person.remark }}”
-				</span>
-			</li>
-		</ul>
 
-		<!-- ── Full-width workflow tracker (v4.10.2) ────────────────────────
-		     Every step of the workflow this row is part of, in order, with
-		     the ones already done, the one we are at, and the ones to come —
-		     so either party sees where the whole thing is, not only their
-		     own row. Rendered from `metadata.workflow` alone; any provider
-		     that attaches the same shape gets it. -->
-		<ol
-			v-if="stepsOpen && workflow"
-			class="mywork-row__workflow"
-			:aria-label="t('teamhub', 'Workflow: step {current} of {total}', { current: workflow.current, total: workflow.steps.length })">
-			<li
-				v-for="(step, index) in workflow.steps"
-				:key="index"
-				class="mywork-row__workflow-step"
-				:class="'mywork-row__workflow-step--' + step.state"
-				:aria-current="step.state === 'current' ? 'step' : null">
-				<span class="mywork-row__workflow-marker" aria-hidden="true">
-					<Check v-if="step.state === 'done'" :size="iconInline" />
-					<span v-else class="mywork-row__workflow-dot" />
-				</span>
-				<span class="mywork-row__workflow-label">{{ step.label }}</span>
-				<span v-if="step.state === 'done' && (step.actor || step.at)" class="mywork-row__workflow-meta">
-					<template v-if="step.actor && step.at">{{ t('teamhub', '{actor}, {date}', { actor: step.actor, date: formatAbsolute(step.at) }) }}</template>
-					<template v-else-if="step.actor">{{ step.actor }}</template>
-					<template v-else>{{ formatAbsolute(step.at) }}</template>
-				</span>
-				<span v-else-if="step.state === 'current'" class="mywork-row__workflow-meta">{{ t('teamhub', 'Now') }}</span>
-			</li>
-		</ol>
+				<!-- v4.5.25 — one button and a menu. Open is the only thing
+				     promoted because it is the only action every row has.
+				     v4.13.60 — in the compact view the button carries the verb
+				     instead, and Open goes back into the menu. -->
+				<NcButton
+					v-if="compact && !brief"
+					class="mywork-row__primary"
+					variant="secondary"
+					:disabled="busy"
+					:aria-label="compactActionName"
+					:title="compactActionName"
+					@click="runAction(compactAction)">
+					<template #icon><component :is="actionIcon(compactAction)" :size="iconBody" /></template>
+					{{ actionLabel(compactAction) }}
+				</NcButton>
+				<NcButton
+					v-else
+					variant="secondary"
+					:disabled="busy"
+					:aria-label="t('teamhub', 'Open {title}', { title: item.title })"
+					:title="t('teamhub', 'Open {title}', { title: item.title })"
+					@click="$emit('open', item)">
+					<template #icon><OpenInNew :size="iconBody" /></template>
+				</NcButton>
 
-		<!-- ── Full-width steps panel (v4.10.1) ─────────────────────────────
-		     An ordered list: the numbers are the point, because the steps
-		     are a sequence somebody follows, not a set of facts. A row with
-		     both a roster and steps shows them one under the other. -->
-		<ol v-if="stepsOpen && steps.length" class="mywork-row__steps">
-			<li
-				v-for="(step, index) in steps"
-				:key="index"
-				class="mywork-row__step">
-				{{ step }}
-			</li>
-		</ol>
+				<NcActions
+					v-if="visibleMenuActions.length || canSnooze || item.teamId"
+					:aria-label="t('teamhub', 'More actions for {title}', { title: item.title })"
+					:disabled="busy">
+					<template v-for="action in visibleMenuActions" :key="action">
+						<NcActionButton
+							v-if="action !== 'snooze'"
+							close-after-click
+							@click="runAction(action)">
+							<template #icon>
+								<component :is="actionIcon(action)" :size="iconNav" />
+							</template>
+							{{ actionLabel(action) }}
+						</NcActionButton>
+					</template>
+
+					<!-- v4.22.36 — the team name is no longer a button, so the
+					     way to the team is here, as on a What's new card. -->
+					<NcActionButton
+						v-if="item.teamId"
+						close-after-click
+						@click="$emit('open-team', item)">
+						<template #icon><AccountGroup :size="iconNav" /></template>
+						{{ t('teamhub', 'Open team') }}
+					</NcActionButton>
+
+					<template v-if="canSnooze">
+						<NcActionSeparator />
+						<NcActionCaption :name="t('teamhub', 'Snooze until')" />
+						<NcActionButton
+							v-for="preset in snoozeOptions"
+							:key="preset.key"
+							close-after-click
+							@click="$emit('snooze', { item, preset: preset.key })">
+							<template #icon><AlarmSnooze :size="iconNav" /></template>
+							{{ preset.label }}
+						</NcActionButton>
+					</template>
+				</NcActions>
+			</div>
+
+			<div
+				v-if="!compact && ((rosterOpen && roster.length) || (stepsOpen && (workflow || steps.length)))"
+				class="mywork-row__panels">
+				<!-- ── Roster panel (v4.8.19) ─────────────────────────────
+				     Only rendered when open, so a list of twenty rows costs
+				     nothing until somebody asks. -->
+				<ul v-if="rosterOpen && roster.length" class="mywork-row__roster">
+					<li
+						v-for="person in roster"
+						:key="person.uid"
+						class="mywork-row__roster-item">
+						<NcAvatar
+							:user="person.uid"
+							:display-name="person.displayName"
+							:size="AVATAR_SM"
+							:hide-status="true"
+							:disable-menu="true"
+							class="mywork-row__avatar" />
+						<span class="mywork-row__roster-name">{{ person.displayName }}</span>
+						<span
+							v-if="person.completedAt"
+							class="mywork-row__roster-state mywork-row__roster-state--done">
+							<Check :size="iconInline" aria-hidden="true" />
+							{{ t('teamhub', 'Completed {date}', { date: formatAbsolute(person.completedAt) }) }}
+						</span>
+						<span v-else class="mywork-row__roster-state">
+							{{ t('teamhub', 'Not yet') }}
+						</span>
+						<!-- The reviewer's own words, in full. -->
+						<span v-if="person.remark" class="mywork-row__roster-remark">
+							“{{ person.remark }}”
+						</span>
+					</li>
+				</ul>
+
+				<!-- ── Workflow tracker (v4.10.2) ─────────────────────────
+				     Every step of the workflow this row is part of, in order,
+				     from `metadata.workflow` alone. -->
+				<ol
+					v-if="stepsOpen && workflow"
+					class="mywork-row__workflow"
+					:aria-label="t('teamhub', 'Workflow: step {current} of {total}', { current: workflow.current, total: workflow.steps.length })">
+					<li
+						v-for="(step, index) in workflow.steps"
+						:key="index"
+						class="mywork-row__workflow-step"
+						:class="'mywork-row__workflow-step--' + step.state"
+						:aria-current="step.state === 'current' ? 'step' : null">
+						<span class="mywork-row__workflow-marker" aria-hidden="true">
+							<Check v-if="step.state === 'done'" :size="iconInline" />
+							<span v-else class="mywork-row__workflow-dot" />
+						</span>
+						<span class="mywork-row__workflow-label">{{ step.label }}</span>
+						<span v-if="step.state === 'done' && (step.actor || step.at)" class="mywork-row__workflow-meta">
+							<template v-if="step.actor && step.at">{{ t('teamhub', '{actor}, {date}', { actor: step.actor, date: formatAbsolute(step.at) }) }}</template>
+							<template v-else-if="step.actor">{{ step.actor }}</template>
+							<template v-else>{{ formatAbsolute(step.at) }}</template>
+						</span>
+						<span v-else-if="step.state === 'current'" class="mywork-row__workflow-meta">{{ t('teamhub', 'Now') }}</span>
+					</li>
+				</ol>
+
+				<!-- ── Steps panel (v4.10.1) ──────────────────────────────
+				     An ordered list: the numbers are the point. -->
+				<ol v-if="stepsOpen && steps.length" class="mywork-row__steps">
+					<li
+						v-for="(step, index) in steps"
+						:key="index"
+						class="mywork-row__step">
+						{{ step }}
+					</li>
+				</ol>
+			</div>
+		</div>
 	</li>
 </template>
 
 <script>
 import { translate as t, translatePlural as n } from '@nextcloud/l10n'
-import { NcButton, NcActions, NcActionButton, NcActionSeparator, NcActionCaption, NcAvatar, NcChip } from '@nextcloud/vue'
+import { NcButton, NcActions, NcActionButton, NcActionSeparator, NcActionCaption, NcAvatar, NcChip, NcPopover } from '@nextcloud/vue'
 
+import AccountGroup from 'vue-material-design-icons/AccountGroup.vue'
 import AlarmSnooze from 'vue-material-design-icons/AlarmSnooze.vue'
 import AlarmOff from 'vue-material-design-icons/AlarmOff.vue'
 import AlertCircleOutline from 'vue-material-design-icons/AlertCircleOutline.vue'
@@ -402,11 +405,10 @@ import { ICON_INLINE, ICON_BODY, ICON_TOOLBAR, ICON_NAV, AVATAR_SM } from '../..
 /**
  * One row in the My Work queue.
  *
- * Laid out as four aligned columns — item, team, reason, deadline — plus
- * actions, so a queue of twenty rows scans vertically instead of forcing the
- * eye to re-parse each card. The columns collapse to a stacked block below
- * the tablet breakpoint, where alignment buys nothing and vertical space is
- * the scarce resource.
+ * v4.22.36 — laid out like a What's new card: subject and source, then the
+ * person, deadline and actions on the first line; what it is about, then the
+ * team and an ⓘ with the reason on the second. A narrow row (measured on the
+ * row, not the window) moves the team and the actions under the subject.
  *
  * Renders from the normalized work-item model only: there is no provider
  * branch anywhere in this component, which is what makes a new backend
@@ -416,8 +418,8 @@ export default {
 	name: 'MyWorkItemRow',
 	components: {
 		LinkVariant,
-		NcButton, NcActions, NcActionButton, NcActionSeparator, NcActionCaption, NcAvatar, NcChip,
-		AlarmSnooze, AlarmOff, AlertCircleOutline,
+		NcButton, NcActions, NcActionButton, NcActionSeparator, NcActionCaption, NcAvatar, NcChip, NcPopover,
+		AccountGroup, AlarmSnooze, AlarmOff, AlertCircleOutline,
 		Check, CheckCircleOutline,
 		Close, CommentEditOutline, CommentOutline, AccountArrowRight,
 		InformationOutline, OpenInNew, VideoOutline, FileDocumentOutline, EmailOutline,
@@ -446,6 +448,11 @@ export default {
 		 * else is on My Work, which this overview leads to.
 		 */
 		brief: { type: Boolean, default: false },
+		/**
+		 * v4.22.38 — the row sits under the Overdue heading, so its deadline
+		 * label can say the count alone.
+		 */
+		overdueSection: { type: Boolean, default: false },
 	},
 	emits: ['open', 'open-team', 'action', 'snooze'],
 
@@ -455,6 +462,8 @@ export default {
 			rosterOpen: false,
 			/** v4.10.1 — so does the steps panel. */
 			stepsOpen: false,
+			/** v4.22.36 — the ⓘ popover with the reason and the detail. */
+			detailsOpen: false,
 		}
 	},
 
@@ -672,6 +681,68 @@ export default {
 		},
 
 		/**
+		 * v4.22.38 — the label's colour, as an NcChip variant: red when late,
+		 * the warning colour for today, neutral otherwise.
+		 */
+		dueVariant() {
+			if (this.due.tone === 'overdue') return 'error'
+			if (this.due.tone === 'today') return 'warning'
+			return 'tertiary'
+		},
+
+		/** v4.22.38 — "118 days" under the Overdue heading; empty elsewhere. */
+		dueShort() {
+			if (!this.overdueSection || this.due.tone !== 'overdue' || !this.due.days) {
+				return ''
+			}
+			return n('teamhub', '{n} day', '{n} days', this.due.days, { n: this.due.days })
+		},
+
+		/** v4.22.36 — whether the second line has anything on it. */
+		hasSubLine() {
+			return !!this.due.text
+				|| !!this.item.subtitle
+				|| !!this.workflow
+				|| (this.item.priority === 'urgent' && this.due.tone !== 'overdue')
+				|| this.isSnoozed
+				|| !!this.sourceUrl
+				|| this.roster.length > 0
+				|| this.steps.length > 0
+		},
+
+		/**
+		 * v4.22.36 — what the ⓘ says, one sentence a line: who or what it is
+		 * waiting on, the provider's full reason (the 200px column cut it off
+		 * mid-sentence), the exact deadline, the snooze, where it opens, and
+		 * the other teams it is linked to. Each line is a string the row
+		 * already had on a tooltip, so nothing new to translate.
+		 */
+		detailLines() {
+			const lines = []
+			const reason = typeof this.fullReason === 'string' ? this.fullReason : ''
+			const short = this.shortReason
+			if (short && short !== reason) lines.push(short)
+			if (reason) lines.push(reason)
+			if (this.dueTitle) lines.push(this.dueTitle)
+			if (this.isSnoozed) lines.push(this.snoozedLabel)
+			if (this.opensIn) {
+				lines.push(t('teamhub', 'Opens in {app}, in a new tab', { app: this.opensIn }))
+			}
+			if (this.item.teamId && this.extraTeamCount > 0) {
+				lines.push(t('teamhub', 'This resource is also linked to other teams you are in.'))
+			}
+			return lines
+		},
+
+		/** The ⓘ's accessible name: twenty rows of "Details" would name none. */
+		detailsLabel() {
+			return t('teamhub', '{action}: {title}', {
+				action: t('teamhub', 'Details'),
+				title: this.item.title,
+			})
+		},
+
+		/**
 		 * Everything the row can do, minus the two that are not menu items:
 		 * Open has its own button, and Snooze has its own preset submenu below.
 		 *
@@ -796,22 +867,13 @@ export default {
 </script>
 
 <style scoped lang="scss">
-/* Four content columns + actions. The template is shared with the section
-   header in MyWorkView so the column captions line up with the cells. */
-/* Column widths come from the parent (.mywork__groups) through the cascade,
-   so the section header's captions and these cells cannot drift apart. The
-   fallbacks keep the row usable if it is ever mounted outside that wrapper. */
+/* v4.22.36 — the row is the container; the grid inside it reads the row's
+   width (a query cannot read the element it styles, hence the inner grid).
+   The parent's --th-mywork-col-* variables still size the section header;
+   the row no longer uses them. */
 .mywork-row {
-	display: grid;
-	grid-template-columns:
-		minmax(0, 1fr)
-		var(--th-mywork-col-team, 128px)
-		var(--th-mywork-col-reason, minmax(0, 200px))
-		var(--th-mywork-col-due, 148px)
-		var(--th-mywork-col-actions, 236px);
-	align-items: center;
-	gap: 12px;
-	padding: 8px 16px;
+	container-type: inline-size;
+	padding: var(--th-space-sm) var(--th-space-lg);
 	border-top: 1px solid var(--color-border);
 	background: var(--color-main-background);
 
@@ -820,72 +882,42 @@ export default {
 	}
 }
 
+/* v4.22.36 — the What's new card's grid: glyph | subject, what it is about
+   | person, deadline, actions, and the team with its ⓘ. */
+.mywork-row__grid {
+	display: grid;
+	grid-template-columns: auto minmax(0, 1fr) auto;
+	grid-template-areas:
+		"glyph head  aside"
+		"glyph sub   team"
+		".     panel panel";
+	column-gap: var(--th-space-md);
+	row-gap: var(--th-space-xs);
+	align-items: center;
+}
+
 /* ── The compact view (v4.5.25, rebuilt v4.13.60) ─────────────────────────
    One line per item: the subject, where it came from, the one action worth a
-   button and the menu. That is Justin's list and it is four things, so the
-   three cells that are not on it — the team, the reason and the deadline —
-   are not hidden text but gone from the grid, which is what lets the title
-   have the width they were using.
-
-   `display: none` rather than `visibility`, so the cells give up their grid
-   tracks too and the two-column template below is what the row actually
-   lays out. The narrow-viewport rules at the foot of this file turn the row
-   into a wrapping flex container and give those cells an `order`; one class
-   more here (0,2,0 against 0,1,0) is what keeps compact compact on a phone
-   without an `!important`.
-
-   Everything the full row can do, the compact row can still do: the second
-   line's disclosures move into nothing, but the roster and the workflow
-   tracker are both on the item once it is open, and the menu holds every
-   verb either view promoted. */
+   button and the menu. The second line, the team, the person, the deadline
+   and the panels are not rendered (v-if), so the grid has one row. */
 .mywork-row--compact {
-	grid-template-columns: minmax(0, 1fr) auto;
-	padding-top: 4px;
-	padding-bottom: 4px;
-	row-gap: 0;
+	padding-block: var(--th-space-xs);
 
-	.mywork-row__cell,
-	.mywork-row__roster,
-	.mywork-row__workflow {
-		display: none;
+	.mywork-row__grid {
+		grid-template-areas: "glyph head aside";
 	}
 
-	/* One line, so the glyph sits on it rather than at the top of a
-	   two-line block. */
-	.mywork-row__main {
-		align-items: center;
+	.mywork-row__glyph {
+		align-self: center;
+		margin-top: 0;
 	}
 
-	/* Title and source on one line, not two: the second line *is* the thing
-	   this view gives up, so the one piece of it worth keeping comes up
-	   beside the title rather than under it. */
-	.mywork-row__text {
-		flex-direction: row;
-		align-items: center;
-		gap: var(--th-space-sm, 8px);
-	}
-
-	.mywork-row__sub {
-		flex: 0 0 auto;
-	}
-
-	/* The source, and nothing else from that line. v4.8.20 kept the roster
-	   disclosure here when compact was a density toggle and the row still had
-	   a second line to keep it on; this view has one line and four things on
-	   it, and "2 of 4 reviewed" is on the item it opens. */
-	.mywork-row__sub > *:not(.mywork-row__source) {
-		display: none;
-	}
-
-	/* The whole slack goes to the subject, which is the one thing a reader
-	   scans a compact list for. */
-	.mywork-row__title {
-		flex: 0 1 auto;
-		white-space: nowrap;
+	.mywork-row__head {
+		flex-wrap: nowrap;
 	}
 
 	/* A labelled button, so it must not be squeezed to its ellipsis by a long
-	   title in the column beside it. */
+	   title beside it. */
 	.mywork-row__primary {
 		flex: 0 0 auto;
 		white-space: nowrap;
@@ -893,28 +925,26 @@ export default {
 }
 
 /* ── The brief row (v4.21.21) ─────────────────────────────────────────────
-   Today's Due today: subject, team, Open and the menu. The glyph, the second
-   line, the reason and the deadline are not rendered at all (v-if), so the
-   grid has three tracks: the subject takes the slack, the team its own
-   width up to the column My Work gives it. */
+   Today's Due today: subject, team, Open and the menu, on one line. No glyph,
+   no source, no second line, no ⓘ (v-if). */
 .mywork-row--brief {
-	grid-template-columns: minmax(0, 1fr) minmax(0, max-content) auto;
 	padding-block: var(--th-space-xs);
 
-	.mywork-row__main {
-		align-items: center;
+	.mywork-row__grid {
+		grid-template-columns: minmax(0, 1fr) minmax(0, max-content) auto;
+		grid-template-areas: "head team aside";
 	}
 
-	.mywork-row__title {
-		flex: 0 1 auto;
-		min-width: 0;
-		white-space: nowrap;
+	.mywork-row__head {
+		flex-wrap: nowrap;
 	}
 
-	.mywork-row__cell--team {
-		max-width: var(--th-mywork-col-team, 128px);
+	.mywork-row__teamline {
+		flex-wrap: nowrap;
+		max-inline-size: var(--th-mywork-col-team, 128px);
 	}
 }
+
 
 /* ── Roster panel (v4.8.19) ──────────────────────────────────────────────
    `grid-column: 1 / -1` is what puts it under the whole row rather than in
@@ -1058,111 +1088,104 @@ export default {
 
 .mywork-row--snoozed { opacity: 0.62; }
 
-/* ── Column 1 ──────────────────────────────────────────────────────── */
+/* ── Glyph ─────────────────────────────────────────────────────────── */
 
-/* v4.5.27 — top-aligned, not centred. Against a two-line row the centred
-   glyph floated between the title and the sub-line, belonging to neither;
-   Justin asked for it level with the subject. */
-.mywork-row__main {
-	display: flex;
-	align-items: flex-start;
-	gap: 8px;
-	min-width: 0;
-}
-
-/* v4.5.30 — the glyph wears its team's pill: the same soft fill and the same
-   ink the team chip in the team column uses, from the same deterministic tone.
-   Two things on a row that belong to the same team now say so the same way.
-   This supersedes 4.5.22's "deliberately uncoloured", 4.5.27's flat primary,
-   and 4.5.28's fill-less version.
-
-   Six locks on the box because NC's global button rule sets both min-width and
-   min-height to 44px, and per spec min-* beats an unqualified width/height
-   (SKILLS.md § UI shapes) — this is a span today, but the pattern is the one
-   that survives someone turning it into a button. */
+/* Six locks on the box because NC's global button rule sets both min-width
+   and min-height to 44px, and per spec min-* beats an unqualified
+   width/height (/ui-standards, round shapes): this is a span today, but the
+   pattern is the one that survives someone turning it into a button. */
 .mywork-row__glyph {
+	grid-area: glyph;
+	align-self: start;
 	flex: 0 0 auto;
 	box-sizing: border-box;
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
-	width: 32px;
-	height: 32px;
-	min-width: 32px;
-	min-height: 32px;
-	max-width: 32px;
-	max-height: 32px;
+	width: var(--th-icon-large);
+	height: var(--th-icon-large);
+	min-width: var(--th-icon-large);
+	min-height: var(--th-icon-large);
+	max-width: var(--th-icon-large);
+	max-height: var(--th-icon-large);
 	padding: 0;
-	border-radius: var(--th-radius-chip, 10px);
-	/* Optical alignment against the title *button*, not against its line box.
-	   The chip is a filled shape, so its visible top is its box top; the
-	   title's visible top is its cap height, which sits ~4px below the top of a
-	   14px/1.2 line box (half-leading plus the ascender gap). At the old 1px
-	   the chip started above the text it is meant to line up with, which is
-	   what Justin's screenshot showed. Compact rows are 12px/1.2, where the
-	   same offset is ~3px — under a pixel of difference, not worth a second
-	   rule. */
-	margin-top: 4px;
-	/* Fallbacks for a row with no team — the tone class is data-driven, and a
-	   gap would otherwise render as transparent-on-black. */
+	border-radius: var(--th-radius-chip, var(--border-radius-element));
+	/* Level with the title button's text rather than its 34px box top. */
+	margin-top: var(--th-space-xs);
 	background: var(--color-background-dark);
 	color: var(--color-text-maxcontrast);
 }
 
-.mywork-row__text {
-	display: flex;
-	flex-direction: column;
-	gap: 1px;
-	min-width: 0;
-}
+/* ── Row one: subject and source ──────────────────────────────────── */
 
-/* Raw <button>: a full-width text affordance inside a card row — the
-   documented carve-out in SKILLS.md § "NcButton is the default". */
-.mywork-row__title {
-	margin: 0;
-	overflow: hidden;
-	text-overflow: ellipsis;
-
-	&:hover { text-decoration: underline; }
-	/* Split from :hover on purpose — grouping them is what silently kills
-	   the keyboard focus ring (SKILLS.md § Focus visibility standard). */
-}
-
-.mywork-row__sub {
+.mywork-row__head {
+	grid-area: head;
 	display: flex;
 	align-items: center;
-	gap: 8px;
+	flex-wrap: wrap;
+	gap: var(--th-space-xs) var(--th-space-sm);
 	min-width: 0;
-	font-size: var(--th-font-micro, 11px);
+}
+
+/* v4.22.37 — the subject and its ⓘ, kept on one line. */
+.mywork-row__subject {
+	display: inline-flex;
+	align-items: center;
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 100%;
+}
+
+/* A tertiary NcButton; the class is layout only. It may shrink, so a long
+   subject ends in an ellipsis instead of running into the next column. */
+.mywork-row__title {
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 100%;
+	margin: 0;
+}
+
+/* Source chip: bordered, so it reads as a label rather than as more meta
+   text, and regular weight, so the subject beside it keeps the emphasis. */
+.mywork-row__source {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--th-space-xs);
+	flex: 0 0 auto;
+	padding: 0 var(--th-space-sm);
+	border: 1px solid var(--color-border-dark, var(--color-border));
+	border-radius: var(--th-radius-pill, var(--border-radius-pill));
+	color: var(--color-text-maxcontrast);
+	font-size: var(--th-font-meta);
+	font-weight: var(--th-font-weight-regular);
+	line-height: 1.5;
+	white-space: nowrap;
+}
+
+/* ── Row two: what it is about ────────────────────────────────────── */
+
+.mywork-row__sub {
+	grid-area: sub;
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--th-space-xs) var(--th-space-sm);
+	min-width: 0;
+	font-size: var(--th-font-meta);
 	color: var(--color-text-maxcontrast);
 }
 
 .mywork-row__resource {
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
 
-/* Source chip — bordered so it reads as a label rather than as more meta
-   text. Sits first in the sub-line because "which app is this from" is the
-   question the eye asks before the document name. */
-.mywork-row__source {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	flex: 0 0 auto;
-	padding: 1px 8px;
-	border: 1px solid var(--color-border-dark, var(--color-border));
-	border-radius: var(--th-radius-pill, 999px);
-	color: var(--color-text-maxcontrast);
-	font-weight: var(--th-font-weight-semibold, 600);
-	line-height: 1.5;
-}
-
 .mywork-row__flag {
 	display: inline-flex;
 	align-items: center;
-	gap: 4px;
+	gap: var(--th-space-xs);
 	flex: 0 0 auto;
 }
 
@@ -1182,31 +1205,37 @@ export default {
 	outline-offset: 2px;
 }
 
-/* v4.9.7 — "opens in OpenProject": quiet, bordered, the same weight as the
-   source chip beside it — a fact about the row, not an alarm. */
-
-/* ── Shared cell ───────────────────────────────────────────────────── */
-
-.mywork-row__cell {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-	min-width: 0;
-	font-size: var(--th-font-micro, 11px);
+/* v4.22.36 — the disclosure labels are our own slot content, not NcButton's
+   chrome: meta size, regular weight, muted, like Reply on a What's new card. */
+.mywork-row__toggle-label {
 	color: var(--color-text-maxcontrast);
+	font-size: var(--th-font-meta);
+	font-weight: var(--th-font-weight-regular);
 }
 
-/* ── Column 2: team badge ──────────────────────────────────────────── */
+/* ── Row two, right: the team and the ⓘ ───────────────────────────── */
 
-/* v4.10.10: one neutral NC surface for every team. The six deterministic
-   brand tints (teamBadgeTone) were TeamHub-local colour the theme could not
-   follow; the team is identified by its name in words. */
+.mywork-row__teamline {
+	grid-area: team;
+	justify-self: end;
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	flex-wrap: wrap;
+	gap: var(--th-space-xs);
+	min-width: 0;
+	max-inline-size: 20em;
+	color: var(--color-text-maxcontrast);
+	font-size: var(--th-font-meta);
+	font-weight: var(--th-font-weight-regular);
+	text-align: end;
+}
+
 .mywork-row__team {
-	max-width: 100%;
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
-
-	&:hover { filter: brightness(0.96); }
+	white-space: nowrap;
 }
 
 .mywork-row__team-more {
@@ -1214,106 +1243,102 @@ export default {
 	white-space: nowrap;
 }
 
-/* ── Column 3: reason ──────────────────────────────────────────────── */
-
-.mywork-row__avatar { flex: 0 0 auto; }
-
-.mywork-row__reason-glyph {
+.mywork-row__info {
 	flex: 0 0 auto;
-	display: inline-flex;
-	opacity: 0.7;
 }
 
-.mywork-row__reason-text {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+/* The popover panel, as PresencePlaceInfo's. */
+.mywork-row__details {
+	list-style: none;
+	margin: 0;
+	max-inline-size: calc(var(--th-space-xxl, 32px) * 10);
+	padding: var(--th-space-sm) var(--th-space-md);
+	display: flex;
+	flex-direction: column;
+	gap: var(--th-space-xs);
+	font-size: var(--th-font-body);
+	color: var(--color-main-text);
 }
 
-/* ── Column 4: deadline ────────────────────────────────────────────── */
+/* ── Row one, right: person, deadline, actions ────────────────────── */
 
-.mywork-row__due {
-	display: inline-flex;
-	align-items: center;
-	gap: 4px;
-	white-space: nowrap;
-	font-weight: var(--th-font-weight-medium, 500);
-}
-
-/* Overdue and today also carry an icon and their own words, so colour is
-   never the only carrier (WCAG 1.4.1). */
-.mywork-row__due--overdue {
-	color: var(--color-text-error);
-	font-weight: var(--th-font-weight-semibold, 600);
-}
-
-.mywork-row__due--today {
-	color: var(--color-warning-text);
-	font-weight: var(--th-font-weight-semibold, 600);
-}
-
-.mywork-row__due--none { opacity: 0.5; }
-
-/* ── Column 5: actions ─────────────────────────────────────────────── */
-
-.mywork-row__actions {
+.mywork-row__aside {
+	grid-area: aside;
+	justify-self: end;
 	display: flex;
 	align-items: center;
 	justify-content: flex-end;
-	gap: 4px;
+	gap: var(--th-space-sm);
 }
 
-/* ── Narrow: two lines, not five ───────────────────────────────────── */
+.mywork-row__avatar { flex: 0 0 auto; }
 
-/* v4.5.39 — the four desktop columns used to stack into four rows, which gave
-   the team pill a line of its own with nothing else on it. Justin asked for it
-   to join the information already below the title.
+/* v4.22.38 — the deadline label: an NcChip, so its fill and ink are
+   Nextcloud's error / warning / neutral pairs. The class is layout only. */
+.mywork-row__due {
+	flex: 0 0 auto;
+}
 
-   Flex, not grid, because the three meta cells want to flow and wrap against
-   each other rather than sit in fixed tracks: on a phone "You are an approver
-   for this decision" and "Overdue by 32 days" are very different widths and
-   any track wide enough for one wastes the row for the other. Nothing is
-   dropped — every cell that exists on desktop is still here. */
-@media (max-width: 900px) {
-	.mywork-row {
-		display: flex;
+/* The full phrase for a screen reader when the label shows only the count.
+   Scoped rather than a bare `.hidden-visually` so it cannot collide with the
+   server's own copy of the class (AddOpenProjectWorkPackageModal's pattern). */
+.mywork-row__due .hidden-visually {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+}
+
+/* ── Panels ───────────────────────────────────────────────────────── */
+
+.mywork-row__panels {
+	grid-area: panel;
+	min-width: 0;
+}
+
+/* ── Narrow ───────────────────────────────────────────────────────── */
+
+/* v4.22.36 — measured on the row, so it is right whether the narrowness is a
+   tablet, a split window or the navigation beside the list. The subject and
+   what it is about get the full width; the team goes under them on the left
+   with the person, deadline and actions on the same line on the right. */
+@container (max-width: 640px) {
+	.mywork-row:not(.mywork-row--compact):not(.mywork-row--brief) .mywork-row__grid {
+		grid-template-areas:
+			"glyph head  head"
+			"glyph sub   sub"
+			".     team  aside"
+			".     panel panel";
+		row-gap: var(--th-space-xs);
+	}
+
+	.mywork-row:not(.mywork-row--brief) .mywork-row__teamline {
+		justify-self: start;
+		justify-content: flex-start;
+		max-inline-size: none;
+		text-align: start;
+	}
+}
+
+/* A phone: one thing a line, the actions last, left-aligned under the team. */
+@container (max-width: 420px) {
+	.mywork-row:not(.mywork-row--compact):not(.mywork-row--brief) .mywork-row__grid {
+		grid-template-columns: auto minmax(0, 1fr);
+		grid-template-areas:
+			"glyph head"
+			"glyph sub"
+			".     team"
+			".     aside"
+			".     panel";
+	}
+
+	.mywork-row:not(.mywork-row--compact):not(.mywork-row--brief) .mywork-row__aside {
+		justify-self: start;
+		justify-content: flex-start;
 		flex-wrap: wrap;
-		align-items: flex-start;
-		gap: 8px 8px;
-		padding: 12px 16px;
 	}
-
-	.mywork-row__main    { order: 0; flex: 1 1 auto; min-width: 0; }
-	.mywork-row__actions { order: 1; flex: 0 0 auto; margin-inline-start: auto; }
-
-	/* A zero-height full-width flex item: the standard way to force a line
-	   break in a wrapping flex container, so the meta cells always start a
-	   fresh line instead of squeezing in beside the actions. */
-	.mywork-row::after {
-		content: '';
-		order: 2;
-		flex-basis: 100%;
-		height: 0;
-	}
-
-	.mywork-row__cell         { order: 3; flex: 0 1 auto; max-width: none; }
-	.mywork-row__cell--team   { order: 3; }
-	/* Takes the slack, gives it up first — it is the longest and the most
-	   compressible of the three. */
-	.mywork-row__cell--reason { order: 4; flex: 1 1 auto; min-width: 0; }
-	.mywork-row__cell--due    { order: 5; }
-
-	/* The brief row stays one line: no break before the team. */
-	.mywork-row--brief {
-		flex-wrap: nowrap;
-		align-items: center;
-	}
-
-	.mywork-row--brief::after {
-		display: none;
-	}
-
-	.mywork-row--brief .mywork-row__cell--team { order: 1; flex: 0 1 auto; min-width: 0; }
-	.mywork-row--brief .mywork-row__actions    { order: 2; }
 }
+
 </style>

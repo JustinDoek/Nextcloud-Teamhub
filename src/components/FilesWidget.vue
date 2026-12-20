@@ -1,5 +1,7 @@
 <template>
-    <div class="th-files-widget">
+    <!-- v4.22.49 - on another server, and not switched on here. -->
+    <RemoteAppNotice v-if="resources.unavailable?.files" app="files" :reason="resources.unavailable.files" compact />
+    <div v-else class="th-files-widget">
 
         <!-- Tab bar -->
         <div class="th-files-widget__tabs" role="tablist" :aria-label="t('teamhub', 'File views')">
@@ -45,7 +47,9 @@
 </template>
 
 <script>
+import { mapState } from 'vuex'
 import { translate as t } from '@nextcloud/l10n'
+import RemoteAppNotice from './RemoteAppNotice.vue'
 import { ICON_INLINE } from '../constants/uiTokens.js'
 
 import FilesFavoritesWidget from './FilesFavoritesWidget.vue'
@@ -60,6 +64,7 @@ export default {
     name: 'FilesWidget',
 
     components: {
+        RemoteAppNotice,
         FilesFavoritesWidget,
         FilesRecentWidget,
         FilesSharedWidget,
@@ -76,6 +81,8 @@ export default {
     },
 
     computed: {
+        ...mapState(['resources']),
+
         tabs() {
             return [
                 {
@@ -120,6 +127,8 @@ export default {
 /* ── Tab bar ── */
 .th-files-widget__tabs {
     display: flex;
+    /* v4.22.52 — a narrow column wraps the tabs; they were cut off. */
+    flex-wrap: wrap;
     align-items: stretch;
     border-bottom: 1px solid var(--color-border);
     padding: 0 4px;

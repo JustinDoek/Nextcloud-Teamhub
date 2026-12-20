@@ -11,7 +11,6 @@ use OCA\TeamHub\Service\OpenProject\Transport\OpenProjectCredentialStore;
 use OCA\TeamHub\Service\OpenProject\Transport\OpenProjectOAuth2;
 use OCA\TeamHub\Service\OpenProject\Transport\OpenProjectOidc;
 use OCA\TeamHub\Service\OpenProject\Transport\OpenProjectTokenProviderResolver;
-use OCA\TeamHub\Service\OpenProject\Transport\OpenProjectTransportSelector;
 use OCA\TeamHub\Service\OpenProject\Transport\TransportUrl;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http;
@@ -67,12 +66,6 @@ class OpenProjectOAuthController extends Controller {
         private OpenProjectOAuth2                $oauth2,
         private OpenProjectOidc                  $oidc,
         private OpenProjectTokenProviderResolver $tokens,
-        // v4.13.21 — which route answers for this viewer, so the personal
-        // settings panel can send somebody on the official app's transport to
-        // the official app instead of offering a Connect button that would
-        // write a credential TeamHub's own transport is not using. See
-        // status().
-        private OpenProjectTransportSelector     $transports,
         private OpenProjectModuleService         $module,
         private OpenProjectMessages              $messages,
         private IGroupManager                    $groupManager,
@@ -104,14 +97,6 @@ class OpenProjectOAuthController extends Controller {
         return new JSONResponse([
             'configured'      => $this->credentials->isConfigured(),
             'methodSupported' => $this->tokens->isMethodSupported(),
-            // v4.13.21 — `direct` or `integration_app`. The panel needs it
-            // because `configured` answers a narrower question than it looks:
-            // it is about **TeamHub's own** OAuth client, so it is false on a
-            // perfectly working instance whose OpenProject runs through the
-            // official app. Without this the panel hid its OpenProject
-            // section on exactly those instances, and every Connect button in
-            // the app pointed at a page that had nothing on it.
-            'transport'       => $this->transports->forUser($uid)->id(),
             'authMethod'      => $this->credentials->getAuthMethod(),
             'host'            => $this->credentials->getHost() !== '' ? $this->credentials->getHost() : null,
             'connected'       => $this->credentials->hasCredential($uid),

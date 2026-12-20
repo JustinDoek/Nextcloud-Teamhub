@@ -1,19 +1,27 @@
 <template>
     <section class="th-people-profile" aria-labelledby="th-people-profile-title">
-        <div class="th-people-profile__heading">
+        <ExplainedTitle
+            class="th-people-profile__heading"
+            hint-id="th-people-profile-hint"
+            :topic="t('teamhub', 'My collaboration profile')"
+            :texts="[
+                t('teamhub', 'Your work, your colleagues, your connections'),
+                t('teamhub', 'Help colleagues get to know you and find you. Your profile details stay private until People sharing features are available. You can change sharing preferences below.'),
+            ]">
             <h2 id="th-people-profile-title">{{ t('teamhub', 'My collaboration profile') }}</h2>
-            <p class="th-people-profile__subtitle">{{ t('teamhub', 'Your work, your colleagues, your connections') }}</p>
-        </div>
-        <p class="th-people-profile__hint">
-            {{ t('teamhub', 'Help colleagues get to know you and find you. Your profile details stay private until People sharing features are available. You can change sharing preferences below.') }}
-        </p>
+        </ExplainedTitle>
 
         <NcLoadingIcon v-if="loading" :size="24" />
         <p v-else-if="loadError" role="alert" class="th-people-profile__error">{{ loadError }}</p>
         <form v-else class="th-people-profile__form" @submit.prevent="saver.now()">
             <div class="th-people-profile__row">
                 <div class="th-people-profile__field">
-                    <label for="th-people-department">{{ t('teamhub', 'Default department') }}</label>
+                    <ExplainedTitle
+                        hint-id="th-people-department-hint"
+                        :topic="t('teamhub', 'Default department')"
+                        :texts="[t('teamhub', 'Only Department teams you belong to are available.')]">
+                        <label for="th-people-department">{{ t('teamhub', 'Default department') }}</label>
+                    </ExplainedTitle>
                     <NcSelect
                         id="th-people-department"
                         :model-value="form.departmentTeamId || null"
@@ -24,10 +32,14 @@
                         label-outside
                         :clearable="true"
                         @update:model-value="changeDepartment" />
-                    <small>{{ t('teamhub', 'Only Department teams you belong to are available.') }}</small>
                 </div>
                 <div class="th-people-profile__field">
-                    <label for="th-people-room">{{ t('teamhub', 'Usual workplace') }}</label>
+                    <ExplainedTitle
+                        hint-id="th-people-room-hint"
+                        :topic="t('teamhub', 'Usual workplace')"
+                        :texts="[t('teamhub', 'Rooms are grouped by building and floor. Your scheduled presence may differ.')]">
+                        <label for="th-people-room">{{ t('teamhub', 'Usual workplace') }}</label>
+                    </ExplainedTitle>
                     <NcSelect
                         id="th-people-room"
                         :model-value="form.roomId"
@@ -38,7 +50,6 @@
                         label-outside
                         :clearable="true"
                         @update:model-value="setField('roomId', $event ?? null)" />
-                    <small>{{ t('teamhub', 'Rooms are grouped by building and floor. Your scheduled presence may differ.') }}</small>
                 </div>
             </div>
 
@@ -83,37 +94,32 @@
             </div>
             <div class="th-people-profile__row">
                 <div class="th-people-profile__field">
-                    <label id="th-people-company-label" for="th-people-company-date">{{ t('teamhub', 'Company start date') }}</label>
+                    <ExplainedTitle
+                        hint-id="th-people-company-hint"
+                        :topic="t('teamhub', 'Company start date')"
+                        :texts="[t('teamhub', 'Account creation date when recorded; otherwise first login if known. This is not your employment start date.')]">
+                        <label id="th-people-company-label" for="th-people-company-date">{{ t('teamhub', 'Company start date') }}</label>
+                    </ExplainedTitle>
                     <output aria-labelledby="th-people-company-label" id="th-people-company-date" class="th-people-profile__readonly">{{ form.companyStartDate || t('teamhub', 'Not available') }}</output>
-                    <small>{{ t('teamhub', 'Account creation date when recorded; otherwise first login if known. This is not your employment start date.') }}</small>
                 </div>
                 <div class="th-people-profile__field">
-                    <label id="th-people-department-label" for="th-people-department-date">{{ t('teamhub', 'Department start date') }}</label>
+                    <ExplainedTitle
+                        hint-id="th-people-department-date-hint"
+                        :topic="t('teamhub', 'Department start date')"
+                        :texts="[t('teamhub', 'Based on your direct membership join date in the selected department.')]">
+                        <label id="th-people-department-label" for="th-people-department-date">{{ t('teamhub', 'Department start date') }}</label>
+                    </ExplainedTitle>
                     <output aria-labelledby="th-people-department-label" id="th-people-department-date" class="th-people-profile__readonly">{{ form.departmentStartDate || t('teamhub', 'Not available') }}</output>
-                    <small>{{ t('teamhub', 'Based on your direct membership join date in the selected department.') }}</small>
                 </div>
             </div>
-            <fieldset class="th-people-profile__privacy">
-                <legend>{{ t('teamhub', 'People and celebrations privacy') }}</legend>
-                <p class="th-people-profile__hint">{{ t('teamhub', 'Birthday and anniversary sharing control personal celebrations. People-directory sharing will be used by future features.') }}</p>
-                <NcCheckboxRadioSwitch :model-value="form.shareBirthday" type="switch" @update:model-value="setField('shareBirthday', $event)">
-                    {{ t('teamhub', 'Allow my birthday in a department birthday widget') }}
-                </NcCheckboxRadioSwitch>
-                <NcCheckboxRadioSwitch :model-value="form.shareAnniversary" type="switch" @update:model-value="setField('shareAnniversary', $event)">
-                    {{ t('teamhub', 'Allow my work anniversary celebration') }}
-                </NcCheckboxRadioSwitch>
-                <NcCheckboxRadioSwitch :model-value="form.shareHobbies" type="switch" @update:model-value="setField('shareHobbies', $event)">
-                    {{ t('teamhub', 'Allow colleagues to see my interests in a future people directory') }}
-                </NcCheckboxRadioSwitch>
-            </fieldset>
             <!-- v4.20.12 (DESIGN §2.265) — no Save button: every field
                  writes itself, a text field once typing pauses, everything
                  else at once. -->
             <AutosaveStatus
-                :saving="saving"
-                :saved="saved"
-                :error="saveError"
-                @retry="saver.now()" />
+                :saving="saving && !privacyChanged"
+                :saved="saved && !privacyChanged"
+                :error="privacyChanged ? '' : saveError"
+                @retry="retry" />
         </form>
     </section>
 </template>
@@ -125,6 +131,7 @@ import { translate as t } from '@nextcloud/l10n'
 import { NcCheckboxRadioSwitch, NcLoadingIcon, NcSelect, NcTextArea, NcTextField } from '@nextcloud/vue'
 import { createAutosaver } from '../lib/autosave.js'
 import AutosaveStatus from './AutosaveStatus.vue'
+import ExplainedTitle from './ExplainedTitle.vue'
 
 const emptyProfile = () => ({
     departmentTeamId: '', roomId: null, expertise: '', askMeAbout: '',
@@ -135,7 +142,8 @@ const emptyProfile = () => ({
 
 export default {
     name: 'PeopleProfilePanel',
-    components: { AutosaveStatus, NcCheckboxRadioSwitch, NcLoadingIcon, NcSelect, NcTextArea, NcTextField },
+    components: { AutosaveStatus, ExplainedTitle, NcCheckboxRadioSwitch, NcLoadingIcon, NcSelect, NcTextArea, NcTextField },
+    emits: ['privacy'],
     data() {
         return {
             loading: true, loadError: '', saving: false, saveError: '', saved: false,
@@ -145,10 +153,25 @@ export default {
             // would put back the text typed after the request left.
             revision: 0,
             saver: null,
+            // Whether the last change was a privacy switch. Those are in the
+            // grid above this panel, which then shows how the save went.
+            privacyChanged: false,
             savedTimer: null,
         }
     },
     computed: {
+        /** The privacy switches, for the settings grid (v4.22.64, DESIGN §2.340). */
+        privacy() {
+            return {
+                loaded: !this.loading && !this.loadError,
+                shareBirthday: this.form.shareBirthday,
+                shareAnniversary: this.form.shareAnniversary,
+                shareHobbies: this.form.shareHobbies,
+                saving: this.saving && this.privacyChanged,
+                saved: this.saved && this.privacyChanged,
+                error: this.privacyChanged ? this.saveError : '',
+            }
+        },
         departmentOptions() {
             return this.departments.map(d => ({ id: d.id, label: d.name }))
         },
@@ -170,6 +193,11 @@ export default {
                 }
             }
             return options
+        },
+    },
+    watch: {
+        privacy(value) {
+            this.$emit('privacy', value)
         },
     },
     created() {
@@ -197,16 +225,25 @@ export default {
                 this.loading = false
             }
         },
-        /** A discrete choice (select, switch, checkbox): write at once. */
+        /**
+         * A discrete choice (select, switch, checkbox): write at once. The
+         * settings grid calls it too, for the privacy switches.
+         */
         setField(key, value) {
             this.form[key] = value
+            this.privacyChanged = key.startsWith('share')
             this.revision++
             this.saved = false
+            this.saver.now()
+        },
+        /** Send the profile again after a failed save. */
+        retry() {
             this.saver.now()
         },
         /** Typing: write once the person pauses. */
         setText(key, value) {
             this.form[key] = value
+            this.privacyChanged = false
             this.revision++
             this.saved = false
             this.saver.schedule()
@@ -270,13 +307,16 @@ export default {
     max-width: 860px; margin: 0 0 32px; padding: 0;
 }
 .th-people-profile__heading { margin-bottom: 16px; }
-.th-people-profile__subtitle { color: var(--color-text-maxcontrast); margin: 4px 0 0; }
-.th-people-profile h2 { font-size: var(--th-font-heading); margin-bottom: 4px; }
-.th-people-profile__hint, .th-people-profile small { color: var(--color-text-maxcontrast); }
-.th-people-profile__hint { margin: 0 0 16px; line-height: 1.5; }
+.th-people-profile h2 { font-size: var(--th-font-heading); }
 .th-people-profile__form { display: flex; flex-direction: column; gap: 18px; }
 .th-people-profile__row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .th-people-profile__field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+/* NcSelect's own minimum is 260px, wider than this box: it lay over the next field. */
+.th-people-profile__field :deep(.v-select.select) {
+    inline-size: 100%;
+    min-inline-size: 0;
+    margin: 0;
+}
 .th-people-profile__field label, .th-people-profile legend { font-weight: 600; }
 .th-people-profile__field input, .th-people-profile__field textarea {
     box-sizing: border-box; width: 100%; max-width: 100%; padding: 8px 10px;
@@ -287,9 +327,6 @@ export default {
 .th-people-profile__contact { padding: 0; border: 0; margin: 0; display: flex; flex-direction: column; gap: 4px; }
 .th-people-profile__contact legend { font-weight: 600; margin-bottom: 7px; }
 .th-people-profile__readonly { display: block; padding: 10px 12px; min-height: 40px; border: 1px solid var(--color-border); border-radius: var(--border-radius-large); background: var(--color-background-dark); color: var(--color-main-text); }
-.th-people-profile__privacy { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 10px 16px; }
-.th-people-profile__privacy legend { margin-bottom: 8px; }
-.th-people-profile__privacy { display: flex; flex-direction: column; }
 .th-people-profile__error { color: var(--color-text-error); }
 .th-people-profile__success { color: var(--color-success); }
 @media (max-width: 600px) { .th-people-profile__row { grid-template-columns: minmax(0, 1fr); } }

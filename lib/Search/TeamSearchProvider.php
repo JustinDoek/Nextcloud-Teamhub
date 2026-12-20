@@ -76,6 +76,7 @@ class TeamSearchProvider implements IProvider {
                 $qb->expr()->andX(
                     $qb->expr()->eq('m.circle_id',  'c.unique_id'),
                     $qb->expr()->eq('m.user_id',    $qb->createNamedParameter($uid)),
+                    \OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'm.instance'),
                     $qb->expr()->eq('m.user_type',  $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)),
                     $qb->expr()->eq('m.status',     $qb->createNamedParameter('Member')),
                 ),
@@ -160,6 +161,7 @@ class TeamSearchProvider implements IProvider {
             ->from('circles_member', 'm')
             ->innerJoin('m', 'circles_circle', 'c', $qb->expr()->eq('c.unique_id', 'm.circle_id'))
             ->where($qb->expr()->eq('m.user_id', $qb->createNamedParameter($userId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'm.instance'))
             ->andWhere($qb->expr()->eq('m.user_type', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->andWhere($qb->expr()->eq('c.source',    $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->setMaxResults(1);

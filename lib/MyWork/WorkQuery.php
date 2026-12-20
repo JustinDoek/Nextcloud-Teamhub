@@ -126,6 +126,12 @@ final class WorkQuery {
      * @param string[] $personalProviderIds (v4.21.10) providers whose rows
      *                                  belong to no team and to the viewer
      *                                  only (`isPersonal()`, DESIGN §2.298)
+     * @param array<string,string> $remoteTeamNames (v4.22.22) teams another
+     *                                  server owns that the viewer is in,
+     *                                  teamId => name. Not part of `$teamIds`:
+     *                                  only the providers in
+     *                                  REMOTE_READ_PROVIDERS may answer for
+     *                                  them, read only (DESIGN §2.327)
      */
     public function __construct(
         public readonly string $userId,
@@ -154,12 +160,33 @@ final class WorkQuery {
         public readonly array $instanceScopedProviderIds = [],
         public readonly array $metadataFilters = [],
         public readonly array $personalProviderIds = [],
+        public readonly array $remoteTeamNames = [],
     ) {
     }
 
+    /**
+     * v4.22.22 - the providers that may list rows for a team another server
+     * owns. Deck only: it reads the board through Deck's own federation and
+     * its rows there only open the card, so nothing is written here for a
+     * team whose data lives elsewhere (DESIGN §2.256, §2.327).
+     */
+    public const REMOTE_READ_PROVIDERS = ['deck'];
+
     /** Resolved display name for a team, falling back to the raw id. */
     public function teamName(string $teamId): string {
-        return $this->teamNames[$teamId] ?? $teamId;
+        return $this->teamNames[$teamId] ?? $this->remoteTeamNames[$teamId] ?? $teamId;
+    }
+
+    /**
+     * v4.22.22 - a row from a remote-read provider for a team another server
+     * owns that the viewer is in. Passes the membership filter unless the
+     * viewer narrowed to particular teams, which are always their own.
+     */
+    public function isRemoteReadItem(string $providerId, string $teamId): bool {
+        return $teamId !== ''
+            && !$this->teamFilterActive
+            && isset($this->remoteTeamNames[$teamId])
+            && in_array($providerId, self::REMOTE_READ_PROVIDERS, true);
     }
 
     /**
@@ -211,6 +238,7 @@ final class WorkQuery {
             instanceScopedProviderIds: $this->instanceScopedProviderIds,
             metadataFilters:           $this->metadataFilters,
             personalProviderIds:       $this->personalProviderIds,
+            remoteTeamNames:           $this->remoteTeamNames,
         );
     }
 

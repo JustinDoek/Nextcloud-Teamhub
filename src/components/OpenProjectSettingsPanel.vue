@@ -167,7 +167,7 @@
             <div class="op-panel__actions">
                 <NcButton
                     variant="secondary"
-                    :disabled="busy || !capabilities.integrationAppEnabled"
+                    :disabled="busy || !capabilities.hostConfigured"
                     @click="testConnection">
                     <template #icon>
                         <NcLoadingIcon v-if="testing" :size="ICON_BODY" />
@@ -202,8 +202,8 @@ import { classifyError, personalSettingsUrl } from '../lib/openProject.js'
  * Manage team → Modules & integrations → OpenProject, for teams created
  * from the OpenProject template. **Read-only** (Justin, 2026-09-12): the
  * project is chosen once, in the creation wizard, and this panel shows what
- * was chosen — the linked project, the integration's state for *this* admin
- * (the official app, the host, their own account), and a "Test connection"
+ * was chosen — the linked project, the connection's state for *this* admin
+ * (the host, their own account), and a "Test connection"
  * diagnostic. There is no change and no remove here.
  */
 export default {

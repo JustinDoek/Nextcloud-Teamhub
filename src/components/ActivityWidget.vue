@@ -46,6 +46,8 @@
                             target="_blank"
                             rel="noopener"
                             class="activity-widget__link"
+                            :aria-label="openLabel(item)"
+                            :title="openLabel(item)"
                             @click="onItemOpen">
                             <OpenInNew :size="ICON_INLINE" />
                         </a>
@@ -215,6 +217,14 @@ export default {
          * (v4.5.11). Anything else, and anything the team has no tab for, falls
          * through to the original link untouched.
          */
+        /**
+         * The icon link's name. `escape: false` because Vue escapes the
+         * attribute itself; t() on top of that reads out "&amp;".
+         */
+        openLabel(item) {
+            return t('teamhub', 'Open {title}', { title: { value: item.subjectText, escape: false } })
+        },
+
         onItemOpen(event) {
             handleInternalLinkClick(event, this.$store)
         },

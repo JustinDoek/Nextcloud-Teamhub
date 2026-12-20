@@ -28,12 +28,22 @@
             {{ t('teamhub', 'Loading message…') }}
         </div>
 
+        <!-- v4.22.16: a message that is gone is an empty state; a load
+             that failed is an error with a retry (design guide § Empty
+             content: an error offers a way out, not only an explanation). -->
         <NcEmptyContent
-            v-else-if="error"
+            v-else-if="error && gone"
             :name="t('teamhub', 'Message unavailable')"
-            :description="errorDescription">
+            :description="t('teamhub', 'This message is no longer available.')">
             <template #icon><EmailOutline :size="ICON_XL" /></template>
         </NcEmptyContent>
+
+        <NcNoteCard v-else-if="error" type="error">
+            {{ t('teamhub', 'Could not load the message.') }}
+            <template #actions>
+                <NcButton variant="secondary" @click="load">{{ t('teamhub', 'Try again') }}</NcButton>
+            </template>
+        </NcNoteCard>
 
         <article
             v-else
@@ -46,7 +56,7 @@
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 import { translate as t } from '@nextcloud/l10n'
-import { NcButton, NcEmptyContent } from '@nextcloud/vue'
+import { NcButton, NcEmptyContent, NcNoteCard } from '@nextcloud/vue'
 import EmailOutline from 'vue-material-design-icons/EmailOutline.vue'
 import { renderAnnouncement } from '../lib/announcementMarkdown.js'
 import { ICON_XL } from '../constants/uiTokens.js'
@@ -61,7 +71,7 @@ import { ICON_XL } from '../constants/uiTokens.js'
 
 export default {
     name: 'AnnouncementView',
-    components: { NcButton, NcEmptyContent, EmailOutline },
+    components: { NcButton, NcEmptyContent, NcNoteCard, EmailOutline },
     props: {
         filename: {
             type: String,
@@ -75,7 +85,7 @@ export default {
             body: null,
             loading: true,
             error: false,
-            errorDescription: '',
+            gone: false,
             dismissing: false,
         }
     },
@@ -100,6 +110,7 @@ export default {
         async load() {
             this.loading = true
             this.error = false
+            this.gone = false
             this.body = null
             try {
                 const { data } = await axios.get(
@@ -109,9 +120,7 @@ export default {
                 this.body = String(data?.body ?? '')
             } catch (e) {
                 this.error = true
-                this.errorDescription = e?.response?.status === 404
-                    ? t('teamhub', 'This message is no longer available.')
-                    : t('teamhub', 'Could not load the message. Try again in a moment.')
+                this.gone = e?.response?.status === 404
             } finally {
                 this.loading = false
             }

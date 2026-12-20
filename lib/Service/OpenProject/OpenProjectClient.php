@@ -5,45 +5,28 @@ namespace OCA\TeamHub\Service\OpenProject;
 
 use OCA\TeamHub\AppInfo\Application;
 use OCA\TeamHub\Exception\OpenProjectException;
-use OCA\TeamHub\Service\OpenProject\Transport\IOpenProjectTransport;
-use OCA\TeamHub\Service\OpenProject\Transport\OpenProjectTransportSelector;
+use OCA\TeamHub\Service\OpenProject\Transport\DirectTransport;
 use OCA\TeamHub\Service\OpenProject\Transport\TransportUrl;
 use OCP\IUserSession;
 use Psr\Log\LoggerInterface;
 
 /**
- * The one place TeamHub talks to OpenProject (v4.9.3; transport seam cut in
- * v4.13.4).
+ * The one place TeamHub talks to OpenProject (v4.9.3; one transport since
+ * v4.22.39).
  *
- * ## What changed in 4.13.4, and what did not
+ * Every request goes through {@see DirectTransport}: TeamHub's own HTTP
+ * client with TeamHub's own OAuth2 or OIDC credential. Until 4.22.38 the
+ * official `integration_openproject` app was a second route, chosen per
+ * user as a fallback; it could not PATCH, so two members of one team saw
+ * different features. It was removed (DESIGN §2.331). What lives here is
+ * everything that is true however the request is made:
  *
- * Until 4.13.3 this class *was* the dependency on `integration_openproject`:
- * it resolved that app's service, called its one `request()` method, and
- * read its settings. All of that moved, unchanged, into
- * {@see \OCA\TeamHub\Service\OpenProject\Transport\IntegrationAppTransport},
- * and a second transport was added beside it. What stayed here is
- * everything that is true however the request travels:
- *
- *  - the **module gate** (licence + the administrator's switch), asked once,
- *    above both transports;
- *  - **classification** — one upstream status, one `OpenProjectException`
- *    code, one sentence in `OpenProjectMessages`, for both transports;
- *  - **encoding** a body once, so the two transports cannot drift;
+ *  - the **module gate** (licence + the administrator's switch), asked first;
+ *  - **classification**: one upstream status, one `OpenProjectException`
+ *    code, one sentence in `OpenProjectMessages`;
+ *  - **encoding** a body once;
  *  - every **URL helper** and the origin check that keeps a link OpenProject
  *    handed back from leaving the configured host.
- *
- * Its public surface is unchanged, so the fifteen services, the controllers
- * and the My Work provider above it did not move. The one addition is
- * {@see patch()}.
- *
- * ## Why there are two transports
- *
- * The full reasoning is in {@see IOpenProjectTransport}. In short: the
- * official app's latest stable declares `max-version 34` while Nextcloud 35
- * has shipped, and its `rawRequest()` refuses PATCH outright — so the two
- * things DESIGN §2.124 and §2.126 recorded as "not built because the
- * official app has no PATCH" could never be built on it. Which transport
- * answers is {@see OpenProjectTransportSelector}'s decision, per user.
  *
  * ## The module gate (v4.9.16)
  *
@@ -53,7 +36,7 @@ use Psr\Log\LoggerInterface;
  * My Work provider, the news and meetings services, the layout bundle's
  * facts, the capability probe, and `send()` itself — follows the gate
  * without naming it, and a switched-off module cannot reach OpenProject at
- * all, by either route.
+ * all.
  *
  * ## What never reaches the log
  *
@@ -61,22 +44,16 @@ use Psr\Log\LoggerInterface;
  * message of an error we did not anticipate. Nothing here logs more than
  * the endpoint's path (never its query string — a project search carries
  * user input) and the upstream status, and exception messages are built
- * from those alone. The transports keep the same rule, and the direct one
- * additionally never logs a host, a header or a token.
+ * from those alone. The transport keeps the same rule, and additionally
+ * never logs a host, a header or a token.
  */
 class OpenProjectClient {
 
-    /**
-     * Kept for the callers and tests that have named it since 4.9.3. The
-     * app id now lives on the transport that knows about that app.
-     */
-    public const INTEGRATION_APP_ID = Transport\IntegrationAppTransport::INTEGRATION_APP_ID;
-
     public function __construct(
-        private OpenProjectTransportSelector $transports,
-        private OpenProjectModuleService     $module,
-        private IUserSession                 $userSession,
-        private LoggerInterface              $logger,
+        private DirectTransport          $transport,
+        private OpenProjectModuleService $module,
+        private IUserSession             $userSession,
+        private LoggerInterface          $logger,
     ) {
     }
 
@@ -89,63 +66,34 @@ class OpenProjectClient {
         return $this->module->isAvailable();
     }
 
-    /**
-     * Which transport answers for the current user, as an
-     * `IOpenProjectTransport::ID_*` value. For diagnostics and the
-     * capability envelope.
-     */
-    public function transportId(): string {
-        return $this->transportForCurrentUser()->id();
-    }
-
-    /** Can the active transport send this HTTP method (v4.13.4). */
+    /** Can the transport send this HTTP method (v4.13.4). */
     public function supportsMethod(string $method): bool {
-        return $this->transportForCurrentUser()->supportsMethod($method);
+        return $this->transport->supportsMethod($method);
     }
 
     /**
-     * Is the **official app** present on disk at all. Unchanged in meaning
-     * since 4.9.3: it is a fact about that app, not about whether TeamHub
-     * can reach OpenProject, and the diagnostics need to keep telling the
-     * two apart.
-     */
-    public function isIntegrationInstalled(): bool {
-        return $this->transports->integrationApp()->isInstalled();
-    }
-
-    /** Is the official app enabled for the current user — the raw app check. */
-    public function isIntegrationAppEnabled(): bool {
-        return $this->transports->integrationApp()->isAppEnabled();
-    }
-
-    /**
-     * Can the integration be used from TeamHub by the current user: the
-     * module is available **and** some transport is usable.
-     *
-     * Widened in 4.13.4 — before the seam this could only mean the official
-     * app. An instance with the direct transport configured and no official
-     * app installed now answers true, which is the point of the exercise.
+     * Can OpenProject be used from TeamHub: the module is available **and**
+     * TeamHub's own connection is configured.
      */
     public function isIntegrationEnabled(): bool {
         return $this->module->isAvailable()
-            && $this->transportForCurrentUser()->unavailableCode() === null;
+            && $this->transport->unavailableCode() === null;
     }
 
     /**
      * The OpenProject instance URL in force, without a trailing slash, or ''.
      *
      * **This is the only host TeamHub will ever talk to or link to.** It is
-     * set by a Nextcloud administrator — in the official app's settings or
-     * in TeamHub's own, depending on the transport. No TeamHub surface
-     * accepts one from a user.
+     * set by a Nextcloud administrator in TeamHub's settings. No TeamHub
+     * surface accepts one from a user.
      */
     public function getHost(): string {
-        return $this->transportForCurrentUser()->getHost();
+        return $this->transport->getHost();
     }
 
     /** The configured method: 'oauth2' or 'oidc'. */
     public function getAuthMethod(): string {
-        return $this->transportForCurrentUser()->getAuthMethod();
+        return $this->transport->getAuthMethod();
     }
 
     /**
@@ -153,47 +101,29 @@ class OpenProjectClient {
      * without a request. A `true` here is a hint; `users/me` is the proof.
      */
     public function isUserConnected(string $userId): bool {
-        return $this->transports->forUser($userId)->isUserConnected($userId);
+        return $this->transport->isUserConnected($userId);
     }
 
     /**
      * The compatibility verdict. Null when OpenProject is usable; otherwise
      * the error code that says why not, in the order an administrator would
-     * fix it: module licence → module switch → the transport's own state.
+     * fix it: module licence → module switch → the connection's own state.
      */
     public function compatibilityProblem(): ?string {
         return $this->problemFor($this->currentUid());
     }
 
     /**
-     * The same verdict for a named user (v4.13.4).
-     *
-     * `send()` asks this rather than `compatibilityProblem()` so that the
-     * transport whose state is checked is the same one the request is
-     * about to go out on. The two can only differ where the session user
-     * is not the user being read for — which §2.120 forbids, since every
-     * OpenProject request runs as the person looking — but a gate that is
-     * right only because something else is right is one refactor away from
-     * being wrong.
+     * The same verdict for a named user. The answer no longer depends on the
+     * user (it did while a per-user fallback existed); the parameter stays
+     * so `send()` reads as asking about the request it is about to make.
      */
     private function problemFor(string $userId): ?string {
         $module = $this->module->unavailableCode();
         if ($module !== null) {
             return $module;
         }
-        return $this->transports->forUser($userId)->unavailableCode();
-    }
-
-    /**
-     * Whether the installed official app can be driven at all. Public so
-     * the capability service can report `integration_incompatible`
-     * separately from "not installed".
-     *
-     * Still gated on the module, as it was before the seam: a switched-off
-     * module never resolves that app's service.
-     */
-    public function hasUsableService(): bool {
-        return $this->module->isAvailable() && $this->transports->integrationApp()->hasUsableService();
+        return $this->transport->unavailableCode();
     }
 
     // ─────────────────────────────────────────────────────────────────────
@@ -241,17 +171,8 @@ class OpenProjectClient {
     /**
      * PATCH one API v3 endpoint as `$userId` with a JSON body (v4.13.4).
      *
-     * **The method OpenProject updates a work package with, and the one the
-     * official app refuses to send.** A caller that reaches this through
-     * the integration-app transport gets `method_unsupported` rather than
-     * upstream's untranslated "Bad HTTP method" — a code with both a user
-     * sentence and an administrator sentence, so the surface above can hide
-     * the action and the diagnostic can say why.
-     *
-     * Callers that offer an edit must ask {@see supportsMethod()} first and
-     * hide the action when it answers false: CLAUDE.md's rule is that what
-     * a person may not do is hidden, not disabled, and a transport that
-     * cannot PATCH is the same kind of fact.
+     * The method OpenProject updates a work package with. OpenProject's own
+     * `update` link still decides per work package whether the viewer may.
      *
      * @param array<string, mixed> $body
      * @return array<string, mixed>
@@ -273,9 +194,9 @@ class OpenProjectClient {
     }
 
     /**
-     * Always a body, `{}` when there is nothing to say: the official app
-     * sets `Content-Type: application/json` only when `body` is present,
-     * and OpenProject answers a bodiless POST with 406 Not Acceptable —
+     * Always a body, `{}` when there is nothing to say: the transport sets
+     * `Content-Type: application/json` only when `body` is present, and
+     * OpenProject answers a bodiless POST with 406 Not Acceptable —
      * which is how the "may create projects" probe read as "no" for
      * everyone (found on the instance, 2026-09-13).
      *
@@ -297,19 +218,18 @@ class OpenProjectClient {
             throw new OpenProjectException($problem, 'OpenProject integration is not usable: ' . $problem);
         }
 
-        $transport = $this->transports->forUser($userId);
+        $transport = $this->transport;
         $path      = TransportUrl::safePath($endpoint);
 
         if (!$transport->supportsMethod($method)) {
-            $this->logger->info('[TeamHub][OpenProjectClient] Active transport cannot send this method', [
-                'endpoint'  => $path,
-                'method'    => strtoupper($method),
-                'transport' => $transport->id(),
-                'app'       => Application::APP_ID,
+            $this->logger->info('[TeamHub][OpenProjectClient] The transport cannot send this method', [
+                'endpoint' => $path,
+                'method'   => strtoupper($method),
+                'app'      => Application::APP_ID,
             ]);
             throw new OpenProjectException(
                 OpenProjectException::METHOD_UNSUPPORTED,
-                strtoupper($method) . ' is not available through the ' . $transport->id() . ' transport',
+                strtoupper($method) . ' is not supported',
             );
         }
 
@@ -323,20 +243,6 @@ class OpenProjectClient {
         $result = $transport->request($userId, $endpoint, $params, $method);
         $cause  = ($result['cause'] ?? null) instanceof \Throwable ? $result['cause'] : null;
 
-        if (isset($result['threw'])) {
-            throw new OpenProjectException(
-                OpenProjectException::TEMPORARY_FAILURE,
-                'OpenProject request failed for ' . $path,
-                null,
-                $cause,
-            );
-        }
-        if (isset($result['unsupported'])) {
-            throw new OpenProjectException(
-                OpenProjectException::UNSUPPORTED_RESPONSE,
-                'OpenProject returned a non-array body for ' . $path,
-            );
-        }
         if (isset($result['error'])) {
             throw $this->classifyError($result, $path, $cause);
         }
@@ -448,8 +354,8 @@ class OpenProjectClient {
 
     /**
      * Is `$url` an absolute http(s) URL with a host part. Public static
-     * since 4.9.3; the rule itself lives in `TransportUrl` so both
-     * transports share it.
+     * since 4.9.3; the rule itself lives in `TransportUrl`, which the
+     * transport and the settings validation share.
      */
     public static function isValidHost(string $url): bool {
         return TransportUrl::isValidHost($url);
@@ -458,15 +364,6 @@ class OpenProjectClient {
     // ─────────────────────────────────────────────────────────────────────
     // Internals
     // ─────────────────────────────────────────────────────────────────────
-
-    /**
-     * The transport for the session user. '' when nobody is signed in,
-     * which the selector reads as "no per-user preference" and answers from
-     * the instance configuration alone.
-     */
-    private function transportForCurrentUser(): IOpenProjectTransport {
-        return $this->transports->forUser($this->currentUid());
-    }
 
     private function currentUid(): string {
         return $this->userSession->getUser()?->getUID() ?? '';
@@ -477,13 +374,10 @@ class OpenProjectClient {
      * classified exception. The body (`error`) is deliberately not carried
      * over — see the class docblock.
      *
-     * The official app reports a connection failure as `statusCode 404`
-     * with no `message` key, and a real 404 from OpenProject with the JSON
-     * error's `message`. That is the only way to tell "unreachable" from
-     * "not found" through that transport, so it is what is used. The direct
-     * transport does not reproduce the quirk — it answers `statusCode null`
-     * for a transport failure and always carries a `message` key on a real
-     * response — and lands on the same codes by the ordinary route.
+     * A transport-level failure (DNS, TLS, timeout) arrives as
+     * `statusCode null` and reads as `api_unavailable`; every real HTTP
+     * response carries its status, so a genuine 404 is never mistaken for an
+     * unreachable host.
      *
      * @param array<string, mixed> $result
      */
@@ -494,8 +388,6 @@ class OpenProjectClient {
             $code = OpenProjectException::AUTH_FAILED;
         } elseif ($status === 403) {
             $code = OpenProjectException::PERMISSION_DENIED;
-        } elseif ($status === 404 && !array_key_exists('message', $result)) {
-            $code = OpenProjectException::API_UNAVAILABLE;
         } elseif ($status === 404) {
             $code = OpenProjectException::PROJECT_NOT_FOUND;
         } elseif ($status === 429) {
@@ -541,11 +433,9 @@ class OpenProjectClient {
                 $upstream !== null && $upstream !== '' ? $upstream : null,
             );
         } elseif ($status !== null && $status >= 500) {
-            // The official app also uses 500 for "URL is invalid".
-            $code = is_string($result['error'] ?? null) && str_contains((string)$result['error'], 'URL is invalid')
-                ? OpenProjectException::HOST_NOT_CONFIGURED
-                : OpenProjectException::TEMPORARY_FAILURE;
-        } elseif ($status !== null && $status >= 400) {
+            $code = OpenProjectException::TEMPORARY_FAILURE;
+        } elseif ($status !== null && ($status >= 400 || ($status >= 200 && $status < 300))) {
+            // 2xx here is a success status with a body that was not JSON.
             $code = OpenProjectException::UNSUPPORTED_RESPONSE;
         } else {
             $code = OpenProjectException::API_UNAVAILABLE;

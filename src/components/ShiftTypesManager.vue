@@ -1,15 +1,16 @@
 <template>
     <div class="shift-types-manager">
-        <NcSettingsSection
+        <AdminSection
+            hint-id="admin-shift-types-about"
             :name="t('teamhub', 'Shift types')"
-            :description="t('teamhub', 'The shifts your organisation works, and the hours each one covers. A shift whose end time is earlier than its start runs into the next day. Built-in shifts can be renamed, retimed and switched off, but not deleted.')">
+            :texts="[t('teamhub', 'The shifts your organisation works, and the hours each one covers. A shift whose end time is earlier than its start runs into the next day. Built-in shifts can be renamed, retimed and switched off, but not deleted.')]">
 
             <div v-if="loading" class="shift-loading">
                 <NcLoadingIcon :size="ICON_LARGE" />
             </div>
             <NcNoteCard v-else-if="error" type="error">
                 {{ error }}
-                <template #action>
+                <template #actions>
                     <NcButton variant="secondary" @click="load">{{ t('teamhub', 'Try again') }}</NcButton>
                 </template>
             </NcNoteCard>
@@ -62,7 +63,7 @@
                     </li>
                 </ul>
             </template>
-        </NcSettingsSection>
+        </AdminSection>
 
         <NcDialog
             v-if="dialog.open"
@@ -93,9 +94,22 @@
                     {{ t('teamhub', 'This shift ends the next day.') }}
                 </p>
 
+                <!-- v4.22.16: NcColorPicker, not a raw <input type="color">
+                     (design guide § Color picker): it offers Nextcloud's own
+                     palette first, so shift colours match the rest of the
+                     instance. A custom colour is still possible. -->
                 <div class="shift-dialog__field">
-                    <label :for="'shift-colour'">{{ t('teamhub', 'Colour') }}</label>
-                    <input id="shift-colour" v-model="dialog.color" type="color">
+                    <span class="shift-dialog__label" aria-hidden="true">{{ t('teamhub', 'Colour') }}</span>
+                    <NcColorPicker v-model="dialog.color">
+                        <NcButton variant="secondary" class="shift-dialog__colour-btn">
+                            <template #icon>
+                                <span
+                                    class="shift-dialog__colour-swatch"
+                                    :style="{ backgroundColor: dialog.color }" />
+                            </template>
+                            {{ t('teamhub', 'Choose colour') }}
+                        </NcButton>
+                    </NcColorPicker>
                 </div>
 
                 <NcCheckboxRadioSwitch
@@ -119,12 +133,14 @@
 </template>
 
 <script>
+import AdminSection from './admin/AdminSection.vue'
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 import { translate as t, translatePlural as n } from '@nextcloud/l10n'
+import { confirmAction } from '../lib/confirmAction.js'
 import {
-    NcButton, NcLoadingIcon, NcSettingsSection, NcDialog, NcTextField,
-    NcCheckboxRadioSwitch, NcNoteCard,
+    NcButton, NcLoadingIcon, NcDialog, NcTextField,
+    NcCheckboxRadioSwitch, NcNoteCard, NcColorPicker,
 } from '@nextcloud/vue'
 import PlusIcon from 'vue-material-design-icons/Plus.vue'
 import PencilIcon from 'vue-material-design-icons/Pencil.vue'
@@ -153,8 +169,9 @@ export default {
     name: 'ShiftTypesManager',
 
     components: {
-        NcButton, NcLoadingIcon, NcSettingsSection, NcDialog, NcTextField,
-        NcCheckboxRadioSwitch, NcNoteCard,
+        AdminSection,
+        NcButton, NcLoadingIcon, NcDialog, NcTextField,
+        NcCheckboxRadioSwitch, NcNoteCard, NcColorPicker,
         PlusIcon, PencilIcon, DeleteIcon,
     },
 
@@ -279,8 +296,12 @@ export default {
         },
 
         async confirmDelete(type) {
-            // eslint-disable-next-line no-alert
-            if (!window.confirm(t('teamhub', 'Delete the shift type {name}?', { name: type.label }))) {
+            // v4.22.27: Nextcloud's dialog, not window.confirm() (src/lib/confirmAction.js).
+            if (!await confirmAction({
+                name: t('teamhub', 'Delete shift type'),
+                text: t('teamhub', 'Delete the shift type {name}?', { name: type.label }),
+                labelConfirm: t('teamhub', 'Delete shift type'),
+            })) {
                 return
             }
             try {
@@ -390,9 +411,31 @@ export default {
     gap: var(--th-space-xs);
 }
 
-.shift-dialog__field label {
+.shift-dialog__field label,
+.shift-dialog__label {
     font-size: var(--th-font-meta);
     color: var(--color-text-maxcontrast);
+}
+
+.shift-dialog__colour-btn {
+    align-self: flex-start;
+}
+
+/* The colour itself, inside the picker's button: a circle that holds its
+   shape (the six locks of /ui-standards § Round shapes). */
+.shift-dialog__colour-swatch {
+    display: inline-block;
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    width: var(--th-icon-body);
+    height: var(--th-icon-body);
+    min-width: var(--th-icon-body);
+    min-height: var(--th-icon-body);
+    max-width: var(--th-icon-body);
+    max-height: var(--th-icon-body);
+    padding: 0;
+    border-radius: 50%;
+    border: 1px solid var(--color-border-dark);
 }
 
 .shift-dialog__hint {

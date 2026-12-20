@@ -78,17 +78,10 @@
                  finder had. Only equipment a room in this building has. -->
             <div v-if="featureOptions.length > 0" class="room-browser__filter room-browser__filter--equipment">
                 <label class="room-browser__label" :for="`${uid}-equipment`">{{ t('teamhub', 'Equipment') }}</label>
-                <NcSelect
+                <EquipmentSelect
+                    v-model="features"
                     :input-id="`${uid}-equipment`"
-                    label-outside
-                    :multiple="true"
-                    :close-on-select="false"
-                    :model-value="features"
-                    :options="featureOptions"
-                    :reduce="o => o.id"
-                    :placeholder="t('teamhub', 'Any equipment')"
-                    :aria-label-combobox="t('teamhub', 'Equipment')"
-                    @update:model-value="v => features = Array.isArray(v) ? v : []" />
+                    :options="featureOptions" />
             </div>
 
             <div class="room-browser__filter room-browser__filter--search">
@@ -242,6 +235,7 @@ import ClockOutlineIcon from 'vue-material-design-icons/ClockOutline.vue'
 import MagnifyIcon from 'vue-material-design-icons/Magnify.vue'
 import OfficeBuildingIcon from 'vue-material-design-icons/OfficeBuilding.vue'
 import VideoIcon from 'vue-material-design-icons/Video.vue'
+import EquipmentSelect from './EquipmentSelect.vue'
 import RoomFinderTimeline from './RoomFinderTimeline.vue'
 import { ICON_BODY, ICON_INLINE } from '../constants/uiTokens.js'
 import { formatIsoDate, todayIso } from '../lib/localDate.js'
@@ -293,6 +287,7 @@ export default {
         NcNoteCard,
         NcSelect,
         NcTextField,
+        EquipmentSelect,
         AccountMultipleIcon,
         ArrowLeftIcon,
         ChevronDownIcon,
@@ -619,6 +614,9 @@ export default {
    input rule gives the native date field a margin too; inside this row the
    gap does the spacing, so both go. */
 .room-browser__filter :deep(.v-select.select) {
+    inline-size: 100%;
+    /* NcSelect's own minimum is 260px: the filters lay over each other. */
+    min-inline-size: 0;
     margin: 0;
 }
 
@@ -639,16 +637,11 @@ export default {
     flex: 0 0 calc(var(--th-space-xxl) * 3);
 }
 
-.room-browser__filter--equipment {
-    flex: 2 1 calc(var(--th-space-xxl) * 6);
-}
-
-.room-browser__filter--equipment :deep(.v-select.select) {
-    inline-size: 100%;
-}
-
+/* The second line, side by side: in the first one the chosen equipment was cut
+   off in a fifth of the width. */
+.room-browser__filter--equipment,
 .room-browser__filter--search {
-    flex: 1 1 100%;
+    flex: 1 1 calc(var(--th-space-xxl) * 9);
 }
 
 .room-browser__label {

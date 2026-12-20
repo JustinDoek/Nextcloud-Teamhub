@@ -7,10 +7,9 @@ use OCA\TeamHub\AppInfo\Application;
 use OCA\TeamHub\Constants\CirclesMemberType;
 use OCA\TeamHub\Exception\OpenProjectException;
 use OCA\TeamHub\Exception\ValidationException;
-use OCA\TeamHub\Service\OpenProject\OpenProjectClient;
 use OCA\TeamHub\Service\OpenProject\OpenProjectProvisioningService;
+use OCA\TeamHub\Service\OpenProject\Transport\OpenProjectCredentialStore;
 use OCP\DB\QueryBuilder\IQueryBuilder;
-use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\IGroupManager;
 use OCP\IUserManager;
@@ -34,8 +33,7 @@ use Psr\Log\LoggerInterface;
  *   OpenProject the team members who are missing there
  *   (`ProvisioningService::syncMembership()`). Nothing is ever removed from
  *   OpenProject by TeamHub, and a role changed in OpenProject is reported,
- *   not reverted — the official app's `request()` has no PATCH, and a
- *   silent revert would be the wrong answer even if it had.
+ *   not reverted — a silent revert would be the wrong answer.
  * - **Removed users** are reported as `extra_in_openproject` when they left
  *   the team but stayed in the project, and as `missing_in_openproject` in
  *   the other direction. Both are a person's decision.
@@ -46,8 +44,8 @@ use Psr\Log\LoggerInterface;
  * ## Matching
  *
  * A Nextcloud account is matched to an OpenProject user, in this order:
- *   1. the official app's `user_id` preference on that account — written
- *      when they connected, so it is exact;
+ *   1. the OpenProject user id TeamHub recorded when they connected their
+ *      account (v4.22.39; until then the official app's), so it is exact;
  *   2. an OpenProject user whose login equals the Nextcloud uid, or whose
  *      e-mail equals the account's e-mail (`findUser()`).
  * A near miss is never a match. An unmatched user is reported and the
@@ -69,7 +67,7 @@ class MembershipPlanService {
 
     public function __construct(
         private OpenProjectProvisioningService $op,
-        private IConfig        $config,
+        private OpenProjectCredentialStore $credentials,
         private IUserManager   $userManager,
         private IGroupManager  $groupManager,
         private IDBConnection  $db,
@@ -265,10 +263,10 @@ class MembershipPlanService {
      */
     public function matchUser(string $callerUid, string $uid): ?array {
         // 1. Their own connection: exact and free.
-        $connected = $this->config->getUserValue($uid, OpenProjectClient::INTEGRATION_APP_ID, 'user_id', '');
-        if ($connected !== '' && ctype_digit($connected)) {
-            $name = $this->config->getUserValue($uid, OpenProjectClient::INTEGRATION_APP_ID, 'user_name', '');
-            return ['id' => (int)$connected, 'name' => $name !== '' ? $name : $uid, 'type' => 'user', 'matchedBy' => 'connected'];
+        $connected = $this->credentials->getOpenProjectUserId($uid);
+        if ($connected !== null) {
+            $name = $this->credentials->getUserName($uid);
+            return ['id' => $connected, 'name' => $name !== '' ? $name : $uid, 'type' => 'user', 'matchedBy' => 'connected'];
         }
         // 2. Login / e-mail, as the caller.
         $user  = $this->userManager->get($uid);

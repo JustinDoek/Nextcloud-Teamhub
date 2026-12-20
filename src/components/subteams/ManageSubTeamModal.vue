@@ -208,7 +208,7 @@
                     :label-visible="false"
                     :placeholder="t('teamhub', 'Search by name, username or group')"
                     :disabled="busy"
-                    @input="onSearch" />
+                    @update:model-value="onSearch" />
 
                 <NcLoadingIcon v-if="searching" :size="iconBody" />
                 <ul v-else-if="results.length" class="th-subman__results">

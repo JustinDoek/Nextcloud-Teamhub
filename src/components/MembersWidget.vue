@@ -422,6 +422,8 @@ export default {
 /* ── Tab bar — visually consistent with FilesWidget ───────────── */
 .th-members-widget__tabs {
     display: flex;
+    /* v4.22.52 — a narrow column wraps the tabs; they were cut off. */
+    flex-wrap: wrap;
     align-items: stretch;
     border-bottom: 1px solid var(--color-border);
     padding: 0 4px;

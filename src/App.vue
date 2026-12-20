@@ -598,10 +598,15 @@
             <!-- v4.14.15 - a team this server does not own. Before the
                  TeamView branch, which would otherwise draw seven module tabs
                  over data that lives on the owning instance. -->
+            <!-- v4.22.16 (DESIGN §2.325): until the owner has answered, or
+                 when it cannot serve the team. Once it has, TeamView draws
+                 the team and the proxy carries its calls to the owner. -->
             <RemoteTeamView
-                v-else-if="currentTeamIsRemote"
+                v-else-if="currentTeamIsRemote && remoteTeamStatus !== 'ready'"
                 :key="'remote-' + currentTeamId"
-                :team-id="currentTeamId" />
+                :team-id="currentTeamId"
+                :owner-status="remoteTeamStatus"
+                :owner-message="remoteTeamMessage" />
 
             <TeamView
                 v-else
@@ -698,7 +703,8 @@ import axios from '@nextcloud/axios'
 import { loadState } from '@nextcloud/initial-state'
 import logger from './logger.js'
 import { NcContent, NcAppNavigation, NcAppNavigationNew, NcAppNavigationItem, NcAppNavigationCaption, NcAppSettingsDialog, NcAppSettingsSection, NcAppContent, NcEmptyContent, NcCounterBubble, NcButton, NcNoteCard } from '@nextcloud/vue'
-import { showSuccess, showError, showWarning } from '@nextcloud/dialogs'
+import { showSuccess, showError, showInfo, showWarning } from '@nextcloud/dialogs'
+import { getCurrentUser } from '@nextcloud/auth'
 import AccountGroup from 'vue-material-design-icons/AccountGroup.vue'
 import Plus from 'vue-material-design-icons/Plus.vue'
 import AccountMultiplePlusOutline from 'vue-material-design-icons/AccountMultiplePlusOutline.vue'
@@ -775,6 +781,8 @@ import TeamNavGroup from './components/TeamNavGroup.vue'
 import TeamNavItem from './components/TeamNavItem.vue'
 import PersonalSettingsPanel from './components/PersonalSettingsPanel.vue'
 import { loadClaimStatus } from './api/serviceTeams.js'
+import { todayIso } from './lib/localDate.js'
+import { followNextcloudHours } from './lib/workingHoursDav.js'
 import { ICON_NAV, ICON_HERO, ICON_BODY, ICON_INLINE, ICON_XL } from './constants/uiTokens.js'
 import { OPEN_KIND, OPEN_PAGE, TEAMHUB_VIEW_TARGETS } from './constants/myWork.js'
 
@@ -931,6 +939,17 @@ export default {
          */
         currentTeamIsRemote() {
             return this.currentTeam?.is_remote === true
+        },
+
+        /** v4.22.16 - `loading`, `ready` or `unavailable` for the open remote team. */
+        remoteTeamStatus() {
+            const remote = this.$store.state.remoteTeamState
+            return remote?.teamId === this.currentTeamId ? remote.status : 'loading'
+        },
+
+        remoteTeamMessage() {
+            const remote = this.$store.state.remoteTeamState
+            return remote?.teamId === this.currentTeamId ? (remote.message || '') : ''
         },
 
         /**
@@ -2160,6 +2179,30 @@ export default {
             const level = this.licenseEntitlements?.enforcementLevel
             this.$store.commit('SET_LICENSED', level === 'none' || level === 'grace')
             this.licenseChecked = true
+            if (this.$store.state.licensed && this.presenceModuleEnabled) {
+                this.checkWorkingHours()
+            }
+        },
+
+        /**
+         * v4.22.59 (DESIGN §2.338) — once a day: did somebody change their
+         * hours on Nextcloud's own page? Then My week follows, and says so,
+         * because the workplaces are a guess until they are looked at.
+         */
+        async checkWorkingHours() {
+            const uid = getCurrentUser()?.uid
+            const key = `teamhub-week-checked-${uid}`
+            if (!uid || localStorage.getItem(key) === todayIso()) {
+                return
+            }
+            try {
+                if (await followNextcloudHours(uid)) {
+                    showInfo(t('teamhub', 'Your working hours were changed in Nextcloud. Check your workplaces in My week, in the settings.'))
+                }
+                localStorage.setItem(key, todayIso())
+            } catch (e) {
+                // Tried again the next time TeamHub opens.
+            }
         },
 
         /**
@@ -2861,7 +2904,8 @@ export default {
    locks are required or this renders as an oval on the deployed instance
    even though it looks correct in dev. Proven pattern, copied from
    .phase-stepper__info in ProjectPhaseStepper.vue. */
-.teamhub-hint__close {
+/* Doubled to outrank NcButton's own `position: relative` (v4.22.52). */
+.teamhub-hint__close.teamhub-hint__close {
     position: absolute;
     top: 4px;
     inset-inline-end: 4px;

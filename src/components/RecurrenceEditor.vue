@@ -311,7 +311,10 @@ export default {
     min-width: 0;
 }
 
+/* NcSelect's own minimum is 260px, wider than this box: it lay over the next field. */
 .recurrence__freq :deep(.v-select.select) {
+    inline-size: 100%;
+    min-inline-size: 0;
     margin: 0;
 }
 

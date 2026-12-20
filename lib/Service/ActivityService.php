@@ -586,19 +586,39 @@ class ActivityService {
             $now         = time();
             $futureLimit = $now + (30 * 24 * 60 * 60);
 
-            // Fetch ALL calendar IDs connected to this team's circle.
-            $qb = $db->getQueryBuilder();
-            $result = $qb->select('resourceid')
-                ->from('dav_shares')
-                ->where($qb->expr()->eq('type', $qb->createNamedParameter('calendar')))
-                ->andWhere($qb->expr()->eq('principaluri', $qb->createNamedParameter('principals/circles/' . $teamId)))
-                ->executeQuery();
+            // v4.22.19 (DESIGN §2.327) — a team another server owns: its
+            // calendars are this person's federated copies, which CalDAV
+            // keeps in the same objects table under its federated type.
+            $calendarType = 0; // CalDavBackend::CALENDAR_TYPE_CALENDAR
+            $remoteMeta   = [];
+            $remote = $this->container->get(\OCA\TeamHub\Federation\RemoteTeamResourceService::class)
+                ->resourcesFor($teamId, $user->getUID());
+            if ($remote !== null) {
+                $calendarType = 2; // CalDavBackend::CALENDAR_TYPE_FEDERATED
+                $calendarIds  = [];
+                foreach ($remote['calendar'] ?? [] as $calendar) {
+                    $calendarIds[] = (int)$calendar['id'];
+                    $remoteMeta[(int)$calendar['id']] = [
+                        'owner' => $user->getUID(),
+                        'slug'  => (string)$calendar['uri'],
+                        'name'  => (string)($calendar['name'] ?: $calendar['uri']),
+                    ];
+                }
+            } else {
+                // Fetch ALL calendar IDs connected to this team's circle.
+                $qb = $db->getQueryBuilder();
+                $result = $qb->select('resourceid')
+                    ->from('dav_shares')
+                    ->where($qb->expr()->eq('type', $qb->createNamedParameter('calendar')))
+                    ->andWhere($qb->expr()->eq('principaluri', $qb->createNamedParameter('principals/circles/' . $teamId)))
+                    ->executeQuery();
 
-            $calendarIds = [];
-            while ($row = $result->fetch()) {
-                $calendarIds[] = (int)$row['resourceid'];
+                $calendarIds = [];
+                while ($row = $result->fetch()) {
+                    $calendarIds[] = (int)$row['resourceid'];
+                }
+                $result->closeCursor();
             }
-            $result->closeCursor();
 
             if (empty($calendarIds)) {
                 return [];
@@ -607,19 +627,26 @@ class ActivityService {
             $events = [];
 
             foreach ($calendarIds as $calendarId) {
-                // Fetch calendar owner + slug for building edit URLs.
-                $calQb  = $db->getQueryBuilder();
-                $calRes = $calQb->select('principaluri', 'uri', 'displayname')
-                    ->from('calendars')
-                    ->where($calQb->expr()->eq('id', $calQb->createNamedParameter($calendarId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                    ->setMaxResults(1)
-                    ->executeQuery();
-                $calRow = $calRes->fetch();
-                $calRes->closeCursor();
-
                 $calOwner = '';
                 $calSlug  = '';
                 $calName  = '';
+                $calRow   = false;
+                if (isset($remoteMeta[$calendarId])) {
+                    // The federated copy sits in this person's own calendar home.
+                    $calOwner = $remoteMeta[$calendarId]['owner'];
+                    $calSlug  = $remoteMeta[$calendarId]['slug'];
+                    $calName  = $remoteMeta[$calendarId]['name'];
+                } else {
+                    // Fetch calendar owner + slug for building edit URLs.
+                    $calQb  = $db->getQueryBuilder();
+                    $calRes = $calQb->select('principaluri', 'uri', 'displayname')
+                        ->from('calendars')
+                        ->where($calQb->expr()->eq('id', $calQb->createNamedParameter($calendarId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+                        ->setMaxResults(1)
+                        ->executeQuery();
+                    $calRow = $calRes->fetch();
+                    $calRes->closeCursor();
+                }
                 if ($calRow) {
                     $parts    = explode('/', $calRow['principaluri']);
                     $calOwner = end($parts);
@@ -633,6 +660,10 @@ class ActivityService {
                 $evResult = $evQb->select('co.id', 'co.uri', 'co.calendardata', 'co.lastmodified')
                     ->from('calendarobjects', 'co')
                     ->where($evQb->expr()->eq('co.calendarid', $evQb->createNamedParameter($calendarId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+                    // v4.22.19 — a federated calendar's id counts in its own
+                    // table, so the type keeps its objects apart from those
+                    // of a local calendar with the same number.
+                    ->andWhere($evQb->expr()->eq('co.calendartype', $evQb->createNamedParameter($calendarType, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
                     ->andWhere($evQb->expr()->eq('co.componenttype', $evQb->createNamedParameter('VEVENT')))
                     ->andWhere($evQb->expr()->notLike('co.uri', $evQb->createNamedParameter('%-deleted.ics')))
                     ->andWhere($evQb->expr()->orX(

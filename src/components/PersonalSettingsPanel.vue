@@ -1,157 +1,69 @@
 <template>
     <div class="th-personal">
-        <!-- v4.4.12 — Getting started. Always rendered, independent of the
-             Presence module, so Settings → Personal → TeamHub is never an
-             empty page. -->
-        <section class="th-personal__section">
-            <h2 class="th-personal__title">{{ t('teamhub', 'Getting started') }}</h2>
-            <p class="th-personal__desc">
-                {{ t('teamhub', 'Show a short reminder in the TeamHub sidebar pointing at the help and documentation button.') }}
-            </p>
+        <!-- v4.22.64 (DESIGN §2.340): one line per setting, with the name of
+             the section, what it does and the switch in three columns. The
+             explanations are behind the (i) beside the name (§2.339). -->
+        <div class="th-personal__box">
+            <div class="th-personal__grid">
+                <!-- Always there, with or without People, so Settings →
+                     Personal → TeamHub is never an empty page (v4.4.12). -->
+                <SettingsGridSection
+                    v-for="section in switchSections"
+                    :key="section.name"
+                    :name="section.name"
+                    :title="section.title"
+                    :texts="section.texts"
+                    :rows="section.rows"
+                    @toggle="(key, value) => onGridToggle(section, key, value)" />
 
-            <NcCheckboxRadioSwitch
-                :model-value="gettingStartedHint"
-                :disabled="saving"
-                type="switch"
-                @update:model-value="onToggle">
-                {{ t('teamhub', 'Getting started') }}
-            </NcCheckboxRadioSwitch>
-
-            <!-- v4.20.12 (DESIGN §2.265) — every section on this page saves
-                 itself and says so in the same line. A failed write puts the
-                 switch back, so Retry asks for the other position again. -->
-            <AutosaveStatus
-                :saving="saving"
-                :saved="saved"
-                :error="saveError"
-                @retry="onToggle(!gettingStartedHint)" />
-            <!-- The reminder only exists on instances without a licence, so
-                 say so rather than letting a licensed user wonder why the
-                 switch appears to do nothing. -->
-            <p class="th-personal__note">
-                {{ t('teamhub', 'The reminder only appears on instances without a TeamHub license.') }}
-            </p>
-        </section>
-
-        <!-- v4.20.15 (DESIGN §2.267) — whether the team calendar may show
-             this person's busy times to their teammates. Read on mount
-             rather than seeded from the template, because the same panel
-             also renders inside the app's settings dialog. -->
-        <section class="th-personal__section">
-            <h2 class="th-personal__title">{{ t('teamhub', 'Team calendars') }}</h2>
-            <p class="th-personal__desc">
-                {{ t('teamhub', 'The people on your teams can see when you are busy on the team calendar. Only the times are shown, never what the event is. Events you show as free in Calendar do not count.') }}
-            </p>
-
-            <NcCheckboxRadioSwitch
-                :model-value="showBusy"
-                :disabled="!busyPrefLoaded || busySaving"
-                type="switch"
-                @update:model-value="onBusyToggle">
-                {{ t('teamhub', 'Show my busy times on team calendars') }}
-            </NcCheckboxRadioSwitch>
-
-            <AutosaveStatus
-                :saving="busySaving"
-                :saved="busySaved"
-                :error="busySaveError"
-                @retry="onBusyRetry" />
-            <!-- Said plainly so the switch is not mistaken for more than it
-                 is: Nextcloud's own free/busy is not TeamHub's to turn off. -->
-            <p class="th-personal__note">
-                {{ t('teamhub', 'This only affects TeamHub. Anyone who adds you to an event in Calendar can still see when you are busy, as Nextcloud always allows.') }}
-            </p>
-        </section>
-
-        <!-- v4.21.48 (DESIGN §2.311) — the 07:00 briefing in the bell.
-             Only on a licensed instance: Today, which it links to and
-             whose numbers it carries, is licensed, so elsewhere nothing is
-             ever sent and the switch would do nothing. -->
-        <section v-if="briefingAvailable" class="th-personal__section">
-            <h2 class="th-personal__title">{{ t('teamhub', 'Morning briefing') }}</h2>
-            <p class="th-personal__desc">
-                {{ t('teamhub', 'At 7:00 in your timezone, a notification says how many items need your action, how many are due today and how many messages are unread, with a link to Today. Nothing is sent when there is nothing to report or on a day you do not work.') }}
-            </p>
-
-            <NcCheckboxRadioSwitch
-                :model-value="morningBriefing"
-                :disabled="!briefingPrefLoaded || briefingSaving"
-                type="switch"
-                @update:model-value="onBriefingToggle">
-                {{ t('teamhub', 'Send me a morning briefing') }}
-            </NcCheckboxRadioSwitch>
-
-            <AutosaveStatus
-                :saving="briefingSaving"
-                :saved="briefingSaved"
-                :error="briefingSaveError"
-                @retry="onBriefingToggle(!morningBriefing)" />
-        </section>
-
-        <!-- v4.13.5 — the viewer's own OpenProject account. Hidden entirely
-             unless an administrator has configured a connection: a member
-             on an instance with no OpenProject has no use for a section
-             explaining one, and CLAUDE.md's rule is that what somebody
-             cannot act on is hidden, not shown disabled. -->
-        <!-- v4.13.21 — `id` so every Connect button in the app can land on
-             this section rather than at the top of the page; `openProjectUrl`
-             in src/lib/openProject.js builds that link. -->
-        <section v-if="showOpenProject" id="openproject" class="th-personal__section">
-            <h2 class="th-personal__title">{{ t('teamhub', 'OpenProject') }}</h2>
-
-            <!-- v4.13.21 — this instance's OpenProject runs through the
-                 official integration app, which owns the tokens. A Connect
-                 button here would write a credential TeamHub's own transport
-                 is not using, so the section says where the account actually
-                 lives instead. The alternative — hiding the section — is what
-                 produced the bug: every Connect button in the app pointed at
-                 this page and this page had nothing on it. -->
-            <template v-if="opViaIntegrationApp">
-                <p class="th-personal__desc">
-                    {{ t('teamhub', 'This instance connects to OpenProject through the OpenProject integration app, which is where your account is linked.') }}
-                </p>
-                <div class="th-personal__actions">
-                    <NcButton variant="secondary" :href="integrationAppSettingsUrl()">
-                        {{ t('teamhub', 'Open OpenProject settings') }}
-                    </NcButton>
-                </div>
-            </template>
-
-            <template v-else>
-                <p class="th-personal__desc">
-                    {{ opConn.connected
-                        ? t('teamhub', 'Your OpenProject account is connected. TeamHub shows you only what OpenProject lets you see.')
-                        : t('teamhub', 'Connect your OpenProject account to see your projects and work packages in TeamHub.') }}
-                </p>
-
-                <p v-if="opConn.connected && opConn.openProjectUser" class="th-personal__desc">
-                    {{ t('teamhub', 'Connected as {name}', { name: opConn.openProjectUser }) }}
-                </p>
-
-                <div class="th-personal__actions">
+                <!-- v4.13.5 — the viewer's own OpenProject account. Hidden
+                     unless an administrator has configured a connection: what
+                     somebody cannot act on is hidden, not shown disabled.
+                     v4.13.21 — `id` so every Connect button in the app can
+                     land on this section; `openProjectUrl` in
+                     src/lib/openProject.js builds that link. -->
+                <SettingsGridSection
+                    v-if="showOpenProject"
+                    id="openproject"
+                    name="th-personal-openproject"
+                    :title="t('teamhub', 'OpenProject')"
+                    :texts="opConn.connected
+                        ? [t('teamhub', 'Your OpenProject account is connected. TeamHub shows you only what OpenProject lets you see.')]
+                        : []">
+                    <div class="th-personal__openproject">
+                        <p v-if="!opConn.connected">
+                            {{ t('teamhub', 'Connect your OpenProject account to see your projects and work packages in TeamHub.') }}
+                        </p>
+                        <p v-else-if="opConn.openProjectUser">
+                            {{ t('teamhub', 'Connected as {name}', { name: opConn.openProjectUser }) }}
+                        </p>
+                        <p v-if="opMessage" class="th-personal__note" role="status">{{ opMessage }}</p>
+                        <p v-if="opError" class="th-personal__error" role="alert">{{ opError }}</p>
+                    </div>
                     <NcButton v-if="!opConn.connected" variant="primary" :disabled="opBusy" @click="connectOpenProject">
                         {{ t('teamhub', 'Connect OpenProject account') }}
                     </NcButton>
                     <NcButton v-else :disabled="opBusy" @click="disconnectOpenProject">
                         {{ t('teamhub', 'Disconnect') }}
                     </NcButton>
-                </div>
-            </template>
+                </SettingsGridSection>
+            </div>
 
-            <p v-if="opMessage" class="th-personal__note" role="status">{{ opMessage }}</p>
-            <p v-if="opError" class="th-personal__error" role="alert">{{ opError }}</p>
-        </section>
+            <!-- v4.20.12 (DESIGN §2.265) — the switches save themselves. One
+                 status line for the whole grid: one per section would give
+                 every section an empty line. A failed write puts the switch
+                 back, so Retry asks for the other position again. -->
+            <AutosaveStatus
+                :saving="saveStatus.saving"
+                :saved="saveStatus.saved"
+                :error="saveStatus.error"
+                @retry="saveStatus.retry()" />
+        </div>
 
         <!-- People contains the former Presence schedules and the new optional collaboration profile. -->
         <template v-if="presenceModuleEnabled">
-            <PeopleProfilePanel />
+            <PeopleProfilePanel ref="profile" @privacy="privacy = $event" />
             <MyPresencePanel ref="workplace" @loaded="onWorkplaceLoaded" />
-            <!-- v4.13.71 — when this person can be put on a shift. Shown with
-                 the People module rather than behind the Shifts licence: it is
-                 a statement about their own week, it costs nothing to keep,
-                 and an instance that licenses Shifts later finds its people
-                 have already answered. -->
-            <ShiftAvailabilityPanel />
         </template>
     </div>
 </template>
@@ -160,18 +72,16 @@
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 import { translate as t, translatePlural as n } from '@nextcloud/l10n'
-import { NcButton, NcCheckboxRadioSwitch } from '@nextcloud/vue'
-import { integrationAppSettingsUrl } from '../lib/openProject.js'
+import { NcButton } from '@nextcloud/vue'
 import AutosaveStatus from './AutosaveStatus.vue'
 import MyPresencePanel from './MyPresencePanel.vue'
 import PeopleProfilePanel from './PeopleProfilePanel.vue'
-import ShiftAvailabilityPanel from './ShiftAvailabilityPanel.vue'
+import SettingsGridSection from './SettingsGridSection.vue'
 
 export default {
     name: 'PersonalSettingsPanel',
     components: {
-        AutosaveStatus, NcButton, NcCheckboxRadioSwitch, MyPresencePanel, PeopleProfilePanel,
-        ShiftAvailabilityPanel,
+        AutosaveStatus, NcButton, MyPresencePanel, PeopleProfilePanel, SettingsGridSection,
     },
     props: {
         presenceModuleEnabled: {
@@ -214,20 +124,44 @@ export default {
             // v4.21.48 — the morning briefing. Default on, as on the server;
             // shown once the licence answered, enabled once the GET did.
             briefingAvailable: false,
+            // v4.22.68 — false while an administrator has it off for everyone.
+            briefingAllowed: false,
             morningBriefing: true,
             briefingPrefLoaded: false,
             briefingSaving: false,
             briefingSaved: false,
             briefingSaveError: '',
             briefingSavedTimer: null,
+            // v4.22.18 - what members on other servers may see. Off by
+            // default, as on the server; the section shows once the GET
+            // says the administrator allows teams across servers.
+            federatedTeamsEnabled: false,
+            sharePresence: false,
+            shareContact: false,
+            federatedPrefLoaded: false,
+            federatedSaving: false,
+            federatedSaved: false,
+            federatedSaveError: '',
+            federatedSavedTimer: null,
+            // The section of the grid that was changed last, by name.
+            lastSection: '',
+            // v4.22.64 - the privacy switches of the collaboration profile,
+            // as PeopleProfilePanel reports them. The profile is saved as a
+            // whole, so that panel keeps the values and does the saving.
+            privacy: {
+                loaded: false,
+                shareBirthday: true,
+                shareAnniversary: true,
+                shareHobbies: true,
+                saving: false,
+                saved: false,
+                error: '',
+            },
             // v4.13.5 — the viewer's own OpenProject connection.
             opConn: {
                 configured: false,
                 connected: false,
                 openProjectUser: null,
-                // v4.13.21 — 'direct' | 'integration_app' | null. See
-                // showOpenProject.
-                transport: null,
             },
             opBusy: false,
             opMessage: '',
@@ -236,31 +170,120 @@ export default {
     },
     computed: {
         /**
-         * v4.13.21 — whether this instance's OpenProject runs through the
-         * official integration app rather than TeamHub's own transport.
-         */
-        opViaIntegrationApp() {
-            return this.opConn.transport === 'integration_app'
-        },
-
-        /**
-         * Show the section when there is anything true to say about this
-         * viewer's OpenProject account.
-         *
-         * `configured` alone was the old condition, and it answers a narrower
-         * question than it looks: it is about **TeamHub's own** OAuth client,
-         * so it is false on a perfectly working instance whose OpenProject
-         * goes through the official app. That is what produced the v4.13.21
-         * bug from the other end — every Connect button in the app was sent
-         * to this page, and on exactly those instances this page had nothing
-         * on it.
-         *
-         * Still hidden when neither is true: a member on an instance with no
-         * OpenProject at all has no use for a section explaining one, and
-         * CLAUDE.md's rule is that what somebody cannot act on is hidden.
+         * Show the section when TeamHub's OpenProject connection is set up
+         * (since v4.22.39 the only one). Hidden otherwise: a member on an
+         * instance with no OpenProject has no use for a section explaining
+         * one, and CLAUDE.md's rule is that what somebody cannot act on is
+         * hidden.
          */
         showOpenProject() {
-            return this.opConn.configured || this.opViaIntegrationApp
+            return this.opConn.configured
+        },
+
+        /** The sections with switches, in the order they are shown. */
+        switchSections() {
+            const sections = [{
+                name: 'th-personal-getting-started',
+                title: t('teamhub', 'Getting started'),
+                // Said, so that somebody on a licensed instance does not
+                // wonder why the switch appears to do nothing.
+                texts: [t('teamhub', 'The reminder only appears on instances without a TeamHub license.')],
+                rows: [{
+                    key: 'hint',
+                    label: t('teamhub', 'Show a short reminder in the TeamHub sidebar pointing at the help and documentation button.'),
+                    value: this.gettingStartedHint,
+                    disabled: this.saving,
+                }],
+                toggle: (key, value) => this.onToggle(value),
+            }, {
+                // v4.20.15 (DESIGN §2.267) — busy times on team calendars.
+                name: 'th-personal-busy',
+                title: t('teamhub', 'Team calendars'),
+                texts: [
+                    t('teamhub', 'The people on your teams can see when you are busy on the team calendar, and which hours are outside the working hours you set in Nextcloud. Only the times are shown, never what the event is. Events you show as free in Calendar do not count.'),
+                    t('teamhub', 'This only affects TeamHub. Anyone who adds you to an event in Calendar can still see when you are busy, as Nextcloud always allows.'),
+                ],
+                rows: [{
+                    key: 'show',
+                    label: t('teamhub', 'Show my busy times on team calendars'),
+                    value: this.showBusy,
+                    disabled: !this.busyPrefLoaded || this.busySaving,
+                }],
+                toggle: (key, value) => this.onBusyToggle(value),
+            }]
+            // v4.21.48 (DESIGN §2.311) — only on a licensed instance: Today,
+            // whose numbers the briefing carries, is licensed, so elsewhere
+            // nothing is ever sent.
+            if (this.briefingAvailable && this.briefingAllowed) {
+                sections.push({
+                    name: 'th-personal-briefing',
+                    title: t('teamhub', 'Morning briefing'),
+                    texts: [t('teamhub', 'At 7:00 in your timezone, a notification says how many items need your action, how many are due today and how many messages are unread, with a link to Today. Nothing is sent when there is nothing to report or on a day you do not work.')],
+                    rows: [{
+                        key: 'send',
+                        label: t('teamhub', 'Send me a morning briefing'),
+                        value: this.morningBriefing,
+                        disabled: !this.briefingPrefLoaded || this.briefingSaving,
+                    }],
+                    toggle: (key, value) => this.onBriefingToggle(value),
+                })
+            }
+            // v4.22.18 (DESIGN §2.326) — only while the administrator lets
+            // teams cross servers. Nextcloud's online status never crosses
+            // and is not offered.
+            if (this.federatedTeamsEnabled) {
+                const disabled = !this.federatedPrefLoaded || this.federatedSaving
+                sections.push({
+                    name: 'th-personal-federated',
+                    title: t('teamhub', 'Teams on other servers'),
+                    texts: [
+                        t('teamhub', 'Some of your teams have members on another Nextcloud server, which another organisation may run. Choose what those members can see about you.'),
+                        t('teamhub', 'Your online status is never shown on another server.'),
+                    ],
+                    rows: [{
+                        key: 'sharePresenceWithOtherServers',
+                        label: t('teamhub', 'Show my week in People to members on other servers'),
+                        value: this.sharePresence,
+                        disabled,
+                    }, {
+                        key: 'shareContactWithOtherServers',
+                        label: t('teamhub', 'Show my email address and phone number to members on other servers'),
+                        value: this.shareContact,
+                        disabled,
+                    }],
+                    toggle: (key, value) => this.onFederatedToggle(key, value),
+                })
+            }
+            if (this.presenceModuleEnabled) {
+                const row = (key, label) => ({ key, label, value: this.privacy[key], disabled: !this.privacy.loaded })
+                sections.push({
+                    name: 'th-personal-privacy',
+                    title: t('teamhub', 'People and celebrations privacy'),
+                    texts: [t('teamhub', 'Birthday and anniversary sharing control personal celebrations. People-directory sharing will be used by future features.')],
+                    rows: [
+                        row('shareBirthday', t('teamhub', 'Allow my birthday in a department birthday widget')),
+                        row('shareAnniversary', t('teamhub', 'Allow my work anniversary celebration')),
+                        row('shareHobbies', t('teamhub', 'Allow colleagues to see my interests in a future people directory')),
+                    ],
+                    toggle: (key, value) => this.$refs.profile.setField(key, value),
+                })
+            }
+            return sections
+        },
+
+        /** What the status line under the grid says: a failure first, then a save under way. */
+        saveStatus() {
+            const all = [
+                { name: 'th-personal-getting-started', saving: this.saving, saved: this.saved, error: this.saveError, retry: () => this.onToggle(!this.gettingStartedHint) },
+                { name: 'th-personal-busy', saving: this.busySaving, saved: this.busySaved, error: this.busySaveError, retry: () => this.onBusyRetry() },
+                { name: 'th-personal-briefing', saving: this.briefingSaving, saved: this.briefingSaved, error: this.briefingSaveError, retry: () => this.onBriefingToggle(!this.morningBriefing) },
+                { name: 'th-personal-federated', saving: this.federatedSaving, saved: this.federatedSaved, error: this.federatedSaveError, retry: () => this.loadBusyPreference() },
+                { name: 'th-personal-privacy', ...this.privacy, retry: () => this.$refs.profile.retry() },
+            ]
+            // The section changed last goes first, so its failure is not
+            // hidden behind an older one.
+            all.sort((a, b) => (b.name === this.lastSection) - (a.name === this.lastSection))
+            return all.find(one => one.error) || all.find(one => one.saving) || all.find(one => one.saved) || all[0]
         },
     },
     watch: {
@@ -282,11 +305,11 @@ export default {
         clearTimeout(this.savedTimer)
         clearTimeout(this.busySavedTimer)
         clearTimeout(this.briefingSavedTimer)
+        clearTimeout(this.federatedSavedTimer)
     },
     methods: {
         t,
         n,
-        integrationAppSettingsUrl,
 
         /** The section asked for, by prop or by URL hash; only ones we know. */
         requestedSection() {
@@ -319,6 +342,11 @@ export default {
             this.focusOnSection()
         },
 
+        onGridToggle(section, key, value) {
+            this.lastSection = section.name
+            section.toggle(key, value)
+        },
+
         async onToggle(value) {
             const previous = this.gettingStartedHint
             this.gettingStartedHint = value
@@ -335,7 +363,7 @@ export default {
             } catch (error) {
                 // Revert so the switch never shows a state the server rejected.
                 this.gettingStartedHint = previous
-                this.saveError = t('teamhub', 'Could not save the setting. Try again.')
+                this.saveError = t('teamhub', 'Could not save {setting}. Try again.', { setting: t('teamhub', 'Getting started') })
             } finally {
                 this.saving = false
             }
@@ -369,7 +397,7 @@ export default {
                 this.briefingSavedTimer = setTimeout(() => { this.briefingSaved = false }, 2000)
             } catch (error) {
                 this.morningBriefing = previous
-                this.briefingSaveError = t('teamhub', 'Could not save the setting. Try again.')
+                this.briefingSaveError = t('teamhub', 'Could not save {setting}. Try again.', { setting: t('teamhub', 'Morning briefing') })
             } finally {
                 this.briefingSaving = false
             }
@@ -384,7 +412,14 @@ export default {
                 this.busyPrefLoaded = true
                 // v4.21.48 — the same answer carries the briefing switch.
                 this.morningBriefing = data?.morningBriefing !== false
+                this.briefingAllowed = data?.morningBriefingAllowed !== false
                 this.briefingPrefLoaded = true
+                // v4.22.18 - and what members on other servers may see.
+                this.federatedTeamsEnabled = data?.federatedTeamsEnabled === true
+                this.sharePresence = data?.sharePresenceWithOtherServers === true
+                this.shareContact = data?.shareContactWithOtherServers === true
+                this.federatedPrefLoaded = true
+                this.federatedSaveError = ''
             } catch (error) {
                 // Left disabled: a switch whose position is a guess must not
                 // be the one somebody flips.
@@ -417,9 +452,38 @@ export default {
                 this.busySavedTimer = setTimeout(() => { this.busySaved = false }, 2000)
             } catch (error) {
                 this.showBusy = previous
-                this.busySaveError = t('teamhub', 'Could not save the setting. Try again.')
+                this.busySaveError = t('teamhub', 'Could not save {setting}. Try again.', { setting: t('teamhub', 'Team calendars') })
             } finally {
                 this.busySaving = false
+            }
+        },
+
+        // ── Teams on other servers (v4.22.18) ────────────────────────────
+
+        /**
+         * Save one of the two switches. A failed write puts it back, so the
+         * switch never shows what the server did not store.
+         *
+         * @param {string} key sharePresenceWithOtherServers or shareContactWithOtherServers
+         * @param {boolean} value the new position
+         */
+        async onFederatedToggle(key, value) {
+            const field = key === 'sharePresenceWithOtherServers' ? 'sharePresence' : 'shareContact'
+            const previous = this[field]
+            this[field] = value
+            this.federatedSaving = true
+            this.federatedSaved = false
+            this.federatedSaveError = ''
+            try {
+                await axios.put(generateUrl('/apps/teamhub/api/v1/preferences'), { [key]: value })
+                this.federatedSaved = true
+                clearTimeout(this.federatedSavedTimer)
+                this.federatedSavedTimer = setTimeout(() => { this.federatedSaved = false }, 2000)
+            } catch (error) {
+                this[field] = previous
+                this.federatedSaveError = t('teamhub', 'Could not save {setting}. Try again.', { setting: t('teamhub', 'Teams on other servers') })
+            } finally {
+                this.federatedSaving = false
             }
         },
 
@@ -431,13 +495,11 @@ export default {
                 this.opConn.configured = !!data?.configured && !!data?.methodSupported
                 this.opConn.connected = !!data?.connected
                 this.opConn.openProjectUser = data?.openProjectUser || null
-                this.opConn.transport = data?.transport || null
             } catch (error) {
                 // A 403 here is the ordinary case on an instance where the
                 // OpenProject module is off — the section stays hidden and
                 // nothing is said, which is the right outcome.
                 this.opConn.configured = false
-                this.opConn.transport = null
             }
         },
 
@@ -523,41 +585,35 @@ export default {
     padding-inline: calc(var(--default-clickable-area) + var(--th-space-xl)) var(--th-space-lg);
 }
 
-.th-personal__section {
-    margin-bottom: 24px;
-    max-width: 700px;
+/* The sections measure this box: the dialog is narrower than the page. */
+.th-personal__box {
+    container-type: inline-size;
+    max-inline-size: 900px;
+    margin-block-end: var(--th-space-lg);
 }
 
-.th-personal__title {
-    font-size: var(--th-font-heading);
-    font-weight: var(--th-font-weight-bold);
-    margin: 0 0 4px;
+.th-personal__grid {
+    display: grid;
+    grid-template-columns: minmax(0, 260px) minmax(0, 1fr) max-content;
+    column-gap: var(--th-space-lg);
 }
 
-.th-personal__desc {
-    font-size: var(--th-font-body);
-    color: var(--color-text-maxcontrast);
-    line-height: var(--th-line-height-body);
-    margin: 0 0 8px;
+.th-personal__openproject {
+    flex: 1 1 240px;
+    min-inline-size: 0;
+}
+
+.th-personal__openproject p {
+    margin: 0;
 }
 
 .th-personal__note {
     font-size: var(--th-font-meta);
     color: var(--color-text-maxcontrast);
-    margin: 8px 0 0;
 }
 
 .th-personal__error {
     font-size: var(--th-font-meta);
     color: var(--color-text-error);
-    margin: 8px 0 0;
-}
-
-/* v4.13.5 — the OpenProject connect/disconnect button row. */
-.th-personal__actions {
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-    margin-top: 8px;
 }
 </style>

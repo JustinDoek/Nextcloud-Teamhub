@@ -164,16 +164,18 @@ class MyWorkService {
         $teams          = $this->resolveTeams();
         $instanceScoped = $this->instanceScopedProviderIds($userId);
         $personal       = $this->personalProviderIds();
+        // v4.22.22 - teams another server owns, for the remote-read providers only.
+        $remoteTeams    = $this->resolveRemoteTeams();
 
         // An administrator who happens to be in no team at all still has an
         // expiry queue to work, and anybody on a fresh installation has setup
         // tasks (v4.21.10). Only a viewer with no teams, no instance-scoped
         // and no personal provider has nothing this page could ever show.
-        if ($teams === [] && $instanceScoped === [] && $personal === []) {
+        if ($teams === [] && $instanceScoped === [] && $personal === [] && $remoteTeams === []) {
             return $this->emptyPayload();
         }
 
-        $query   = $this->buildQuery($userId, $teams, $params, $instanceScoped, $personal);
+        $query   = $this->buildQuery($userId, $teams, $params, $instanceScoped, $personal, $remoteTeams);
         $groupBy = (string)($params['groupBy'] ?? 'category');
 
         // groupBy participates in the cache key because it changes the shape of
@@ -208,6 +210,7 @@ class MyWorkService {
         $items   = array_values(array_filter(
             $items,
             static fn (WorkItem $i): bool => $query->isPersonalItem($i->providerId, $i->teamId)
+                || $query->isRemoteReadItem($i->providerId, $i->teamId)
                 || ($i->teamId !== ''
                     && (isset($allowed[$i->teamId]) || $query->bypassesTeamScope($i->providerId))),
         ));
@@ -221,7 +224,7 @@ class MyWorkService {
         // (v4.5.21 smoke test, on the since-removed follow path). One stamp
         // here fixes it for every provider, present and future, instead of
         // once per provider.
-        $items = $this->stampTeamNames($items, $teams);
+        $items = $this->stampTeamNames($items, $teams + $remoteTeams);
 
         // ── Personal state: snooze ────────────────────────────────────────
         $state = [];
@@ -616,6 +619,24 @@ class MyWorkService {
     }
 
     /**
+     * v4.22.22 - teams another server owns that the viewer is in, teamId =>
+     * name, from the same lookup the sidebar uses. Kept apart from
+     * resolveTeams(): only WorkQuery::REMOTE_READ_PROVIDERS see them.
+     *
+     * @return array<string,string>
+     */
+    private function resolveRemoteTeams(): array {
+        try {
+            return $this->teamService->getRemoteTeamNames();
+        } catch (\Throwable $e) {
+            $this->logger->warning('[TeamHub][MyWork] Teams from other servers could not be listed', [
+                'error' => $e->getMessage(), 'app' => Application::APP_ID,
+            ]);
+            return [];
+        }
+    }
+
+    /**
      * @param array<string,string> $teams
      * @param array<string,mixed>  $params
      */
@@ -625,6 +646,7 @@ class MyWorkService {
         array $params,
         array $instanceScopedProviderIds = [],
         array $personalProviderIds = [],
+        array $remoteTeams = [],
     ): WorkQuery {
         $upcomingDays  = $this->config->getUpcomingDays();
         $completedDays = $this->config->getCompletedDays();
@@ -712,6 +734,7 @@ class MyWorkService {
             instanceScopedProviderIds: $instanceScopedProviderIds,
             metadataFilters:  $metadataFilters,
             personalProviderIds: $personalProviderIds,
+            remoteTeamNames:  $remoteTeams,
         );
     }
 
@@ -924,6 +947,7 @@ class MyWorkService {
                 && !in_array($item->teamId, $query->teamIds, true)
                 && !$query->bypassesTeamScope($item->providerId)
                 && !$query->isPersonalItem($item->providerId, $item->teamId)
+                && !$query->isRemoteReadItem($item->providerId, $item->teamId)
             ) {
                 return false;
             }
@@ -1516,7 +1540,7 @@ class MyWorkService {
             $query->teamIds, $query->limit, $query->offset,
             $query->upcomingDays, $query->completedDays,
             $query->actionRequiredDays, $groupBy, $query->sortBy,
-            $query->metadataFilters,
+            $query->metadataFilters, array_keys($query->remoteTeamNames),
         ];
         return $userId . ':' . $this->userNonce($userId) . ':' . md5(json_encode($shape));
     }

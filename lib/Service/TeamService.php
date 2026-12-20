@@ -110,10 +110,6 @@ class TeamService {
         // LicenseService) for exactly this reason - the predicate is needed
         // both here and in SubTeamService, which depends on this class.
         private SubTeamModuleService $subTeamModule,
-        // v4.12.5 - which name columns this Circles schema actually has, for
-        // renameTeam(). A DI leaf (container + logger) with a per-request
-        // cache, which is why probing it per rename costs nothing.
-        private DbIntrospectionService $dbIntrospection,
         // v4.13.16 - whether Circles' own frontend is switched on, which
         // decides whether its per-team avatar OCS route answers. A DI leaf
         // (IConfig + session + group manager + app manager + AuditService);
@@ -125,9 +121,13 @@ class TeamService {
         // app's authorisation boundary and a remote team must not widen it.
         private FederatedTeamService $federatedTeams,
         // v4.20.0 - whether each team offers "Email all members", so the
-        // sidebar hides the action rather than letting it fail. A DI leaf
-        // (IConfig only).
+        // sidebar hides the action rather than letting it fail. Since
+        // v4.22.34 the team's policy profile decides. A DI leaf (mappers +
+        // IConfig).
         private TeamMailSettingService $memberMail,
+        // v4.22.8 - Circles calls as the team's owner (rename, description,
+        // config). A DI leaf (container + user session + logger).
+        private CirclesActingSession $circlesActing,
     ) {
     }
 
@@ -247,6 +247,7 @@ class TeamService {
                    $qb->expr()->andX(
                        $qb->expr()->eq('m.circle_id',  'c.unique_id'),
                        $qb->expr()->eq('m.user_id',    $qb->createNamedParameter($uid)),
+                       \OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'm.instance'),
                        $qb->expr()->eq('m.user_type',  $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)),
                        $qb->expr()->eq('m.status',     $qb->createNamedParameter('Member'))
                    )
@@ -421,6 +422,10 @@ class TeamService {
             // already asked, and the licence memoises per request.
             $subTeamsReason = $subTeamsAvailable ? null : $this->subTeamModule->unavailableReason();
 
+            // v4.22.34 - "Email all members" follows the team's policy profile.
+            // Two queries for the whole list, not two per row.
+            $memberMail = $this->memberMail->enabledByTeam($ids);
+
             // ── Assemble result ───────────────────────────────────────────────
             $teams = [];
             foreach ($rows as $row) {
@@ -467,7 +472,7 @@ class TeamService {
                     // v4.20.0 - whether the team offers "Email all members".
                     // Off hides the sidebar action for everyone in the team
                     // (CLAUDE.md § Permissions); the endpoint refuses as well.
-                    'member_mail_enabled' => $this->memberMail->isEnabled($id),
+                    'member_mail_enabled' => $memberMail[$id] ?? true,
                     // ── v4.12.2, sub-teams (DESIGN §2.175) ────────────────
                     // This list stays flat. Callers other than the sidebar are
                     // authorisation boundaries — MyWorkService::resolveTeams(),
@@ -650,6 +655,24 @@ class TeamService {
         }
 
         return array_merge(self::nestSubTeams($teams, $listed), $remote);
+    }
+
+    /**
+     * v4.22.22 - teams another server owns that the session user is in,
+     * teamId => name, for My Work's remote-read providers (WorkQuery). Not an
+     * authorisation boundary for anything else; see getSidebarTeams().
+     *
+     * @return array<string,string>
+     */
+    public function getRemoteTeamNames(): array {
+        $out = [];
+        foreach ($this->remoteTeamRows() as $row) {
+            $id = (string)($row['id'] ?? '');
+            if ($id !== '') {
+                $out[$id] = (string)($row['name'] ?? $id);
+            }
+        }
+        return $out;
     }
 
     /**
@@ -1077,6 +1100,7 @@ class TeamService {
             ->from('circles_member')
             ->where($qb->expr()->eq('circle_id', $qb->createNamedParameter($teamId)))
             ->andWhere($qb->expr()->eq('user_id', $qb->createNamedParameter($uid)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'instance'))
             ->andWhere($qb->expr()->eq('user_type', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->setMaxResults(1)
             ->executeQuery();
@@ -1219,6 +1243,19 @@ class TeamService {
         }
         if (mb_strlen($trimmed) > 120) {
             throw new \InvalidArgumentException('Team name is too long (max 120 characters).');
+        }
+        // v4.22.8 — Circles' own length rule, checked here so the person gets
+        // a sentence instead of an unexpected error from Circles. Circles
+        // collapses runs of whitespace and then counts bytes, not characters:
+        // fewer than 3 or more than 127 is refused at creation
+        // (`CircleService::create()`) and, since names go through Circles, at a rename
+        // too (`CircleEdit::verify()`, read on Circles 35.0.0).
+        $circlesLength = strlen(trim((string)preg_replace('/\s+/', ' ', $trimmed)));
+        if ($circlesLength < 3) {
+            throw new \InvalidArgumentException('Team name is too short (at least 3 characters).');
+        }
+        if ($circlesLength > 127) {
+            throw new \InvalidArgumentException('Team name is too long for Nextcloud Teams. Use fewer or simpler characters.');
         }
         if (preg_match(self::NAME_FORBIDDEN_PATTERN, $trimmed) === 1) {
             throw new \InvalidArgumentException('Team name may not contain slashes, control characters, or invisible formatting characters.');
@@ -1719,6 +1756,7 @@ class TeamService {
         $res = $qb->select('user_id')
             ->from('circles_member')
             ->where($qb->expr()->eq('circle_id', $qb->createNamedParameter($teamId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'instance'))
             ->andWhere($qb->expr()->eq('user_type', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->andWhere($qb->expr()->eq('level', $qb->createNamedParameter(9, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->andWhere($qb->expr()->eq('status', $qb->createNamedParameter('Member')))
@@ -1777,6 +1815,12 @@ class TeamService {
             }
         } catch (\Throwable $e) { /* non-fatal — name is just metadata */ }
 
+        // v4.22.42 (DESIGN §2.333) — an adopted team whose circle another app
+        // claims is removed from TeamHub, never destroyed: what TeamHub made
+        // goes, what the team had before stays, the collective is left alone,
+        // and the circle stays with the app that claimed it.
+        $claim = $this->effectiveClaim($teamId);
+
         // ── Step 2: Delete every connected NC app resource for this team ────
         //
         // v4.0.3 — Prior versions built the cleanup list from teamhub_team_apps
@@ -1798,6 +1842,15 @@ class TeamService {
         // (e.g. calendar principal URI), and the audit log wants to know the
         // resource was still connected at the moment of deletion.
         $delegatedApps = [];
+        if ($claim !== null) {
+            try {
+                $this->resourceService->releaseForClaimedTeam($teamId);
+            } catch (\Throwable $e) {
+                $this->logger->warning('[TeamHub][TeamService] removeFromTeamHub: resources could not be released', [
+                    'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
+                ]);
+            }
+        } else {
         try {
             $qb = $db->getQueryBuilder();
             // v4.20.37 — pending and ignored rows too: the team's access to a
@@ -1844,6 +1897,7 @@ class TeamService {
                 'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
             ]);
         }
+        } // end of the destroy branch (v4.22.42: a claimed team released its resources above)
 
         // v4.20.48 — folders another app manages: our rows go, the folders and
         // their shares stay with that app.
@@ -1897,7 +1951,14 @@ class TeamService {
         // Step 3 handles the circle itself; passing true here would race
         // with circleService->destroy on the same row.
         // Best-effort — see CollectivesService::deleteForTeamCascade.
-        $this->collectivesService->deleteForTeamCascade($teamId, $user->getUID());
+        //
+        // v4.22.42 — not for a claimed team: its collective is not TeamHub's.
+        // The pointer goes, the collective and its claim on the circle stay.
+        if ($claim === null) {
+            $this->collectivesService->deleteForTeamCascade($teamId, $user->getUID());
+        } else {
+            $this->collectivesService->forgetTeamCollective($teamId);
+        }
 
         // ── Step 3: Destroy the circle ────────────────────────────────────────
         $circleService        = $this->container->get(\OCA\Circles\Service\CircleService::class);
@@ -1909,13 +1970,18 @@ class TeamService {
         // here. Collectives' claim on the same bit went with the collective
         // in step 2b. Immediately before the destroy, so the window in which
         // the Teams page could delete the team is this one call.
-        $this->teamRegistry->unlock($teamId);
+        //
+        // v4.22.42 — a claimed team's circle is not destroyed and its
+        // CFG_APP is not cleared: the bit is the other app's claim.
+        if ($claim === null) {
+            $this->teamRegistry->unlock($teamId);
 
-        // $destroyAs, not $actor: a cascading parent admin may hold no row on
-        // this circle at all, and Circles authorises the destroy against the
-        // initiator's rights on it. See destroyActorFor().
-        $federatedUserService->setLocalCurrentUser($destroyAs);
-        $circleService->destroy($teamId);
+            // $destroyAs, not $actor: a cascading parent admin may hold no row on
+            // this circle at all, and Circles authorises the destroy against the
+            // initiator's rights on it. See destroyActorFor().
+            $federatedUserService->setLocalCurrentUser($destroyAs);
+            $circleService->destroy($teamId);
+        }
 
         // ── Step 4: Remove TeamHub metadata rows ──────────────────────────────
         // v4.10.6 — the registry row first: the circle is gone, so a reader
@@ -2006,15 +2072,50 @@ class TeamService {
         // ── Step 5: Audit log ─────────────────────────────────────────────────
         // Logged AFTER successful destroy so a failed delete doesn't produce a
         // misleading "team.deleted" row.
+        $meta = $teamName !== null ? ['name' => $teamName] : [];
+        if ($claim !== null) {
+            // v4.22.42 — the circle still exists; the record says so.
+            $meta['removedFromTeamHub'] = true;
+            $meta['claimedBy']          = $claim;
+        }
         $this->auditService->log(
             $teamId,
             'team.deleted',
             $user->getUID(),
             'team',
             $teamId,
-            $teamName !== null ? ['name' => $teamName] : null,
+            $meta !== [] ? $meta : null,
         );
 
+    }
+
+    /**
+     * The app that claims an adopted team's circle, as far as a delete is
+     * concerned (v4.22.42, DESIGN §2.333): `collectives`, `app`, or null for
+     * a team TeamHub destroys like any other.
+     *
+     * The registry recorded the claim at acceptance. One case is re-checked:
+     * a `collectives` claim whose collective has since been purged. Collectives
+     * clears `CFG_APP` on purge and TeamHub's hourly relock put it back, so
+     * nobody else claims the circle any more and it is deleted normally. An
+     * `app` claim cannot be re-checked (the bit is shared), so it stays one.
+     * When Collectives cannot be asked, the claim stands: a removal that
+     * should have been a delete leaves a circle behind, the other way round
+     * would destroy another app's team.
+     */
+    public function effectiveClaim(string $teamId): ?string {
+        $claim = $this->teamRegistry->claimedBy($teamId);
+        if ($claim !== \OCA\TeamHub\Db\TeamRegistryMapper::CLAIM_COLLECTIVES) {
+            return $claim;
+        }
+        try {
+            return $this->collectivesService->collectiveIdForCircle($teamId) !== null ? $claim : null;
+        } catch (\Throwable $e) {
+            $this->logger->warning('[TeamHub][TeamService] effectiveClaim: Collectives could not be asked; the claim stands', [
+                'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
+            ]);
+            return $claim;
+        }
     }
 
     // =========================================================================
@@ -2037,12 +2138,14 @@ class TeamService {
      * field. **Do not add a route for an ordinary team without solving the
      * resources first.**
      *
-     * Writes the three name columns together. `name` is what the sidebar and
-     * Browse teams read, `display_name` what `SubTeamService::teamName()`
-     * prefers, and `sanitized_name` what Maintenance compares `display_name`
-     * against when it hunts for circles Circles has misnamed — leaving any one
-     * of them behind would report every renamed team as needing repair.
-     * `sanitized_name` is absent on older Circles schemas, hence the probe.
+     * Through Circles' own edit (`CircleService::updateName()`, 4.22.8; until
+     * then TeamHub wrote the name columns itself). Circles sets `name`, and
+     * from it `display_name` and `sanitized_name` (`confirmName()`), the same
+     * way it names a team at creation: a display name another circle already
+     * has gets a ` (2)` suffix, as it does for a new team. Circles also
+     * refuses a name shorter than 3 or longer than 127 bytes, the rule a new
+     * team already meets. It runs as the team's owner, after TeamHub's own
+     * check ({@see CirclesActingSession}).
      *
      * The caller is responsible for the uniqueness rule that applies to this
      * team: {@see assertTeamNameAvailable()} instance-wide, or
@@ -2096,24 +2199,14 @@ class TeamService {
             return;
         }
 
-        $columns = $this->dbIntrospection->getTableColumns('circles_circle');
-
-        $qb = $db->getQueryBuilder();
-        $qb->update('circles_circle')
-            ->set('name', $qb->createNamedParameter($trimmed))
-            ->where($qb->expr()->eq('unique_id', $qb->createNamedParameter($teamId)));
-        if (in_array('display_name', $columns, true)) {
-            $qb->set('display_name', $qb->createNamedParameter($trimmed));
-        }
-        if (in_array('sanitized_name', $columns, true)) {
-            $qb->set('sanitized_name', $qb->createNamedParameter($trimmed));
-        }
-        $qb->executeStatement();
+        $this->circlesActing->asOwner(
+            $teamId,
+            fn () => $this->circlesActing->circleService()->updateName($teamId, $trimmed),
+        );
 
         // Same cache bust updateTeamConfig() does, and for the same reason:
-        // Circles memoises circle objects in APCu, and a reader in the next
-        // request would otherwise be told the old name. Deliberately not
-        // `getCircle()` — that re-applies config bits (see updateTeamConfig).
+        // Circles caches circle listings, and a reader in the next request
+        // would otherwise be told the old name.
         if (function_exists('apcu_delete') && class_exists('APCUIterator')) {
             try {
                 foreach (new \APCUIterator('/^(circles|NC__circles)/') as $item) {
@@ -2133,9 +2226,10 @@ class TeamService {
     }
 
     /**
-     * Update the description of a team.
-     * Verifies the caller has access via getCircle(), then writes directly to DB
-     * since some Circles versions do not expose updateCircle().
+     * Update the description of a team, through Circles' own edit
+     * (`CircleService::updateDescription()`, 4.22.8), as the team's owner
+     * after TeamHub's own check: a moderator may edit it, where Circles alone
+     * would ask for an admin ({@see CirclesActingSession}).
      */
     public function updateTeamDescription(string $teamId, string $description): void {
         $this->updateTeamDescriptionAs($teamId, $description, false);
@@ -2202,23 +2296,10 @@ class TeamService {
         } catch (\Throwable $e) { /* non-fatal */ }
 
         try {
-            $db = $this->container->get(\OCP\IDBConnection::class);
-
-            // Try updating the 'description' column (NC32 Circles schema).
-            $qb = $db->getQueryBuilder();
-            $affected = $qb->update('circles_circle')
-                ->set('description', $qb->createNamedParameter($description))
-                ->where($qb->expr()->eq('unique_id', $qb->createNamedParameter($teamId)))
-                ->executeStatement();
-
-            // Fall back to 'long_desc' for older Circles schema variants.
-            if ($affected === 0) {
-                $qb2 = $db->getQueryBuilder();
-                $qb2->update('circles_circle')
-                    ->set('long_desc', $qb2->createNamedParameter($description))
-                    ->where($qb2->expr()->eq('unique_id', $qb2->createNamedParameter($teamId)))
-                    ->executeStatement();
-            }
+            $this->circlesActing->asOwner(
+                $teamId,
+                fn () => $this->circlesActing->circleService()->updateDescription($teamId, $description),
+            );
         } catch (\Exception $e) {
             $this->logger->error('[TeamHub][TeamService] Error updating team description', [
                 'teamId'    => $teamId,
@@ -2248,8 +2329,16 @@ class TeamService {
     /**
      * Update user-facing config flags on a circle.
      *
-     * Writes via raw SQL (preserving unmanaged bits), then forces Circles to reload
-     * the circle from DB to flush its in-process object cache.
+     * Through Circles' own config change (`CircleService::updateConfig()`,
+     * 4.22.8; until then a raw UPDATE), as the team's owner, preserving the
+     * unmanaged bits. Circles applies its own rules on the way
+     * (`CircleConfig::verify()`): CFG_LOCAL and TeamHub's CFG_APP lock keep
+     * their value, and an administrator's forced or blocked circle types
+     * (Circles' admin settings) keep theirs. Its two pairings are settled
+     * before the call, so Circles has nothing to add: the request bit goes
+     * when "anyone can join" is off, and CFG_ROOT comes with federation (see
+     * the comment at the call). What Circles stored is read back and is what
+     * the audit records.
      *
      * Bits managed by TeamHub (`CirclesConfig::MANAGED_BITS`):
      *   8=CFG_VISIBLE, 16=CFG_OPEN, 32=CFG_INVITE, 64=CFG_REQUEST,
@@ -2263,10 +2352,11 @@ class TeamService {
      * `Version000339001`). The code was already correct — it reads
      * `CirclesConfig::MANAGED_BITS` — but the comment described the bug.
      *
-     * Note on the raw-SQL write below: it is why a Circle carrying a
-     * core-filter bit (CFG_SINGLE 1 / CFG_PERSONAL 2 / CFG_SYSTEM 4) still
-     * accepts TeamHub's own config changes while rejecting Collectives'. See
-     * `CirclesConfig::SYSTEM_BITS_FORBIDDEN_ON_USER_TEAMS`.
+     * A circle carrying a bit Circles refuses on a user team (1, 2, 4, 512,
+     * 1024, 2048: `CirclesConfig::SYSTEM_BITS_FORBIDDEN_ON_USER_TEAMS`) cannot
+     * be changed this way. Until 4.22.8 the raw UPDATE wrote past that; now
+     * the change fails and says the team needs the Maintenance repair, which
+     * clears those bits.
      */
     /**
      * Write the team's profile into its Circles config (v4.8.4, Track F2b).
@@ -2383,16 +2473,52 @@ class TeamService {
             $newConfig &= ~(CirclesConfig::CFG_VISIBLE | CirclesConfig::CFG_OPEN);
         }
 
-        $updQb = $db->getQueryBuilder();
-        $updQb->update('circles_circle')
-            ->set('config', $updQb->createNamedParameter($newConfig, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-            ->where($updQb->expr()->eq('unique_id', $updQb->createNamedParameter($teamId)))
-            ->executeStatement();
+        // v4.22.8 — Circles' two pairings, settled here so Circles has nothing
+        // to add. `CircleConfig::verify()` turns CFG_OPEN on when CFG_REQUEST
+        // is asked without it, and turns CFG_ROOT on when CFG_FEDERATED is.
+        // Left to Circles, the first opens a team that this method, a profile
+        // or the sub-team rule above keeps closed: walked on claudius, a
+        // sub-team asked for requests became joinable. CFG_REQUEST without
+        // CFG_OPEN means closed anyway (`CirclesConfig::joinPolicy()`), so
+        // dropping it changes nobody's way in. Federation without CFG_ROOT
+        // would be dropped by Circles on the next save that leaves CFG_ROOT
+        // off, so CFG_ROOT follows federation, as Circles requires and as
+        // Contacts already shows it.
+        if (($newConfig & CirclesConfig::CFG_OPEN) === 0) {
+            $newConfig &= ~CirclesConfig::CFG_REQUEST;
+        }
+        if (($newConfig & CirclesConfig::CFG_FEDERATED) !== 0) {
+            $newConfig |= CirclesConfig::CFG_ROOT;
+        }
 
-        // Bust APCu cache to flush Circles' in-process object cache.
-        // We deliberately do NOT call $manager->getCircle() here — doing so
-        // triggers Circles' internal sync logic which may re-apply config bits
-        // (including CFG_SINGLE=1024) that we just cleared, corrupting the value.
+        if ($newConfig === $currentConfig) {
+            return;
+        }
+        if (($currentConfig & CirclesConfig::SYSTEM_BITS_FORBIDDEN_ON_USER_TEAMS) !== 0) {
+            throw new \RuntimeException('This team carries system flags that Nextcloud Teams refuses to change. An administrator can clear them with the repair on the TeamHub Maintenance tab.');
+        }
+
+        $this->circlesActing->asOwner(
+            $teamId,
+            fn () => $this->circlesActing->circleService()->updateConfig($teamId, $newConfig),
+        );
+
+        // What Circles stored, after its own rules (see the docblock).
+        $readQb = $db->getQueryBuilder();
+        $stored = $readQb->select('config')
+            ->from('circles_circle')
+            ->where($readQb->expr()->eq('unique_id', $readQb->createNamedParameter($teamId)))
+            ->setMaxResults(1)
+            ->executeQuery();
+        $storedConfig = $stored->fetchOne();
+        $stored->closeCursor();
+        if ($storedConfig !== false) {
+            $newConfig = (int)$storedConfig;
+        }
+
+        // Bust APCu cache to flush Circles' circle-list cache
+        // (`CircleService::getCircles()` caches listings for five minutes and
+        // Circles' own config change does not clear it).
         if (function_exists('apcu_delete') && class_exists('APCUIterator')) {
             try {
                 foreach (new \APCUIterator('/^(circles|NC__circles)/') as $item) {
@@ -2497,6 +2623,7 @@ class TeamService {
                    $qb->expr()->andX(
                        $qb->expr()->eq('m.circle_id',  'c.unique_id'),
                        $qb->expr()->eq('m.user_id',    $qb->createNamedParameter($uid)),
+                       \OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'm.instance'),
                        $qb->expr()->eq('m.user_type',  $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)),
                        $qb->expr()->eq('m.status',     $qb->createNamedParameter('Member'))
                    )
@@ -2815,6 +2942,11 @@ class TeamService {
                 TeamAdoptionService::SETTING_PROFILE,
                 TeamAdoptionDecisionService::DEFAULT_PROFILE,
             )),
+            // v4.22.42 — the rule per source (DESIGN §2.333), which is what
+            // the panel renders now. The three keys above stay as the
+            // fallback the rule reads for people and SCIM until a rule is
+            // saved for them. A DI leaf, so it cannot fail the panel either.
+            'teamAdoptionRules'      => $this->container->get(TeamAdoptionRules::class)->all(),
             // Presence module — default ON (v3.75.4). NC admin can toggle off.
             // Defaults to enabled to give the module visibility on fresh
             // installs; existing installs that have ever explicitly set this
@@ -2854,6 +2986,11 @@ class TeamService {
                 \OCA\TeamHub\Service\ServiceTeam\ServiceTeamService::CONFIG_EMAIL,
                 '0',
             ) === '1',
+            // v4.22.68 — who gets the morning briefing (DESIGN §2.342). Key,
+            // values and default live in MorningBriefingService.
+            'morningBriefingMode' => MorningBriefingService::modeFrom(
+                (string)$config->getAppValue(Application::APP_ID, MorningBriefingService::CONFIG_MODE, ''),
+            ),
             // Sub-teams module — licensed, and **default ON** (v4.12.3,
             // Justin 2026-10-12). The other two licensed modules default off
             // because each needs something else first: OpenProject needs an
@@ -3104,6 +3241,28 @@ class TeamService {
                 mb_substr(trim((string)$settings['teamAdoptionProfile']), 0, 64),
             );
         }
+        // v4.22.42 — the rule per source, sent as one JSON object
+        // (`{people: {mode, template, profile}, scim: …}`). TeamAdoptionRules
+        // validates every value and stores the cut-off when a source is
+        // switched on from `ignore` (DESIGN §2.333). A source switched to
+        // `ignore` has its waiting teams withdrawn now; the five-minute sweep
+        // is the backstop if this call fails.
+        if (isset($settings['teamAdoptionRules'])) {
+            $raw   = $settings['teamAdoptionRules'];
+            $rules = is_array($raw) ? $raw : json_decode((string)$raw, true);
+            if (is_array($rules)) {
+                $switchedOff = $this->container->get(TeamAdoptionRules::class)->save($rules, time());
+                if ($switchedOff !== []) {
+                    try {
+                        $this->container->get(TeamAdoptionService::class)->withdrawSources($switchedOff);
+                    } catch (\Throwable $e) {
+                        $this->logger->warning('[TeamHub][TeamService] waiting teams of a source switched off could not be withdrawn now; the sweep will', [
+                            'sources' => $switchedOff, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
+                        ]);
+                    }
+                }
+            }
+        }
 
         if (isset($settings['idpTeamsMode'])) {
             $mode = (string)$settings['idpTeamsMode'];
@@ -3273,6 +3432,16 @@ class TeamService {
                 $settings['serviceTeamsEmailEnabled'] ? '1' : '0'
             );
         }
+        // v4.22.68 — who gets the morning briefing. Refused and not clamped:
+        // the default sends notifications, so a value nobody meant must not
+        // turn them on.
+        if (isset($settings['morningBriefingMode'])) {
+            $mode = (string)$settings['morningBriefingMode'];
+            if (!in_array($mode, MorningBriefingService::MODES, true)) {
+                throw new \InvalidArgumentException('Unknown morning briefing mode');
+            }
+            $config->setAppValue(Application::APP_ID, MorningBriefingService::CONFIG_MODE, $mode);
+        }
         // v4.12.3 — the sub-teams module's switch. `array_key_exists` and not
         // `isset`, unlike the three above: this one defaults to **on**, so the
         // value an administrator sends to switch it off is `false`, and
@@ -3310,7 +3479,7 @@ class TeamService {
             // without retyping the secret.
             $raw = (string)$settings['roomvoxApiToken'];
             if ($raw === '__CLEAR__') {
-                $config->deleteAppValue(Application::APP_ID, 'roomvox_api_token');
+                $this->container->get(RoomVoxClient::class)->setToken('');
             } elseif ($raw !== '') {
                 // Light validation: RoomVox tokens are documented as
                 // 'rvx_' + 40 alnum characters. Reject anything that
@@ -3319,7 +3488,7 @@ class TeamService {
                 if (!preg_match('/^rvx_[A-Za-z0-9]{20,}$/', $raw)) {
                     throw new \Exception('RoomVox token format looks wrong (expected rvx_… )');
                 }
-                $config->setAppValue(Application::APP_ID, 'roomvox_api_token', $raw);
+                $this->container->get(RoomVoxClient::class)->setToken($raw);
             }
         }
     }

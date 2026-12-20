@@ -3,6 +3,9 @@ declare(strict_types=1);
 
 namespace OCA\TeamHub\Constants;
 
+use OCP\DB\QueryBuilder\ICompositeExpression;
+use OCP\DB\QueryBuilder\IQueryBuilder;
+
 /**
  * Canonical Nextcloud Circles member type values.
  *
@@ -158,5 +161,27 @@ final class CirclesMemberType {
     public static function isFederatedUser(int $userType, string $instance, array $localAliases = []): bool {
         return $userType === self::TYPE_USER
             && !self::isLocalInstance($instance, $localAliases);
+    }
+
+    /**
+     * The SQL condition "this member row belongs to an account on this server"
+     * (v4.22.16, DESIGN §2.325).
+     *
+     * A member from another server is `TYPE_USER` with that server in
+     * `instance` and **their own uid** in `user_id`. A lookup keyed on a local
+     * uid alone therefore also matches a remote member who happens to carry
+     * the same uid: claudius holds `JDoek@aaenhunze.nl` from dev.aaenh.nl, and
+     * a local account of that name would have passed every membership check
+     * as that person. Every lookup on `circles_member` keyed on a local uid
+     * adds this condition. Circles writes `''` for a local row; NULL is
+     * accepted too, so a row written by an older Circles is not lost.
+     *
+     * @param string $column the instance column, with its alias when the query has one
+     */
+    public static function localInstanceExpr(IQueryBuilder $qb, string $column = 'instance'): ICompositeExpression {
+        return $qb->expr()->orX(
+            $qb->expr()->eq($column, $qb->createNamedParameter('')),
+            $qb->expr()->isNull($column),
+        );
     }
 }

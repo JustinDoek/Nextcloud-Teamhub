@@ -498,7 +498,7 @@ class RosterService {
      * Three states, and the difference matters:
      *
      *   - `ok`          — nothing known against it.
-     *   - `unavailable` — they said they cannot work this half-day. **Advice,
+     *   - `unavailable` — they said they cannot work at this time. **Advice,
      *                     not a lock**: somebody who says no to Saturdays may
      *                     still agree to one, and a rota that refuses the
      *                     conversation is a rota people work around.
@@ -541,18 +541,16 @@ class RosterService {
             $onShift[$row->getUserId()] = true;
         }
 
-        // One query for the whole roster, asked per half-day the shift
-        // occupies: a night shift reaches into the next morning, and somebody
-        // unavailable then is unavailable for the shift.
-        $unavailable = [];
-        if ($type !== null) {
-            foreach ($this->occupiedHalves($type, $shift->getShiftDate()) as [$date, $half]) {
-                $dow = (int)(new \DateTimeImmutable($date . ' 12:00:00'))->format('N') - 1;
-                foreach ($this->availability->unavailableOn($uids, $dow, $half) as $uid => $_) {
-                    $unavailable[$uid] = true;
-                }
-            }
-        }
+        // By the minute for whoever saved My week (v4.22.59), by the half-day
+        // for whoever did not. A night shift reaches into the next morning, and
+        // somebody unavailable then is unavailable for the shift.
+        $unavailable = $type === null || $type->startMinutes() === null ? [] : $this->availability->unavailableFor(
+            $uids,
+            $shift->getShiftDate(),
+            $type->startMinutes(),
+            $type->lengthMinutes(),
+            $this->occupiedHalves($type, $shift->getShiftDate()),
+        );
 
         $out = [];
         foreach ($members as $member) {

@@ -843,6 +843,7 @@ class ServiceTeamService {
         $qb->select('user_id')
             ->from('circles_member')
             ->where($qb->expr()->eq('circle_id', $qb->createNamedParameter($teamId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'instance'))
             ->andWhere($qb->expr()->eq('user_type', $qb->createNamedParameter(1, IQueryBuilder::PARAM_INT)))
             ->andWhere($qb->expr()->eq('status', $qb->createNamedParameter('Member')))
             ->andWhere($qb->expr()->gte('level', $qb->createNamedParameter(1, IQueryBuilder::PARAM_INT)));

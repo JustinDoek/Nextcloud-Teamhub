@@ -161,7 +161,7 @@
         </div>
         <NcNoteCard v-else-if="error" type="error">
             {{ error }}
-            <template #action>
+            <template #actions>
                 <NcButton variant="secondary" @click="load">{{ t('teamhub', 'Try again') }}</NcButton>
             </template>
         </NcNoteCard>
@@ -627,6 +627,7 @@
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 import { showSuccess } from '@nextcloud/dialogs'
+import { confirmAction } from '../lib/confirmAction.js'
 import { translate as t, translatePlural as n, getCanonicalLocale } from '@nextcloud/l10n'
 import { todayIso, toIsoDate, shiftIsoDate, formatIsoDate } from '../lib/localDate.js'
 import {
@@ -1187,8 +1188,12 @@ export default {
         },
 
         async confirmDelete(shift) {
-            // eslint-disable-next-line no-alert
-            if (!window.confirm(t('teamhub', 'Remove this shift and everyone on it?'))) {
+            // v4.22.27: Nextcloud's dialog, not window.confirm() (src/lib/confirmAction.js).
+            if (!await confirmAction({
+                name: t('teamhub', 'Remove shift'),
+                text: t('teamhub', 'Remove this shift and everyone on it?'),
+                labelConfirm: t('teamhub', 'Remove shift'),
+            })) {
                 return
             }
             await this.send(
@@ -1240,8 +1245,14 @@ export default {
         },
 
         async unpublish() {
-            // eslint-disable-next-line no-alert
-            if (!window.confirm(t('teamhub', 'Take this week back to concept? The team stops seeing it until you publish again.'))) {
+            // v4.22.27: Nextcloud's dialog, not window.confirm(). Reversible
+            // (publish again), so the button is primary.
+            if (!await confirmAction({
+                name: t('teamhub', 'Back to concept'),
+                text: t('teamhub', 'Take this week back to concept? The team stops seeing it until you publish again.'),
+                labelConfirm: t('teamhub', 'Back to concept'),
+                destructive: false,
+            })) {
                 return
             }
             await this.send(
@@ -1500,6 +1511,7 @@ export default {
 
 .roster-plan__field :deep(.v-select.select) {
     inline-size: 100%;
+    min-inline-size: 0;
 }
 
 .roster-plan__field label {

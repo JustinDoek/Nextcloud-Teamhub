@@ -4,58 +4,35 @@ declare(strict_types=1);
 namespace OCA\TeamHub\Service\OpenProject\Transport;
 
 /**
- * One way of getting an API v3 request to OpenProject and a decoded body
- * back (v4.13.4).
+ * How an API v3 request reaches OpenProject and a decoded body comes back
+ * (v4.13.4).
  *
- * ## Why this exists
+ * ## History
  *
- * Until 4.13.3 there was exactly one way: the official
- * `integration_openproject` app's `OpenProjectAPIService::request()`.
- * DESIGN §2.120 chose that deliberately — "a dependency on one checked
- * method of another app is cheaper than a second implementation of its
- * hardest part" — and it was the right call for Phase 1. Two things have
- * since made it a liability rather than a saving:
- *
- *  1. **Release coupling.** The official app's latest stable (3.2.0,
- *     2026-09-10) declares `max-version 34`. Nextcloud 35 shipped on
- *     2026-09-15. Until their 3.3.0 is released, every OpenProject surface
- *     in TeamHub is simply absent on 35 — not degraded, absent — and the
- *     date is not ours to set.
- *  2. **PATCH is refused upstream.** `rawRequest()` whitelists GET, POST,
- *     PUT and DELETE and answers anything else with `Bad HTTP method`.
- *     OpenProject updates a work package with PATCH and only PATCH (the
- *     resource's own `update` link says `"method": "patch"`). So write-back
- *     is not a feature we postponed; it is one the dependency forbids.
- *     DESIGN §2.124 and §2.126 both record the postponement and both name
- *     this as the reason.
- *
- * So the dependency becomes **one of two** transports rather than the only
- * one. Everything above this interface — the 15 services, the normalizer,
- * the cache, the messages, the My Work provider, the controllers — is
- * unchanged and cannot tell which one it is talking through.
+ * Until 4.13.3 the only way was the official `integration_openproject`
+ * app's `OpenProjectAPIService::request()` (DESIGN §2.120). 4.13.4 added
+ * TeamHub's own transport beside it, because that app lagged a Nextcloud
+ * major behind and refuses PATCH, so work packages could not be updated
+ * through it (§2.188). 4.22.39 removed the official app's route: the two
+ * offered different features to members of the same team (§2.331).
+ * {@see DirectTransport} is the one implementation; the interface stays as
+ * the seam the tests drive.
  *
  * ## The contract
  *
- * `request()` deliberately returns the official app's shape rather than
- * throwing: the decoded body on success, or
+ * `request()` returns rather than throws: the decoded body on success, or
  * `['error' => string, 'statusCode' => ?int, 'message' => ?string]` on
  * failure. `OpenProjectClient::classifyError()` then turns that into an
- * `OpenProjectException` code, in one place, for both transports. A
- * transport that classified its own failures would be a second set of error
- * codes to keep in step with `OpenProjectMessages`, and the two would drift.
+ * `OpenProjectException` code, in one place, beside `OpenProjectMessages`.
  *
  * **A transport never throws for an HTTP-level failure.** It may throw only
- * for a programming error. Anything OpenProject (or the network, or the
- * official app) did wrong comes back as the error array.
+ * for a programming error. Anything OpenProject or the network did wrong
+ * comes back as the error array.
  *
- * Three optional keys travel on that array, read by `OpenProjectClient` and
+ * One optional key travels on that array, read by `OpenProjectClient` and
  * by nothing else:
  *
- *  - `threw` — the request raised rather than answered (a timeout, a fault
- *    inside the official app). Becomes `temporary_failure`.
- *  - `unsupported` — something answered, but not in a shape that can be a
- *    body. Becomes `unsupported_response`.
- *  - `cause` — the `\Throwable` behind either, attached to the
+ *  - `cause` — the `\Throwable` behind a transport failure, attached to the
  *    `OpenProjectException` as its `previous` so the Nextcloud log keeps
  *    the real stack. It is never read for its message and never shown to
  *    anyone.
@@ -69,8 +46,6 @@ namespace OCA\TeamHub\Service\OpenProject\Transport;
  */
 interface IOpenProjectTransport {
 
-    /** Through the official `integration_openproject` app. */
-    public const ID_INTEGRATION_APP = 'integration_app';
     /** TeamHub's own HTTP client and its own credentials. */
     public const ID_DIRECT = 'direct';
 
@@ -85,8 +60,8 @@ interface IOpenProjectTransport {
      * `OpenProjectException` code — or null when it can.
      *
      * Deliberately *not* including TeamHub's module gate: that is the
-     * client's question, asked once, above both transports. This answers
-     * only "is this particular way of reaching OpenProject set up".
+     * client's question, asked once, above the transport. This answers only
+     * "is the connection to OpenProject set up".
      *
      * Must be cheap: appconfig and class checks, never an HTTP request. It
      * is called on page loads.
@@ -98,8 +73,7 @@ interface IOpenProjectTransport {
      * trailing slash, or '' when none is configured.
      *
      * **This is the only host that will ever be contacted or linked to.**
-     * Where it comes from differs per transport; that it is an
-     * administrator's and never a user's input does not.
+     * It is an administrator's input, never a user's.
      */
     public function getHost(): string;
 
@@ -116,11 +90,8 @@ interface IOpenProjectTransport {
     /**
      * Can this transport send that HTTP method at all.
      *
-     * The honest answer is `false` for PATCH on the official app, and the
-     * whole reason this interface has the question: a caller that wants to
-     * update a work package has to be able to find out *before* building a
-     * request, so the UI can hide the action rather than offer one that
-     * fails. See `OpenProjectClient::patch()`.
+     * Asked before a request is built, so the UI can hide an action the
+     * transport cannot perform rather than offer one that fails.
      */
     public function supportsMethod(string $method): bool;
 
@@ -131,8 +102,7 @@ interface IOpenProjectTransport {
      * `$endpoint` is the path under `/api/v3/` — `projects/12`,
      * `work_packages`. For GET, `$params` is the query. For everything else
      * only `$params['body']` is read, and it is an already-encoded JSON
-     * string — the same convention the official app uses, kept so that
-     * `OpenProjectClient` encodes once for both transports.
+     * string, so `OpenProjectClient` encodes a body in one place.
      *
      * @param array<string, mixed> $params
      * @return array<string, mixed>

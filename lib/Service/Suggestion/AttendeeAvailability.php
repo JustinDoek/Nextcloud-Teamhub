@@ -7,15 +7,17 @@ namespace OCA\TeamHub\Service\Suggestion;
 use OCA\TeamHub\Db\PresenceSlot;
 use OCA\TeamHub\Db\PresenceSlotMapper;
 use OCA\TeamHub\Db\PresenceTypeMapper;
+use OCA\TeamHub\Service\PersonalWeekService;
 use OCA\TeamHub\Service\PresenceDefaultService;
 use OCA\TeamHub\Service\TimezoneService;
+use OCA\TeamHub\Service\WeekHours;
 use OCP\IUserManager;
 
 /**
  * Who cannot come to a meeting, and why: the one rule both meeting suggesters
  * use (v4.20.14, DESIGN §2.266).
  *
- * Three reasons, checked in this order:
+ * Four reasons, checked in this order:
  *
  *   - `off`        Presence says the person is not working then. Either their
  *                  weekly template leaves that half-day empty (Team presence
@@ -24,10 +26,13 @@ use OCP\IUserManager;
  *                  never saved a template has a default office week
  *                  (PresenceDefaultService), so a missing row only means "off"
  *                  for a person who did.
+ *   - `hours`      The meeting is (partly) outside the working hours of
+ *                  somebody who saved My week (v4.22.59, DESIGN §2.338).
+ *                  Nextcloud's own check leaves working hours out.
  *   - `unchecked`  Nextcloud gave no answer for their calendar, usually because
  *                  the account has no email address. Never read as free.
- *   - `calendar`   Nextcloud's availability check says busy: an event, their
- *                  working hours or an absence.
+ *   - `calendar`   Nextcloud's availability check says busy: an event or an
+ *                  absence.
  *
  * Before 4.20.14 a missing presence row counted as "available, workplace
  * unknown", and the time slot list did not read presence at all, so a person
@@ -36,6 +41,7 @@ use OCP\IUserManager;
 class AttendeeAvailability {
 
     public const OFF       = 'off';
+    public const HOURS     = 'hours';
     public const UNCHECKED = 'unchecked';
     public const CALENDAR  = 'calendar';
 
@@ -51,6 +57,7 @@ class AttendeeAvailability {
         private PresenceDefaultService $presenceDefaults,
         private TimezoneService        $timezoneService,
         private IUserManager           $userManager,
+        private PersonalWeekService    $weeks,
     ) {
     }
 
@@ -92,21 +99,41 @@ class AttendeeAvailability {
     }
 
     /**
-     * Is each attendee off at this instant, in their own timezone?
+     * Why each attendee is not working during a meeting, in their own
+     * timezone; null when they are.
+     *
+     * Something set for that one day (an absence, a changed workplace, a
+     * shift, a holiday) says more than the usual week, so the hours of My
+     * week count only where the day follows the week.
      *
      * @param list<string> $uids
-     * @return array<string, bool>
+     * @return array<string, string|null>
      */
-    public function offAt(array $uids, int $instantTs): array {
+    public function offDuring(array $uids, int $startTs, int $endTs): array {
         $flags = $this->typeFlags();
+        $weeks = $this->weeks->workWeeks($uids);
+        $midTs = intdiv($startTs + $endTs, 2);
         $out = [];
         foreach ($uids as $uid) {
-            $ctx = $this->context($uid, $instantTs);
-            $local = (new \DateTimeImmutable('@' . $instantTs))->setTimezone($ctx['tz']);
+            $ctx = $this->context($uid, $midTs);
+            $local = (new \DateTimeImmutable('@' . $midTs))->setTimezone($ctx['tz']);
             $key = $local->format('Y-m-d') . '|' . ((int)$local->format('G') < 12 ? 0 : 1);
             $slot = $ctx['slots'][$key] ?? null;
+            if (isset($weeks[$uid]) && ($slot === null || $slot->getSource() === 'template')) {
+                $start = (new \DateTimeImmutable('@' . $startTs))->setTimezone($ctx['tz']);
+                $inside = WeekHours::covers(
+                    $weeks[$uid],
+                    (int)$start->format('N') - 1,
+                    (int)$start->format('G') * 60 + (int)$start->format('i'),
+                    intdiv($endTs - $startTs, 60),
+                );
+                $out[$uid] = $inside ? null : self::HOURS;
+                continue;
+            }
             $typeId = $slot?->getPresenceTypeId();
-            $out[$uid] = self::isOff($slot, $typeId !== null ? ($flags[$typeId] ?? null) : null, $ctx['configured']);
+            $out[$uid] = self::isOff($slot, $typeId !== null ? ($flags[$typeId] ?? null) : null, $ctx['configured'])
+                ? self::OFF
+                : null;
         }
         return $out;
     }
@@ -117,14 +144,14 @@ class AttendeeAvailability {
      *
      * @param list<string>              $uids
      * @param array<string, bool|null>  $native Nextcloud's verdicts
-     * @param array<string, bool>       $off    from offAt() or the scorer
+     * @param array<string, string|bool|null> $off a reason from offDuring(), or true from the scorer
      * @return list<array{userId: string, displayName: string, reason: string}>
      */
     public function unavailable(array $uids, array $native, array $off): array {
         $out = [];
         foreach ($uids as $uid) {
             if ($off[$uid] ?? false) {
-                $reason = self::OFF;
+                $reason = is_string($off[$uid]) ? $off[$uid] : self::OFF;
             } elseif (($native[$uid] ?? null) === null) {
                 $reason = self::UNCHECKED;
             } elseif ($native[$uid] === false) {

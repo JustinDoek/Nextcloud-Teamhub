@@ -18,12 +18,9 @@ import { generateUrl } from '@nextcloud/router'
 /** Error codes the backend answers with (`OpenProjectException` in PHP). */
 export const CODES = Object.freeze({
     // v4.9.16 — TeamHub's own module, checked before anything about the
-    // official app: unlicensed, or switched off in TeamHub administration.
+    // connection: unlicensed, or switched off in TeamHub administration.
     MODULE_UNLICENSED: 'module_unlicensed',
     MODULE_DISABLED: 'module_disabled',
-    INTEGRATION_NOT_INSTALLED: 'integration_not_installed',
-    INTEGRATION_DISABLED: 'integration_disabled',
-    INTEGRATION_INCOMPATIBLE: 'integration_incompatible',
     HOST_NOT_CONFIGURED: 'host_not_configured',
     USER_NOT_CONNECTED: 'user_not_connected',
     AUTH_FAILED: 'auth_failed',
@@ -38,9 +35,9 @@ export const CODES = Object.freeze({
     // v4.9.6 — writes (Phase 2).
     VALIDATION_FAILED: 'validation_failed',
     JOB_FAILED: 'job_failed',
-    // v4.13.4 — the OpenProject connection in force cannot send the HTTP
-    // method this action needs (in practice: PATCH, which the official
-    // integration app refuses). Reads and creates still work.
+    // v4.13.4 — the OpenProject connection cannot send the HTTP method this
+    // action needs. A backstop since the official integration app's route
+    // (which refused PATCH) left in v4.22.39.
     METHOD_UNSUPPORTED: 'method_unsupported',
     // v4.13.5 — TeamHub's own OpenProject connection is configured with an
     // authorization method this version cannot perform (OIDC). A
@@ -56,9 +53,6 @@ export const CODES = Object.freeze({
 const CONFIGURATION_CODES = new Set([
     CODES.MODULE_UNLICENSED,
     CODES.MODULE_DISABLED,
-    CODES.INTEGRATION_NOT_INSTALLED,
-    CODES.INTEGRATION_DISABLED,
-    CODES.INTEGRATION_INCOMPATIBLE,
     CODES.HOST_NOT_CONFIGURED,
     CODES.AUTH_METHOD_UNSUPPORTED,
 ])
@@ -132,9 +126,6 @@ export function errorMessage(code) {
     case CODES.MODULE_UNLICENSED:
     case CODES.MODULE_DISABLED:
         return t('teamhub', 'OpenProject is not enabled in TeamHub. Ask your Nextcloud administrator.')
-    case CODES.INTEGRATION_NOT_INSTALLED:
-    case CODES.INTEGRATION_DISABLED:
-    case CODES.INTEGRATION_INCOMPATIBLE:
     case CODES.HOST_NOT_CONFIGURED:
     case CODES.AUTH_METHOD_UNSUPPORTED:
         return t('teamhub', 'OpenProject is not available on this Nextcloud. Ask your administrator to set up the OpenProject integration.')
@@ -216,28 +207,11 @@ export function classifyError(e) {
  * button in the app sent the user to another app's page, or to a 404.
  * Reported by Justin on 2026-10-22 against the Project info widget.
  *
- * Unconditional on purpose, rather than branching on the active transport.
- * Two of the four callers are cross-team views that hold no OpenProject
- * state, so a transport argument would have to be plumbed to places that
- * have no way of knowing it. Instead the destination page decides: the panel
- * reads `transport` from its own status endpoint and, on the integration-app
- * transport, points onward to {@see integrationAppSettingsUrl} rather than
- * offering a Connect button that would write a credential nothing reads.
- * One place knows the difference, and it is the page that can act on it.
+ * Since v4.22.39 TeamHub's own connection is the only one, so this is
+ * always the right destination.
  */
 export function personalSettingsUrl() {
     return generateUrl('/settings/user/teamhub') + '#openproject'
-}
-
-/**
- * The official `integration_openproject` app's personal settings section.
- *
- * Only for the hand-off described above — nothing should link here directly,
- * because on an instance using TeamHub's own transport this page does not
- * exist. See {@see personalSettingsUrl}.
- */
-export function integrationAppSettingsUrl() {
-    return generateUrl('/settings/user/openproject')
 }
 
 /**

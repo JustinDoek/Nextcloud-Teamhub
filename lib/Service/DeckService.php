@@ -92,59 +92,7 @@ class DeckService {
                     continue; // Already there; no-op for this board.
                 }
 
-                $boardService      = $this->container->get(\OCA\Deck\Service\BoardService::class);
-                $permissionService = $this->container->get(\OCA\Deck\Service\PermissionService::class);
-
-                // **Impersonate the outgoing board owner for the call.** This
-                // is not a workaround; it is what Deck's own
-                // `occ deck:transfer-ownership` does, and without it the main
-                // path here fails. `transferBoardOwnership()` re-adds the
-                // previous owner through `addAcl()`, which runs
-                // `checkPermission(PERMISSION_SHARE)` against the *session*
-                // user — and Deck's permission model is `owner || ACL` with no
-                // administrator bypass. An NC admin repairing a team they are
-                // not a member of therefore has no rights on its board, and
-                // the whole transaction would roll back. The board's own owner
-                // always passes.
-                $restoreTo = $this->userSession->getUser()?->getUID();
-                try {
-                    $boardService->setUserId($current);
-                    $permissionService->setUserId($current);
-                    $boardService->transferBoardOwnership($boardId, $newOwnerUid, false);
-
-                    // **Then take the individual grant back off.** With
-                    // `changeContent: false` Deck re-adds the outgoing owner as
-                    // a PERMISSION_TYPE_USER ACL carrying edit + share + manage
-                    // — strictly more than the team's own circle row, which is
-                    // edit only. On a team board that is the wrong shape: the
-                    // previous owner is still a team member and inherits
-                    // through the team like everybody else, and leaving a
-                    // personal grant behind means their access no longer tracks
-                    // their team role. If they later leave the team, the team's
-                    // row stops applying to them and this one would not.
-                    //
-                    // `AclMapper::deleteParticipantFromBoard()` and not
-                    // `BoardService::deleteAcl()`: the latter also calls
-                    // `assignedUsersMapper->deleteByParticipantOnBoard()`,
-                    // which would unassign them from every card on the board.
-                    // Losing ownership is not a reason to lose your work. The
-                    // mapper call is the same one `transferBoardOwnership()`
-                    // uses internally to clear the incoming owner's row.
-                    $this->container->get(\OCA\Deck\Db\AclMapper::class)
-                        ->deleteParticipantFromBoard(
-                            $boardId,
-                            \OCA\Deck\Db\Acl::PERMISSION_TYPE_USER,
-                            $current,
-                        );
-                } finally {
-                    // Both services are request-scoped singletons and
-                    // assignOwner() keeps working after this returns, so the
-                    // impersonation must not outlive the call.
-                    if ($restoreTo !== null) {
-                        $boardService->setUserId($restoreTo);
-                        $permissionService->setUserId($restoreTo);
-                    }
-                }
+                $this->moveBoardAsOwner($boardId, $current, $newOwnerUid);
 
                 $moved[] = ['boardId' => $boardId, 'from' => $current, 'to' => $newOwnerUid];
             } catch (\Throwable $e) {
@@ -189,6 +137,73 @@ class DeckService {
         $res->closeCursor();
 
         return $ids;
+    }
+
+    /**
+     * Move one board from `$current` to `$newOwnerUid` through Deck's
+     * `BoardService::transferBoardOwnership()`, acting as `$current` for the
+     * call, then take the outgoing owner's personal grant back off. Shared by
+     * `transferTeamBoards()` and `transferBoardOwner()` (4.22.5).
+     *
+     * Throws when Deck refuses. `setUserId()` takes a string only, so outside
+     * a signed-in request (occ, a background job) the impersonation cannot be
+     * undone and stays on the two request-scoped services until the process
+     * ends; every caller sets it again before its own call.
+     */
+    private function moveBoardAsOwner(int $boardId, string $current, string $newOwnerUid): void {
+        $boardService      = $this->container->get(\OCA\Deck\Service\BoardService::class);
+        $permissionService = $this->container->get(\OCA\Deck\Service\PermissionService::class);
+
+        // **Impersonate the outgoing board owner for the call.** This
+        // is not a workaround; it is what Deck's own
+        // `occ deck:transfer-ownership` does, and without it the main
+        // path here fails. `transferBoardOwnership()` re-adds the
+        // previous owner through `addAcl()`, which runs
+        // `checkPermission(PERMISSION_SHARE)` against the *session*
+        // user — and Deck's permission model is `owner || ACL` with no
+        // administrator bypass. An NC admin repairing a team they are
+        // not a member of therefore has no rights on its board, and
+        // the whole transaction would roll back. The board's own owner
+        // always passes.
+        $restoreTo = $this->userSession->getUser()?->getUID();
+        try {
+            $boardService->setUserId($current);
+            $permissionService->setUserId($current);
+            $boardService->transferBoardOwnership($boardId, $newOwnerUid, false);
+
+            // **Then take the individual grant back off.** With
+            // `changeContent: false` Deck re-adds the outgoing owner as
+            // a PERMISSION_TYPE_USER ACL carrying edit + share + manage
+            // — strictly more than the team's own circle row, which is
+            // edit only. On a team board that is the wrong shape: the
+            // previous owner is still a team member and inherits
+            // through the team like everybody else, and leaving a
+            // personal grant behind means their access no longer tracks
+            // their team role. If they later leave the team, the team's
+            // row stops applying to them and this one would not.
+            //
+            // `AclMapper::deleteParticipantFromBoard()` and not
+            // `BoardService::deleteAcl()`: the latter also calls
+            // `assignedUsersMapper->deleteByParticipantOnBoard()`,
+            // which would unassign them from every card on the board.
+            // Losing ownership is not a reason to lose your work. The
+            // mapper call is the same one `transferBoardOwnership()`
+            // uses internally to clear the incoming owner's row.
+            $this->container->get(\OCA\Deck\Db\AclMapper::class)
+                ->deleteParticipantFromBoard(
+                    $boardId,
+                    \OCA\Deck\Db\Acl::PERMISSION_TYPE_USER,
+                    $current,
+                );
+        } finally {
+            // Both services are request-scoped singletons and
+            // assignOwner() keeps working after this returns, so the
+            // impersonation must not outlive the call.
+            if ($restoreTo !== null) {
+                $boardService->setUserId($restoreTo);
+                $permissionService->setUserId($restoreTo);
+            }
+        }
     }
 
     /** Current owner uid of a board, or null when the board is gone. */
@@ -301,8 +316,9 @@ class DeckService {
             ]);
         }
 
-        // ── Insert via Deck's StackMapper (preferred) ────────────────────
-        $stackId = null;
+        // ── Insert through Deck's StackMapper ───────────────────────────
+        // 4.22.4: the direct deck_stacks insert after a mapper failure is
+        // gone; a failure is reported.
         try {
             $stackMapper = $this->container->get(\OCA\Deck\Db\StackMapper::class);
             $stack = new \OCA\Deck\Db\Stack();
@@ -312,61 +328,19 @@ class DeckService {
             $stack = $stackMapper->insert($stack);
             $stackId = (int)$stack->getId();
         } catch (\Throwable $e) {
-            $this->logger->debug('[TeamHub][DeckService] StackMapper insert failed, using QB fallback: ' . $e->getMessage(), [
+            $this->logger->warning('[TeamHub][DeckService] createStackOnTeamBoard: Deck did not save the stack: ' . $e->getMessage(), [
                 'app' => Application::APP_ID,
             ]);
+            return ['error' => 'Failed to create stack'];
         }
 
-        // ── Fallback: direct QB insert (same shape createDeckBoard uses) ─
-        if ($stackId === null) {
-            try {
-                $stackCols = $this->dbIntrospection->getTableColumns('deck_stacks');
-                $qb = $db->getQueryBuilder();
-                $qb->insert('deck_stacks')
-                    ->setValue('title',    $qb->createNamedParameter($title))
-                    ->setValue('board_id', $qb->createNamedParameter($boardId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-                    ->setValue('order',    $qb->createNamedParameter($nextOrder, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-                    ->setValue('last_modified', $qb->createNamedParameter(time(), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT));
-                if (in_array('deleted_at', $stackCols, true)) {
-                    $qb->setValue('deleted_at', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT));
-                }
-                $qb->executeStatement();
-                $stackId = (int)$db->lastInsertId();
-            } catch (\Throwable $e) {
-                $this->logger->warning('[TeamHub][DeckService] createStackOnTeamBoard fallback insert failed: ' . $e->getMessage(), [
-                    'app' => Application::APP_ID,
-                ]);
-                return ['error' => 'Failed to create stack'];
-            }
-        }
-
-        // v3.99.1 — bump the parent board's last_modified so Deck's UI
-        // cache invalidates and the new stack appears on next refresh.
-        // Deck's frontend keys off board.last_modified when deciding
-        // whether to refetch the stack list; without this bump, an
-        // unchanged board stamp meant the newly inserted stack stayed
-        // invisible until an unrelated write (or a hard reload) forced
-        // a resync.
-        //
-        // apps.md W-7 note: not an OCP-gap workaround — Deck's cache
-        // contract is the column value, not a method call. `BoardService::update`
-        // does the same UPDATE but also fires BoardUpdatedEvent, which
-        // triggers a spurious "user renamed board" activity entry — wrong
-        // for a stack-insert. Raw UPDATE is the correct pattern here.
-        try {
-            $qb = $db->getQueryBuilder();
-            $qb->update('deck_boards')
-                ->set('last_modified', $qb->createNamedParameter(time(), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-                ->where($qb->expr()->eq('id', $qb->createNamedParameter($boardId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
-            $qb->executeStatement();
-        } catch (\Throwable $e) {
-            // Non-fatal — the stack is already saved. Log for diagnosis
-            // if the UI-refresh regression comes back.
-            $this->logger->debug('[TeamHub][DeckService] createStackOnTeamBoard: bumping board.last_modified failed: ' . $e->getMessage(), [
-                'boardId' => $boardId,
-                'app'     => Application::APP_ID,
-            ]);
-        }
+        // v3.99.1 — tell Deck the board changed, so its UI refetches the
+        // stack list. 4.22.4: through Deck's own ChangeHelper::boardChanged(),
+        // which stamps last_modified and refreshes the board's etag in Deck's
+        // cache; the raw UPDATE it replaces did only the first. Not
+        // BoardService::update(), which would log a spurious "renamed board"
+        // activity entry.
+        $this->markBoardChanged($boardId);
 
         // v3.99.4 — mirror the lane title into a Decisions category so
         // proposals about this workstream can be filed there. Only fires
@@ -459,8 +433,8 @@ class DeckService {
         $colour = $colour ?? '0082c9';
         $db = $this->container->get(\OCP\IDBConnection::class);
 
-        // ── Create board via Deck's ORM (preferred) ───────────────────────────
-        $boardId = null;
+        // ── Create the board through Deck's BoardMapper ─────────────────────
+        // 4.22.4: the direct deck_boards insert after a mapper failure is gone.
         try {
             $boardMapper = $this->container->get(\OCA\Deck\Db\BoardMapper::class);
             $board = new \OCA\Deck\Db\Board();
@@ -470,28 +444,11 @@ class DeckService {
             $board   = $boardMapper->insert($board);
             $boardId = $board->getId();
         } catch (\Throwable $e) {
-            $this->logger->warning('[TeamHub][DeckService] Deck BoardMapper failed, using QB fallback', [
+            $this->logger->error('[TeamHub][DeckService] Deck did not save the board', [
                 'error' => $e->getMessage(),
                 'app'   => Application::APP_ID,
             ]);
-        }
-
-        // ── Fallback: QB insert into deck_boards ──────────────────────────────
-        if ($boardId === null) {
-            $boardCols = $this->dbIntrospection->getTableColumns('deck_boards');
-            $qb = $db->getQueryBuilder();
-            $qb->insert('deck_boards')->values([
-                'title' => $qb->createNamedParameter($teamName),
-                'owner' => $qb->createNamedParameter($uid),
-                'color' => $qb->createNamedParameter($colour),
-            ]);
-            foreach (['archived' => 0, 'deleted_at' => 0, 'last_modified' => time(), 'settings' => ''] as $col => $val) {
-                if (in_array($col, $boardCols, true)) {
-                    $qb->setValue($col, $qb->createNamedParameter($val));
-                }
-            }
-            $qb->executeStatement();
-            $boardId = (int)$db->lastInsertId();
+            return ['error' => 'Deck board creation failed: ' . $e->getMessage()];
         }
 
         // ── Default stacks (Basic teams only) ────────────────────────────
@@ -510,8 +467,9 @@ class DeckService {
         if ($projectMode !== 'advanced') {
             $stackTitles = $this->translateDefaultStackTitles($uid);
 
-            // ── Create default stacks via Deck's StackMapper (preferred) ─
-            $stacksCreated = false;
+            // ── Default stacks through Deck's StackMapper ────────────────
+            // 4.22.4: the direct deck_stacks insert after a failure is gone;
+            // a board without its starter stacks is still a working board.
             try {
                 $stackMapper = $this->container->get(\OCA\Deck\Db\StackMapper::class);
                 foreach ($stackTitles as $idx => $stackTitle) {
@@ -521,37 +479,11 @@ class DeckService {
                     $stack->setOrder($idx);
                     $stackMapper->insert($stack);
                 }
-                $stacksCreated = true;
             } catch (\Throwable $e) {
-                $this->logger->warning('[TeamHub][DeckService] Deck StackMapper failed, using QB fallback', [
+                $this->logger->warning('[TeamHub][DeckService] Deck did not save the default stacks', [
                     'error' => $e->getMessage(),
                     'app'   => Application::APP_ID,
                 ]);
-            }
-
-            // ── Fallback: QB insert into deck_stacks ─────────────────────
-            if (!$stacksCreated) {
-                $stackCols = $this->dbIntrospection->getTableColumns('deck_stacks');
-                foreach ($stackTitles as $idx => $stackTitle) {
-                    try {
-                        $qb = $db->getQueryBuilder();
-                        $qb->insert('deck_stacks')
-                           ->setValue('title',    $qb->createNamedParameter($stackTitle))
-                           ->setValue('board_id', $qb->createNamedParameter($boardId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-                           ->setValue('order',    $qb->createNamedParameter($idx, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-                           ->setValue('last_modified', $qb->createNamedParameter(time(), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT));
-                        if (in_array('deleted_at', $stackCols, true)) {
-                            $qb->setValue('deleted_at', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT));
-                        }
-                        $qb->executeStatement();
-                    } catch (\Throwable $e) {
-                        $this->logger->warning('[TeamHub][DeckService] Deck stack insert failed', [
-                            'stack' => $stackTitle,
-                            'error' => $e->getMessage(),
-                            'app'   => Application::APP_ID,
-                        ]);
-                    }
-                }
             }
         }
 
@@ -565,118 +497,19 @@ class DeckService {
             $this->seedProjectManagementStack($boardId, 0, $uid, $db);
         }
 
-        // ── Share board with circle via Deck's AclMapper (preferred) ─────────
-        // type 7 = circle (0=user, 1=group, 7=circle per Deck API docs)
+        // ── Share the board with the team (type 7 = circle) ─────────────────
+        // Through grantTeamAcl() since 4.22.4.
         $circleAdded = false;
         try {
-            $aclMapper = $this->container->get(\OCA\Deck\Db\AclMapper::class);
-            $acl = new \OCA\Deck\Db\Acl();
-            $acl->setBoardId($boardId);
-            $acl->setType(7);
-            $acl->setParticipant($teamId);
-
-            // Deck 1.x used separate boolean setters; Deck 2.x (NC33+) uses a bitmask.
-            // Try both — setters that don't exist will throw, caught below.
-            if (method_exists($acl, 'setPermissionRead')) {
-                $acl->setPermissionRead(true);
-                $acl->setPermissionEdit(true);
-                $acl->setPermissionManage(false);
-            }
-            if (method_exists($acl, 'setPermissions')) {
-                // Deck 2.x bitmask: read=1, edit=2, manage=4 → 3 = read+edit
-                $acl->setPermissions(3);
-            }
-
-            $aclMapper->insert($acl);
+            $this->grantTeamAcl($boardId, $teamId);
             $circleAdded = true;
         } catch (\Throwable $e) {
-            $this->logger->warning('[TeamHub][DeckService] Deck AclMapper failed, trying PermissionService', [
-                'error' => $e->getMessage(),
-                'trace' => substr($e->getTraceAsString(), 0, 500),
-                'app'   => Application::APP_ID,
-            ]);
-        }
-
-        // ── Strategy 2: Deck PermissionService (Deck 2.x / NC33) ─────────────
-        // Deck 2.x introduced PermissionService / BoardService::addAcl() as the
-        // canonical way to share boards.
-        if (!$circleAdded) {
-            try {
-                // Try BoardService::addAcl if available (Deck 2.x)
-                $boardService = $this->container->get(\OCA\Deck\Service\BoardService::class);
-                if (method_exists($boardService, 'addAcl')) {
-                    $boardService->addAcl($boardId, 7, $teamId, true, true, false);
-                    $circleAdded = true;
-                }
-            } catch (\Throwable $e) {
-                $this->logger->warning('[TeamHub][DeckService] Deck BoardService::addAcl failed, trying QB fallback', [
-                    'error' => $e->getMessage(),
-                    'trace' => substr($e->getTraceAsString(), 0, 500),
-                    'app'   => Application::APP_ID,
-                ]);
-            }
-        }
-
-        // ── Strategy 3: QB insert into deck_board_acl / deck_acl ─────────────
-        // Handles both Deck 1.x (boolean permission columns) and
-        // Deck 2.x (single `permissions` bitmask column, value 3 = read+edit).
-        if (!$circleAdded) {
-            foreach (['deck_board_acl', 'deck_acl'] as $aclTable) {
-                $aclCols = $this->dbIntrospection->getTableColumns($aclTable);
-                if (empty($aclCols)) {
-                    continue;
-                }
-
-                try {
-                    $qb = $db->getQueryBuilder();
-                    $qb->insert($aclTable)
-                       ->setValue('board_id',    $qb->createNamedParameter($boardId))
-                       ->setValue('type',        $qb->createNamedParameter(7, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-                       ->setValue('participant', $qb->createNamedParameter($teamId));
-
-                    // Deck 1.x: separate boolean columns
-                    foreach (['permission_read' => 1, 'permission_edit' => 1, 'permission_manage' => 0] as $col => $val) {
-                        if (in_array($col, $aclCols, true)) {
-                            $qb->setValue($col, $qb->createNamedParameter($val));
-                        }
-                    }
-
-                    // Deck 2.x: single bitmask column (read=1, edit=2 → 3)
-                    if (in_array('permissions', $aclCols, true)) {
-                        $qb->setValue('permissions', $qb->createNamedParameter(3, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT));
-                    }
-
-                    $qb->executeStatement();
-                    $circleAdded = true;
-                    break;
-                } catch (\Throwable $e) {
-                    $this->logger->warning('[TeamHub][DeckService] Deck ACL QB insert failed', [
-                        'table' => $aclTable,
-                        'error' => $e->getMessage(),
-                        'trace' => substr($e->getTraceAsString(), 0, 500),
-                        'app'   => Application::APP_ID,
-                    ]);
-                }
-            }
-        }
-
-        if (!$circleAdded) {
-            $this->logger->error('[TeamHub][DeckService] Deck: all circle ACL strategies failed', [
+            $this->logger->error('[TeamHub][DeckService] Deck: the board could not be shared with the team', [
                 'boardId' => $boardId,
                 'teamId'  => $teamId,
+                'error'   => $e->getMessage(),
                 'app'     => Application::APP_ID,
             ]);
-        }
-
-        // ── Enforce edit permissions via direct QB UPDATE ─────────────────────
-        // All three ACL strategies above attempt to set edit rights, but ORM
-        // quirks across Deck versions can cause the permission columns to be
-        // written with their default (0 / false) even when the setter was called
-        // (e.g. the entity does not mark the field as dirty, or the installed
-        // Deck version uses different setter names). This UPDATE is the
-        // authoritative write — it runs regardless of which strategy succeeded.
-        if ($circleAdded) {
-            $this->enforceAclEditPermissions($boardId, $teamId, $db);
         }
 
         return ['board_id' => $boardId, 'name' => $teamName, 'circle_added' => $circleAdded];
@@ -800,85 +633,16 @@ class DeckService {
                 }
             }
 
-            // Insert circle ACL — multi-strategy, mirrors createDeckBoard.
-            $circleAdded = false;
-
-            // Strategy 1: AclMapper
+            // Share the board with the team (grantTeamAcl, 4.22.4).
             try {
-                $aclMapper = $this->container->get(\OCA\Deck\Db\AclMapper::class);
-                $acl = new \OCA\Deck\Db\Acl();
-                $acl->setBoardId($boardId);
-                $acl->setType(7);
-                $acl->setParticipant($teamId);
-                if (method_exists($acl, 'setPermissionRead')) {
-                    $acl->setPermissionRead(true);
-                    $acl->setPermissionEdit(true);
-                    $acl->setPermissionManage(false);
-                }
-                if (method_exists($acl, 'setPermissions')) {
-                    $acl->setPermissions(3);
-                }
-                $aclMapper->insert($acl);
-                $circleAdded = true;
+                $this->grantTeamAcl($boardId, $teamId);
             } catch (\Throwable $e) {
-                $this->logger->warning('[TeamHub][DeckService] connectExistingBoard: AclMapper failed', [
-                    'error' => $e->getMessage(), 'app' => Application::APP_ID,
+                $this->logger->warning('[TeamHub][DeckService] connectExistingBoard: Deck did not share the board', [
+                    'teamId' => $teamId, 'boardId' => $boardId,
+                    'error'  => $e->getMessage(), 'app' => Application::APP_ID,
                 ]);
-            }
-
-            // Strategy 2: BoardService::addAcl (Deck 2.x)
-            if (!$circleAdded) {
-                try {
-                    $boardService = $this->container->get(\OCA\Deck\Service\BoardService::class);
-                    if (method_exists($boardService, 'addAcl')) {
-                        $boardService->addAcl($boardId, 7, $teamId, true, true, false);
-                        $circleAdded = true;
-                    }
-                } catch (\Throwable $e) {
-                    $this->logger->warning('[TeamHub][DeckService] connectExistingBoard: BoardService::addAcl failed', [
-                        'error' => $e->getMessage(), 'app' => Application::APP_ID,
-                    ]);
-                }
-            }
-
-            // Strategy 3: QB insert
-            if (!$circleAdded) {
-                foreach (['deck_board_acl', 'deck_acl'] as $aclTable) {
-                    $aclCols = $this->dbIntrospection->getTableColumns($aclTable);
-                    if (empty($aclCols)) {
-                        continue;
-                    }
-                    try {
-                        $iqb = $db->getQueryBuilder();
-                        $iqb->insert($aclTable)
-                            ->setValue('board_id',    $iqb->createNamedParameter($boardId))
-                            ->setValue('type',        $iqb->createNamedParameter(7, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-                            ->setValue('participant', $iqb->createNamedParameter($teamId));
-                        foreach (['permission_read' => 1, 'permission_edit' => 1, 'permission_manage' => 0] as $col => $val) {
-                            if (in_array($col, $aclCols, true)) {
-                                $iqb->setValue($col, $iqb->createNamedParameter($val));
-                            }
-                        }
-                        if (in_array('permissions', $aclCols, true)) {
-                            $iqb->setValue('permissions', $iqb->createNamedParameter(3, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT));
-                        }
-                        $iqb->executeStatement();
-                        $circleAdded = true;
-                        break;
-                    } catch (\Throwable $e) {
-                        $this->logger->warning('[TeamHub][DeckService] connectExistingBoard: QB insert failed', [
-                            'table' => $aclTable, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
-                        ]);
-                    }
-                }
-            }
-
-            if (!$circleAdded) {
                 return ['success' => false, 'error' => 'Failed to grant team access to board'];
             }
-
-            // Belt-and-braces: ensure edit permission flag is actually set.
-            $this->enforceAclEditPermissions($boardId, $teamId, $db);
 
             return [
                 'success'  => true,
@@ -896,70 +660,122 @@ class DeckService {
     }
 
     /**
-     * Directly UPDATE the ACL row(s) for this board+circle to ensure edit
-     * permission is granted, independent of ORM behaviour.
+     * Give the team (circle, ACL type 7) edit access to a board, through
+     * Deck's own AclMapper (4.22.4). Idempotent: an existing row only has
+     * its edit right switched on.
      *
-     * Handles both Deck 1.x (separate boolean columns) and Deck 2.x
-     * (single `permissions` bitmask, value 3 = read|edit):
+     * Replaces three insert strategies and the direct UPDATE that followed
+     * them on every path. That UPDATE was needed because the mapper path
+     * never set the permissions: it guarded the setters with
+     * `method_exists()`, which is false for an Entity's magic setters, so
+     * every row was saved read-only and then corrected in the table. The
+     * setters are simply called now. A team row has edit, not share and not
+     * manage, as before.
      *
-     *   Deck 1.x columns: permission_read, permission_edit, permission_manage
-     *   Deck 2.x column:  permissions  (bitmask — PERMISSION_READ=1, PERMISSION_EDIT=2)
+     * The mapper, not `BoardService::addAcl()`: that checks the *session
+     * user's* share right, and a board is shared from a job or by an
+     * administrator who is not on it. TeamHub has checked its own
+     * permissions before it gets here.
      *
-     * Each column is set in its own try/catch so a missing column in one schema
-     * version does not prevent the other from being written.
-     *
-     * @param int    $boardId The board ID just created
-     * @param string $teamId  The circle/team unique ID used as the ACL participant
-     * @param \OCP\IDBConnection $db Active DB connection
+     * @throws \Throwable when Deck refuses
      */
+    private function grantTeamAcl(int $boardId, string $teamId): void {
+        $aclMapper = $this->container->get(\OCA\Deck\Db\AclMapper::class);
+        $acl       = $this->findTeamAcl($aclMapper, $boardId, $teamId);
+
+        if ($acl === null) {
+            $acl = new \OCA\Deck\Db\Acl();
+            $acl->setBoardId($boardId);
+            $acl->setType(7);
+            $acl->setParticipant($teamId);
+            $acl->setPermissionEdit(true);
+            $acl->setPermissionShare(false);
+            $acl->setPermissionManage(false);
+            $aclMapper->insert($acl);
+        } elseif (!$acl->getPermissionEdit()) {
+            $acl->setPermissionEdit(true);
+            $aclMapper->update($acl);
+        }
+
+        $this->markBoardChanged($boardId);
+    }
+
     /**
-     * Ensure edit permission is set on the circle ACL row for this board.
-     *
-     * DB confirmed schema (Deck 1.x / NC32):
-     *   oc_deck_board_acl: id, board_id, type, participant,
-     *                      permission_edit, permission_share, permission_manage
-     *
-     * We fire one targeted UPDATE per permission column, each independently
-     * try/caught. No column detection: if a column doesn't exist the DB
-     * throws and we catch it silently. This is more reliable than introspection
-     * because it avoids cache/prefix bugs that caused a single combined UPDATE
-     * to build with no SET clause and fail silently.
-     *
-     * Covers both Deck 1.x (individual boolean columns) and the hypothetical
-     * Deck 2.x bitmask column (`permissions`), whichever is present.
+     * Take the team's ACL row off a board through Deck's AclMapper
+     * (4.22.4; was a DELETE per ACL table). Owner and user rows stay.
+     * False when the team had no row; throws when Deck refuses.
      */
-    private function enforceAclEditPermissions(int $boardId, string $teamId, \OCP\IDBConnection $db): void {
-        foreach (['deck_board_acl', 'deck_acl'] as $aclTable) {
+    private function removeTeamAcl(int $boardId, string $teamId): bool {
+        $aclMapper = $this->container->get(\OCA\Deck\Db\AclMapper::class);
+        $acl       = $this->findTeamAcl($aclMapper, $boardId, $teamId);
+        if ($acl === null) {
+            return false;
+        }
+        $aclMapper->delete($acl);
+        $this->markBoardChanged($boardId);
+        return true;
+    }
 
-            // Deck 1.x individual boolean columns — one UPDATE per column so a
-            // missing column in one schema version never blocks the others.
-            foreach (['permission_edit' => 1, 'permission_share' => 0, 'permission_manage' => 0] as $col => $val) {
-                try {
-                    $qb = $db->getQueryBuilder();
-                    $qb->update($aclTable)
-                       ->set($col, $qb->createNamedParameter($val, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-                       ->where($qb->expr()->eq('board_id',    $qb->createNamedParameter($boardId,  \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                       ->andWhere($qb->expr()->eq('type',        $qb->createNamedParameter(7,        \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                       ->andWhere($qb->expr()->eq('participant', $qb->createNamedParameter($teamId)));
-                    $qb->executeStatement();
-                } catch (\Throwable $e) {
-                    // Column doesn't exist in this Deck version — not an error.
-                }
-            }
-
-            // Deck 2.x bitmask column — PERMISSION_READ(1) | PERMISSION_EDIT(2) = 3
-            try {
-                $qb = $db->getQueryBuilder();
-                $qb->update($aclTable)
-                   ->set('permissions', $qb->createNamedParameter(3, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-                   ->where($qb->expr()->eq('board_id',    $qb->createNamedParameter($boardId,  \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                   ->andWhere($qb->expr()->eq('type',        $qb->createNamedParameter(7,        \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                   ->andWhere($qb->expr()->eq('participant', $qb->createNamedParameter($teamId)));
-                $qb->executeStatement();
-            } catch (\Throwable $e) {
-                // Column doesn't exist in this Deck version — not an error.
+    /**
+     * The team's ACL row on a board, or null. Read with `findAll()` rather
+     * than `findParticipantFromBoard()`, which newer Deck releases have and
+     * older ones may not.
+     */
+    private function findTeamAcl(object $aclMapper, int $boardId, string $teamId): ?object {
+        foreach ($aclMapper->findAll($boardId) as $acl) {
+            if ((int)$acl->getType() === 7 && (string)$acl->getParticipant() === $teamId) {
+                return $acl;
             }
         }
+        return null;
+    }
+
+    /**
+     * Tell Deck a board changed: `ChangeHelper::boardChanged()` stamps
+     * last_modified and refreshes the board's etag, so Deck's UI refetches.
+     * Best effort; the change itself is already saved.
+     */
+    private function markBoardChanged(int $boardId): void {
+        try {
+            $this->container->get(\OCA\Deck\Db\ChangeHelper::class)->boardChanged($boardId);
+        } catch (\Throwable $e) {
+            $this->logger->debug('[TeamHub][DeckService] markBoardChanged failed: ' . $e->getMessage(), [
+                'boardId' => $boardId, 'app' => Application::APP_ID,
+            ]);
+        }
+    }
+
+    /**
+     * Hand a board to a new owner, for a team resource whose owner's account
+     * is being deleted (UserDeletedListener, 4.22.4).
+     *
+     * Through `BoardService::transferBoardOwnership()`, the call behind
+     * `occ deck:transfer-ownership`, acting as the departing owner
+     * (`moveBoardAsOwner()`). The UPDATE of `deck_boards.owner` it replaces
+     * left the new owner's personal ACL row in place and cleared no cache.
+     * Cards keep their author (`$changeContent` false, the occ default).
+     *
+     * **Acting as the owner is required, not optional** (walk 2026-12-11).
+     * `transferBoardOwnership()` re-adds the previous owner through
+     * `addAcl()`, which checks the *session* user's share right. On account
+     * deletion there is no session user (occ, the admin's request is not the
+     * board's owner), Deck's check fails on a board shared with a team
+     * (`CirclesService::isUserInCircle()` with a null user), and Deck's own
+     * UserDeletedEvent listener then deletes the board with the account.
+     * The listener runs on BeforeUserDeletedEvent, so the owner still exists.
+     *
+     * Throws when Deck refuses; the listener reports a failed transfer.
+     */
+    public function transferBoardOwner(int $boardId, string $toUid): void {
+        $db      = $this->container->get(\OCP\IDBConnection::class);
+        $current = $this->boardOwner($db, $boardId);
+        if ($current === null) {
+            throw new \RuntimeException('Board not found.');
+        }
+        if ($current === $toUid) {
+            return;
+        }
+        $this->moveBoardAsOwner($boardId, $current, $toUid);
     }
 
     // -------------------------------------------------------------------------
@@ -1021,13 +837,9 @@ class DeckService {
                 return null;
             }
 
-            // Remove only the circle ACL row — owner and user ACL rows stay.
-            $dqb = $db->getQueryBuilder();
-            $dqb->delete($aclTable)
-                ->where($dqb->expr()->eq('board_id',    $dqb->createNamedParameter($boardId)))
-                ->andWhere($dqb->expr()->eq('participant', $dqb->createNamedParameter($teamId)))
-                ->andWhere($dqb->expr()->eq('type',        $dqb->createNamedParameter(7, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->executeStatement();
+            // Remove only the team's ACL row; owner and user rows stay.
+            // Through Deck's AclMapper since 4.22.4 (removeTeamAcl).
+            $this->removeTeamAcl($boardId, $teamId);
 
             $this->logger->debug('[TeamHub][DeckService] suspendDeckAccess: circle ACL row removed', [
                 'teamId' => $teamId, 'boardId' => $boardId, 'table' => $aclTable,
@@ -1051,10 +863,9 @@ class DeckService {
      * Resume team access to the Deck board by re-inserting the circle ACL row.
      * Idempotent — skips insert if the row already exists.
      *
-     * Uses dbIntrospection to detect which permission columns exist, matching
-     * the creation pattern in createDeckBoard(). Handles both:
-     *   Deck 1.x: permission_edit, permission_share, permission_manage (boolean cols)
-     *   Deck 2.x: permissions bitmask (read=1 | edit=2 = 3)
+     * Through grantTeamAcl() since 4.22.4. `$aclTable` is no longer used,
+     * since Deck's mapper knows its own table; it stays in the signature for
+     * the suspend rows already stored with it.
      */
     public function resumeDeckAccess(
         int $boardId,
@@ -1066,68 +877,7 @@ class DeckService {
             return false;
         }
         try {
-            // Idempotency check.
-            $chk  = $db->getQueryBuilder();
-            $cres = $chk->select($chk->func()->count('*', 'cnt'))
-                ->from($aclTable)
-                ->where($chk->expr()->eq('board_id',    $chk->createNamedParameter($boardId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->andWhere($chk->expr()->eq('participant', $chk->createNamedParameter($teamId)))
-                ->andWhere($chk->expr()->eq('type',        $chk->createNamedParameter(7, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->executeQuery();
-            $exists = (int)$cres->fetchOne() > 0;
-            $cres->closeCursor();
-
-            if ($exists) {
-                return true;
-            }
-
-            // Detect actual columns so we match the Deck version on this instance.
-            $columns = $this->dbIntrospection->getTableColumns($aclTable);
-            if (empty($columns)) {
-                // Table doesn't exist — try the other ACL table name.
-                $fallback = ($aclTable === 'deck_board_acl') ? 'deck_acl' : 'deck_board_acl';
-                $columns  = $this->dbIntrospection->getTableColumns($fallback);
-                if (!empty($columns)) {
-                    $aclTable = $fallback;
-                }
-            }
-
-            $iqb = $db->getQueryBuilder();
-            $iqb->insert($aclTable)
-                ->setValue('board_id',    $iqb->createNamedParameter($boardId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-                ->setValue('type',        $iqb->createNamedParameter(7, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-                ->setValue('participant', $iqb->createNamedParameter($teamId));
-
-            // Deck 1.x individual boolean permission columns.
-            // permission_edit=1, permission_share=0, permission_manage=0
-            // matches the original circle ACL row created by createDeckBoard().
-            foreach ([
-                'permission_read'   => 1,
-                'permission_edit'   => 1,
-                'permission_share'  => 0,
-                'permission_manage' => 0,
-            ] as $col => $val) {
-                if (in_array($col, $columns, true)) {
-                    $iqb->setValue($col, $iqb->createNamedParameter($val, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT));
-                }
-            }
-
-            // Deck 2.x single bitmask column: PERMISSION_READ(1) | PERMISSION_EDIT(2) = 3.
-            if (in_array('permissions', $columns, true)) {
-                $iqb->setValue('permissions', $iqb->createNamedParameter(3, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT));
-            }
-
-            // owner column present in some Deck versions — always 0 for circle ACL rows.
-            if (in_array('owner', $columns, true)) {
-                $iqb->setValue('owner', $iqb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT));
-            }
-
-            $iqb->executeStatement();
-
-            // Run the same post-insert permission enforcement used on creation,
-            // which fires individual UPDATEs per column to handle any column
-            // that wasn't set cleanly by the INSERT.
-            $this->enforceAclEditPermissions($boardId, $teamId, $db);
+            $this->grantTeamAcl($boardId, $teamId);
 
             $this->logger->debug('[TeamHub][DeckService] resumeDeckAccess: circle ACL row re-inserted', [
                 'teamId' => $teamId, 'boardId' => $boardId, 'table' => $aclTable,
@@ -1149,31 +899,13 @@ class DeckService {
      * The board itself and its cards are preserved.
      */
     public function removeBoardAccess(string $teamId, int $boardId, \OCP\IDBConnection $db): bool {
-        // v4.20.38: a table that is not there is skipped by asking, not by
-        // catching; a failure on a table that is there throws to the caller.
-        $readable = false;
-        foreach (['deck_board_acl', 'deck_acl'] as $table) {
-            if (!$db->tableExists($table)) {
-                continue;
-            }
-            $readable = true;
-            $qb       = $db->getQueryBuilder();
-            $affected = $qb->delete($table)
-                ->where($qb->expr()->eq('board_id',    $qb->createNamedParameter($boardId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->andWhere($qb->expr()->eq('participant', $qb->createNamedParameter($teamId)))
-                ->andWhere($qb->expr()->eq('type',        $qb->createNamedParameter(7, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->executeStatement();
-
-            if ($affected > 0) {
-                $this->logger->debug('[TeamHub][DeckService] removeBoardAccess: circle ACL row removed', [
-                    'teamId' => $teamId, 'boardId' => $boardId,
-                    'table' => $table, 'app' => Application::APP_ID,
-                ]);
-                return true;
-            }
-        }
-        if (!$readable) {
-            throw new \RuntimeException('no Deck ACL table exists (deck_board_acl, deck_acl)');
+        // v4.20.38: a failure throws to the caller. 4.22.4: through Deck's
+        // AclMapper (removeTeamAcl) instead of a DELETE per ACL table.
+        if ($this->removeTeamAcl($boardId, $teamId)) {
+            $this->logger->debug('[TeamHub][DeckService] removeBoardAccess: team ACL row removed', [
+                'teamId' => $teamId, 'boardId' => $boardId, 'app' => Application::APP_ID,
+            ]);
+            return true;
         }
         $this->logger->warning('[TeamHub][DeckService] removeBoardAccess: no ACL row found', [
             'teamId' => $teamId, 'boardId' => $boardId, 'app' => Application::APP_ID,
@@ -1182,68 +914,24 @@ class DeckService {
     }
 
     /**
-     * Delete a specific board by ID (multi-resource-aware).
-     * Confirms the board exists, then deletes cards, stacks, ACL and board.
+     * Delete a specific board by ID, through Deck's `BoardMapper::delete()`
+     * (4.22.4). That takes the board's ACL rows, its stacks with their cards,
+     * and its labels with it; the DELETEs it replaces left the labels behind.
      * Reached only through ResourceService::deleteSpecificResource(), which
      * calls it for boards TeamHub created (v4.20.34).
      */
     public function deleteBoardById(int $boardId, \OCP\IDBConnection $db): array {
-        // Verify the board exists first.
-        $qb  = $db->getQueryBuilder();
-        $res = $qb->select('id')->from('deck_boards')
-            ->where($qb->expr()->eq('id', $qb->createNamedParameter($boardId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-            ->setMaxResults(1)->executeQuery();
-        $row = $res->fetch();
-        $res->closeCursor();
-
-        if (!$row) {
-            return ['deleted' => false, 'detail' => "Board {$boardId} not found"];
-        }
-
-        // Reuse the full delete logic via a synthetic teamId lookup —
-        // instead, inline the delete sequence directly using the known boardId.
-        return $this->deleteBoardByIdInternal($boardId, $db);
-    }
-
-    private function deleteBoardByIdInternal(int $boardId, \OCP\IDBConnection $db): array {
         try {
-            // Delete cards for each stack on this board.
-            $sqb  = $db->getQueryBuilder();
-            $sres = $sqb->select('id')->from('deck_stacks')
-                ->where($sqb->expr()->eq('board_id', $sqb->createNamedParameter($boardId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->executeQuery();
-            while ($srow = $sres->fetch()) {
-                $stackId = (int)$srow['id'];
-                try {
-                    $cqb = $db->getQueryBuilder();
-                    $cqb->delete('deck_cards')
-                        ->where($cqb->expr()->eq('stack_id', $cqb->createNamedParameter($stackId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                        ->executeStatement();
-                } catch (\Throwable) {}
-            }
-            $sres->closeCursor();
-
-            // Delete stacks.
-            $stqb = $db->getQueryBuilder();
-            $stqb->delete('deck_stacks')
-                ->where($stqb->expr()->eq('board_id', $stqb->createNamedParameter($boardId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->executeStatement();
-
-            // Delete ACL rows (both possible tables).
-            foreach (['deck_board_acl', 'deck_acl'] as $tbl) {
-                try {
-                    $aqb = $db->getQueryBuilder();
-                    $aqb->delete($tbl)
-                        ->where($aqb->expr()->eq('board_id', $aqb->createNamedParameter($boardId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                        ->executeStatement();
-                } catch (\Throwable) {}
+            $boardMapper = $this->container->get(\OCA\Deck\Db\BoardMapper::class);
+            try {
+                // 4th argument: allowDeleted, so a board already in Deck's
+                // trash is found too. Older Deck releases ignore it.
+                $board = $boardMapper->find($boardId, false, false, true);
+            } catch (\OCP\AppFramework\Db\DoesNotExistException) {
+                return ['deleted' => false, 'detail' => "Board {$boardId} not found"];
             }
 
-            // Delete the board itself.
-            $bqb = $db->getQueryBuilder();
-            $bqb->delete('deck_boards')
-                ->where($bqb->expr()->eq('id', $bqb->createNamedParameter($boardId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->executeStatement();
+            $boardMapper->delete($board);
 
             $this->logger->info('[TeamHub][DeckService] deleteBoardById: board deleted', [
                 'boardId' => $boardId, 'app' => Application::APP_ID,
@@ -1256,21 +944,6 @@ class DeckService {
             return ['deleted' => false, 'detail' => $e->getMessage()];
         }
     }
-
-    /**
-     * Create a Talk group room and add the circle as participant.
-     *
-     * Strategy (in order):
-     *   1. Talk RoomService PHP API — cleanest, no HTTP involved.
-     *   2. Talk Manager PHP API    — older Talk versions.
-     *   3. Direct DB insert        — version-stable last resort; never triggers
-     *                                Nextcloud local-access-rules blocks.
-     *
-    /**
-     * The previous implementation used a loopback HTTP call to the OCS API which
-     * fails on NC28+ when the server resolves to 127.0.0.1 / a private IP, because
-     * Nextcloud blocks outgoing requests to local addresses by default.
-     */
 
     /**
      * Fetch display metadata for a set of Deck card IDs in a single query.
@@ -1509,7 +1182,7 @@ class DeckService {
 
                     $cardId = $this->findCardIdByStackAndTitle($db, $stackId, $cardTitle);
                     if ($cardId !== null) {
-                        $this->assignCardToUser($db, $cardId, $uid);
+                        $this->assignCardToUser($cardId, $uid);
                     } else {
                         $this->logger->warning('[TeamHub][DeckService] Project management starter card: could not find card id after creation', [
                             'card' => $cardTitle, 'stackId' => $stackId, 'app' => Application::APP_ID,
@@ -1550,74 +1223,25 @@ class DeckService {
     }
 
     /**
-     * Assign $uid to $cardId — direct DB write, mirroring the exact
-     * (table, participantColumn) variant detection TimelineService already
-     * uses for READING assignees (deck_card_assigned_users vs
-     * deck_assigned_users; participant_uid vs participant — confirmed to
-     * differ across Deck versions/installs, see TimelineService's docblock).
-     * Bypasses AssignmentService::assignUser(), which threw an unexplained
-     * "Cannot use object of type CardDetails as array" on every call in
-     * testing — likely triggered by one of its own injected dependencies
-     * (NotificationHelper/ActivityManager), not by TeamHub's input, and not
-     * worth chasing further given this codebase's own established fallback.
+     * Assign $uid to $cardId through Deck's AssignmentMapper (4.22.4).
      *
-     * Does NOT gate on DbIntrospectionService::getTableColumns() — per
-     * TimelineService's own hard-won lesson (3.86.1), introspection can
-     * silently return [] for a table that genuinely exists but is low-row-
-     * count or where INFORMATION_SCHEMA access is restricted. Tries the
-     * INSERT directly per variant instead; a missing table throws
-     * SQLSTATE[42S02] and moves to the next variant. A missing `type` column
-     * retries the same (table, participantColumn) pair without it.
+     * Not `AssignmentService::assignUser()`, which threw "Cannot use object
+     * of type CardDetails as array" on every call in testing. The mapper is
+     * the layer under it: Deck's own table and column names, no guessing.
+     * It replaces a direct insert that tried four table and column variants
+     * in turn. Best effort: a starter card without an assignee is fine.
      */
-    private function assignCardToUser(\OCP\IDBConnection $db, int $cardId, string $uid): void {
-        $variants = [
-            ['deck_card_assigned_users', 'participant_uid'],
-            ['deck_card_assigned_users', 'participant'],
-            ['deck_assigned_users',      'participant_uid'],
-            ['deck_assigned_users',      'participant'],
-        ];
-        foreach ($variants as [$table, $participantColumn]) {
-            if ($this->tryInsertAssignment($db, $table, $participantColumn, $cardId, $uid, true)) {
-                return;
-            }
-        }
-        $this->logger->warning('[TeamHub][DeckService] assignCardToUser: no working table variant found', [
-            'cardId' => $cardId, 'app' => Application::APP_ID,
-        ]);
-    }
-
-    /**
-     * One INSERT attempt for a single (table, participantColumn) variant.
-     * Mirrors TimelineService::fetchDeckAssigneesForVariant's two-failure-mode
-     * handling: a missing table (SQLSTATE[42S02]) returns false so the caller
-     * moves to the next variant; a missing `type` column retries the same
-     * table/column pair once without it, since `type` isn't present on every
-     * Deck version's assignee table.
-     */
-    private function tryInsertAssignment(\OCP\IDBConnection $db, string $table, string $participantColumn, int $cardId, string $uid, bool $withType): bool {
+    private function assignCardToUser(int $cardId, string $uid): void {
         try {
-            $qb = $db->getQueryBuilder();
-            $qb->insert($table)
-                ->setValue('card_id', $qb->createNamedParameter($cardId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-                ->setValue($participantColumn, $qb->createNamedParameter($uid));
-            if ($withType) {
-                // Deck convention: 0=user, 1=group, 2=circle (confirmed via
-                // TimelineService's existing read-side type filter).
-                $qb->setValue('type', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT));
-            }
-            $qb->executeStatement();
-            return true;
+            $assignment = new \OCA\Deck\Db\Assignment();
+            $assignment->setCardId($cardId);
+            $assignment->setParticipant($uid);
+            $assignment->setType(\OCA\Deck\Db\Assignment::TYPE_USER);
+            $this->container->get(\OCA\Deck\Db\AssignmentMapper::class)->insert($assignment);
         } catch (\Throwable $e) {
-            $msg = $e->getMessage();
-            if ($withType && !str_contains($msg, '42S02') && !str_contains($msg, 'not found')) {
-                // Table exists but rejected the `type` column — retry without it.
-                return $this->tryInsertAssignment($db, $table, $participantColumn, $cardId, $uid, false);
-            }
-            $this->logger->debug('[TeamHub][DeckService] assignCardToUser variant failed, trying next', [
-                'table' => $table, 'participantColumn' => $participantColumn,
-                'error' => $msg, 'app' => Application::APP_ID,
+            $this->logger->warning('[TeamHub][DeckService] assignCardToUser: Deck did not save the assignment', [
+                'cardId' => $cardId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
             ]);
-            return false;
         }
     }
 

@@ -50,7 +50,7 @@
                         :placeholder="t('teamhub', 'https://… or apps/collectives/…')"
                         :error="!!urlError"
                         :helper-text="urlError || t('teamhub', 'Use https://… for external links or apps/… for Nextcloud apps (opens in iframe)')"
-                        @input="validateUrl" />
+                        @update:model-value="validateUrl" />
                 </div>
                 <NcButton
                     variant="primary"

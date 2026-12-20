@@ -14,7 +14,7 @@
 
 		<NcNoteCard v-if="error" type="error">
 			{{ error }}
-			<template #action>
+			<template #actions>
 				<NcButton variant="secondary" @click="load">{{ t('teamhub', 'Try again') }}</NcButton>
 			</template>
 		</NcNoteCard>
@@ -258,6 +258,11 @@ export default {
 /* The label carries the tile, so it is set in the same weight as a section
    heading rather than as supporting text. */
 .svc-stats-w__label {
+	/* Nextcloud gives every <dt> a 130px width, padding and end alignment. */
+	width: auto;
+	padding: 0;
+	text-align: center;
+	white-space: normal;
 	font-size: var(--th-font-meta, 13px);
 	font-weight: var(--th-font-weight-semibold, 600);
 }
@@ -265,6 +270,7 @@ export default {
 .svc-stats-w__value {
 	display: flex;
 	justify-content: center;
+	padding: 0;
 	margin: 0;
 }
 
@@ -318,6 +324,16 @@ export default {
 	.svc-stats-w__num {
 		text-align: end;
 		white-space: nowrap;
+	}
+
+	// v4.22.52 — the headings break in a narrow column; on one line they
+	// pushed the table out of the card.
+	thead .svc-stats-w__num {
+		white-space: normal;
+	}
+
+	tbody th {
+		overflow-wrap: anywhere;
 	}
 }
 

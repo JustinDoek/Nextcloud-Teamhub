@@ -658,6 +658,46 @@ class CollectivesService {
     }
 
     /**
+     * The id of the collective that claims this circle, or null when there is
+     * none or Collectives is not installed (v4.22.42, DESIGN §2.333).
+     *
+     * Asked of Collectives itself, not of TeamHub's per-team pointer: the
+     * adoption sweep asks about circles TeamHub has never seen. Trash
+     * included, because a trashed collective keeps its circle and its
+     * `CFG_APP` claim until it is purged.
+     *
+     * @throws \RuntimeException when Collectives could not be asked, so a
+     *                           caller can tell "no collective" from "no answer"
+     */
+    public function collectiveIdForCircle(string $circleId): ?int {
+        if ($circleId === '' || !$this->isInstalled()) {
+            return null;
+        }
+        $row = $this->fetchCollectiveRow($circleId, true);
+        if ($row === null) {
+            return null;
+        }
+        $id = 0;
+        try { $id = (int)$row->getId(); } catch (\Throwable) {}
+        return $id > 0 ? $id : null;
+    }
+
+    /**
+     * Drop TeamHub's pointer to a team's collective and leave the collective
+     * exactly as it is (v4.22.42): the removal of an adopted team whose circle
+     * Collectives claims. Unlike {@see unbindTeamCollective()}, the id goes
+     * too, because the team is leaving TeamHub altogether.
+     */
+    public function forgetTeamCollective(string $teamId): void {
+        $this->config->deleteAppValue(Application::APP_ID, self::CFG_COLLECTIVE_ID . $teamId);
+        $this->config->deleteAppValue(Application::APP_ID, self::CFG_ENABLED       . $teamId);
+        $this->invalidateCache($teamId);
+        $this->logger->info('[TeamHub][CollectivesService] forgot the team\'s collective (collective left intact)', [
+            'teamId' => $teamId, 'app' => Application::APP_ID,
+        ]);
+    }
+
+    /**
      * The team's collective row straight from Collectives' own mapper.
      *
      * `CollectiveMapper::findByCircleId` is the surface 4.5.35 settled on as
@@ -1604,6 +1644,7 @@ class CollectivesService {
                     )
                 )
                 ->where($qb->expr()->eq('m.user_id', $qb->createNamedParameter($uid)))
+                ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'm.instance'))
                 ->setMaxResults(1);
             $res = $qb->executeQuery();
             $row = $res->fetch();

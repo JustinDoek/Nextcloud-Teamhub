@@ -63,9 +63,6 @@ return [
         // v4.6.26 — literal segment, like /all and /manage above. Safe beside
         // the {userId} route below it: that one is DELETE-only.
         ['name' => 'team#getTeamMailComposeUrl',   'url' => '/api/v1/teams/{teamId}/members/mail',            'verb' => 'GET'],
-        // v4.20.3 — the team's switch for it. Three segments after members/,
-        // so it cannot collide with {userId} (DELETE) or {userId}/level (PUT).
-        ['name' => 'team#saveMemberMailConfig',    'url' => '/api/v1/teams/{teamId}/members/mail/config',     'verb' => 'PUT'],
         ['name' => 'team#removeMember',           'url' => '/api/v1/teams/{teamId}/members/{userId}',        'verb' => 'DELETE'],
         ['name' => 'team#updateMemberLevel',      'url' => '/api/v1/teams/{teamId}/members/{userId}/level',  'verb' => 'PUT'],
         ['name' => 'team#getPendingRequests',     'url' => '/api/v1/teams/{teamId}/pending-requests',        'verb' => 'GET'],
@@ -74,6 +71,7 @@ return [
 
         // Team resources & activity
         ['name' => 'team#getTeamResources',       'url' => '/api/v1/teams/{teamId}/resources',               'verb' => 'GET'],
+        ['name' => 'federatedGrant#forMember',    'url' => '/api/v1/teams/{teamId}/federated-resources',     'verb' => 'GET'],
 
         // Tasks (NC Tasks app — VTODO objects in the team calendar)
         ['name' => 'team#getTeamTasks',           'url' => '/api/v1/teams/{teamId}/tasks',                   'verb' => 'GET'],
@@ -300,6 +298,15 @@ return [
         // and its own controller: every /teams/{teamId} route above answers
         // for a team this server owns and runs through the registry gate.
         ['name' => 'federatedTeam#show',       'url' => '/api/v1/federated-teams/{teamId}',            'verb' => 'GET'],
+        // v4.22.16 — a call on that team, forwarded signed to the server that
+        // owns it (DESIGN §2.325). `path` takes the rest of the URL.
+        ['name' => 'federatedTeam#proxyBanner', 'url' => '/api/v1/federated-teams/{teamId}/banner', 'verb' => 'GET'],
+        ['name' => 'federatedTeam#proxyGet',   'url' => '/api/v1/federated-teams/{teamId}/proxy/{path}', 'verb' => 'GET',    'requirements' => ['path' => '.+']],
+        ['name' => 'federatedTeam#proxyPost',  'url' => '/api/v1/federated-teams/{teamId}/proxy/{path}', 'verb' => 'POST',   'requirements' => ['path' => '.+']],
+        ['name' => 'federatedTeam#proxyPut',   'url' => '/api/v1/federated-teams/{teamId}/proxy/{path}', 'verb' => 'PUT',    'requirements' => ['path' => '.+']],
+        ['name' => 'federatedTeam#federationStatus', 'url' => '/api/v1/admin/federation/status', 'verb' => 'GET'],
+        ['name' => 'federatedTeam#setFederationStatus', 'url' => '/api/v1/admin/federation/status/{key}', 'verb' => 'PUT', 'requirements' => ['key' => '\w+']],
+        ['name' => 'federatedTeam#proxyDelete', 'url' => '/api/v1/federated-teams/{teamId}/proxy/{path}', 'verb' => 'DELETE', 'requirements' => ['path' => '.+']],
         // v4.11.32 — directory groups waiting for a team (DESIGN §2.166).
         // Admin-only, one home; see IdpGroupController's note on why these
         // are not #[NoAdminRequired] the way the adoption routes are.
@@ -809,8 +816,6 @@ return [
         ['name' => 'presenceUser#getTemplate',       'url' => '/api/v1/presence/template',          'verb' => 'GET'],
         ['name' => 'presenceUser#getTypes',          'url' => '/api/v1/presence/types',             'verb' => 'GET'],
         ['name' => 'presenceUser#getLocations',      'url' => '/api/v1/presence/locations',         'verb' => 'GET'],
-        ['name' => 'presenceUser#setTemplateCell',   'url' => '/api/v1/presence/template/cell',    'verb' => 'PUT'],
-        ['name' => 'presenceUser#saveTemplateBulk',  'url' => '/api/v1/presence/template/bulk',    'verb' => 'PUT'],
         ['name' => 'presenceUser#materialiseNow',    'url' => '/api/v1/presence/slots/materialise','verb' => 'POST'],
         ['name' => 'presenceUser#getSlots',          'url' => '/api/v1/presence/slots',             'verb' => 'GET'],
         ['name' => 'presenceUser#overrideSlot',      'url' => '/api/v1/presence/slots/override',   'verb' => 'PUT'],
@@ -858,7 +863,7 @@ return [
         ['name' => 'shiftType#update',  'url' => '/api/v1/admin/shift-types/{id}', 'verb' => 'PUT'],
         ['name' => 'shiftType#destroy', 'url' => '/api/v1/admin/shift-types/{id}', 'verb' => 'DELETE'],
 
-        // v4.13.71 — statistics, staffing, and a person's own availability.
+        // v4.13.71 — statistics and staffing.
         ['name' => 'roster#myStats',   'url' => '/api/v1/teams/{teamId}/roster/stats/me',                      'verb' => 'GET'],
         ['name' => 'roster#teamStats', 'url' => '/api/v1/teams/{teamId}/roster/stats/team',                    'verb' => 'GET'],
         ['name' => 'roster#staffing',  'url' => '/api/v1/teams/{teamId}/roster/shifts/{shiftId}/staffing',     'verb' => 'GET'],
@@ -866,8 +871,9 @@ return [
         // action, busy or free. Member level, own shifts only (DESIGN §2.250).
         ['name' => 'roster#calendarWeek',     'url' => '/api/v1/teams/{teamId}/roster/calendar',  'verb' => 'GET'],
         ['name' => 'roster#exportToCalendar', 'url' => '/api/v1/teams/{teamId}/roster/calendar',  'verb' => 'POST'],
-        ['name' => 'shiftAvailability#show', 'url' => '/api/v1/people/shift-availability', 'verb' => 'GET'],
-        ['name' => 'shiftAvailability#save', 'url' => '/api/v1/people/shift-availability', 'verb' => 'PUT'],
+        // v4.22.59 — My week: the caller's own hours, workplaces and shift times.
+        ['name' => 'personalWeek#show', 'url' => '/api/v1/people/week', 'verb' => 'GET'],
+        ['name' => 'personalWeek#save', 'url' => '/api/v1/people/week', 'verb' => 'PUT'],
         ['name' => 'presenceTeam#suggestTimeslots', 'url' => '/api/v1/teams/{teamId}/presence/suggest-timeslots', 'verb' => 'GET'],
         ['name' => 'presenceTeam#saveConfig',  'url' => '/api/v1/teams/{teamId}/presence/config', 'verb' => 'PUT'],
 

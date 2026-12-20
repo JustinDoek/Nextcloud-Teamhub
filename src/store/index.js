@@ -1,6 +1,6 @@
 // Vue import removed — not needed in Vuex 4 store
 import { createStore } from 'vuex'
-import { generateUrl } from '@nextcloud/router'
+import { generateUrl, generateOcsUrl } from '@nextcloud/router'
 import axios from '@nextcloud/axios'
 import { getCurrentUser } from '@nextcloud/auth'
 import { getCanonicalLocale } from '@nextcloud/l10n'
@@ -9,6 +9,7 @@ import { fileOpenUrl, isNarrowViewport, withoutSidebarRequest } from '../lib/fil
 import { reconcileTeams } from '../lib/teamListReconcile.js'
 import { mergeMessages } from '../lib/messageStreamMerge.js'
 import { withKeptReactions } from '../lib/reactions.js'
+import { remoteBannerPath } from '../lib/federatedProxy.js'
 import { fetchTalkRoom } from '../lib/talkApi.js'
 import { roomStatus } from '../lib/talkChat.js'
 import {
@@ -61,6 +62,12 @@ export default createStore({
         // Rides in the same preference blob, hence the same SET_TEAM_GROUPS.
         expandedTeams: {},
         currentTeamId: null,
+        // v4.22.16 (DESIGN §2.325) - the open team is one another server owns
+        // and that server answered: its modules load through the proxy and
+        // TeamView draws it. `remoteTeamState` says how far it got, so App.vue
+        // can fall back to the roster with the owner's reason.
+        currentTeamIsRemote: false,
+        remoteTeamState: null,
         currentView: 'msgstream',
         // v4.11.7 — which pane the Services tab opens on: 'services' (the
         // team's own services and the builder) or 'requests' (the desk's
@@ -269,8 +276,8 @@ export default createStore({
         // phase (advanced only): initiation|planning|execution|closing.
         project: { isProject: false, mode: null, phase: null, startDate: null, targetEnd: null },
         // OpenProject link facts (v4.9.3, Phase 1). Ride the layout bundle
-        // like collectivesConfig. `available` is instance-level (the official
-        // integration app is usable for this user); `eligible` (the team is
+        // like collectivesConfig. `available` is instance-level (TeamHub's
+        // OpenProject connection is configured); `eligible` (the team is
         // of the OpenProject template), `linked` and `project` are per team;
         // `stale` says the link was made against another OpenProject host.
         // Both OpenProject widgets gate on `eligible && linked`. v4.9.16 —
@@ -664,23 +671,6 @@ export default createStore({
             if (!Array.isArray(teams)) return
             state.teams = reconcileTeams(state.teams, teams, state.currentTeamId)
         },
-        /**
-         * v4.20.0 — Email all members switched on or off in Manage team.
-         * Looks inside `sub_teams` too: the sidebar nests sub-team rows
-         * under their parent, and each carries its own flag.
-         */
-        SET_TEAM_MEMBER_MAIL_ENABLED(state, { teamId, enabled }) {
-            for (const team of state.teams) {
-                if (team.id === teamId) {
-                    team.member_mail_enabled = !!enabled
-                }
-                for (const sub of team.sub_teams || []) {
-                    if (sub.id === teamId) {
-                        sub.member_mail_enabled = !!enabled
-                    }
-                }
-            }
-        },
         UPDATE_TEAM_IMAGE(state, { teamId, imageUrl }) {
             const team = state.teams.find(t => t.id === teamId)
             if (team) {
@@ -689,6 +679,8 @@ export default createStore({
             }
         },
         SET_CURRENT_TEAM(state, id) { state.currentTeamId = id },
+        SET_CURRENT_TEAM_IS_REMOTE(state, value) { state.currentTeamIsRemote = value === true },
+        SET_REMOTE_TEAM_STATE(state, value) { state.remoteTeamState = value },
         SET_VIEW(state, view) {
             // Leaving the files view discards any one-off file override so the
             // files tab reverts to the team folder next time it is opened.
@@ -1561,16 +1553,50 @@ export default createStore({
             commit('SET_TEAM_TAB_ORDER', [])
             commit('SET_DASHBOARD_CONFIG', { hidden_widgets: [], default_tab: 'msgstream' })
 
-            // v4.14.15 - a team another server owns stops here, with the
-            // resets above done and none of the fetches below started
-            // (DESIGN 2.256). Every one of them reads a TeamHub table keyed
-            // by team_id on *this* instance, and for this team those tables
-            // live on the owner's: the requests would answer empty at best
-            // and 404 at worst, and `markTeamSeen` would write a local
-            // last-seen row for a message stream that is not here. App.vue
-            // renders RemoteTeamView for these, which fetches the one
-            // read-only endpoint that does apply.
+            // v4.14.15 - a team another server owns does not load from this
+            // server's tables (DESIGN 2.256): they hold nothing for it, and
+            // `markTeamSeen` would write a local last-seen row for a message
+            // stream that is not here.
+            // v4.22.16 (DESIGN 2.325) - its modules load from the owner
+            // instead. The interceptor in src/lib/federatedProxy.js sends
+            // every call naming this team through the proxy, so the fetches
+            // are the ordinary ones. The owner is asked for the team first:
+            // when it does not answer, or runs a TeamHub that cannot serve
+            // it, App.vue shows RemoteTeamView with the reason. The resources
+            // and integrations stay away: they are the owner's apps, reached
+            // through each app's own federation, not through this proxy.
+            commit('SET_CURRENT_TEAM_IS_REMOTE', false)
+            commit('SET_REMOTE_TEAM_STATE', null)
             if (state.teams.find(team => team.id === teamId)?.is_remote === true) {
+                commit('SET_REMOTE_TEAM_STATE', { teamId, status: 'loading', message: '' })
+                try {
+                    await axios.get(generateUrl(`/apps/teamhub/api/v1/teams/${teamId}`))
+                } catch (e) {
+                    if (state.currentTeamId === teamId) {
+                        commit('SET_REMOTE_TEAM_STATE', {
+                            teamId,
+                            status: 'unavailable',
+                            message: typeof e?.response?.data?.error === 'string' ? e.response.data.error : '',
+                        })
+                    }
+                    return
+                }
+                if (state.currentTeamId !== teamId) {
+                    return
+                }
+                commit('SET_REMOTE_TEAM_STATE', { teamId, status: 'ready', message: '' })
+                commit('SET_CURRENT_TEAM_IS_REMOTE', true)
+                // v4.22.19 (DESIGN §2.327) - and its resources: this person's
+                // copies on this server of the Talk conversation, Deck boards,
+                // team folder and calendars the owner shared with them.
+                await Promise.all([
+                    dispatch('fetchMessages', teamId),
+                    dispatch('fetchMembers', teamId),
+                    dispatch('fetchAllEffectiveMembers', teamId),
+                    dispatch('fetchResources', teamId),
+                    dispatch('fetchWebLinks', teamId),
+                    dispatch('fetchMessageSettings', teamId),
+                ])
                 return
             }
 
@@ -1601,7 +1627,7 @@ export default createStore({
          * same facts on the paths where TeamView never mounts, and two copies of
          * a 13-commit sequence is exactly the drift this refactor removes.
          */
-        async loadTeamLayout({ commit }, teamId) {
+        async loadTeamLayout({ commit, state }, teamId) {
             const { data } = await axios.get(generateUrl(`/apps/teamhub/api/v1/teams/${teamId}/layout`))
             // Presence module flag and per-team config both arrive with layout — no race.
             if (typeof data.presenceModuleEnabled === 'boolean') {
@@ -1652,7 +1678,16 @@ export default createStore({
             // two facts above: switching from a team with a banner to one
             // without must clear the strip, not leave the previous team's
             // picture on screen.
-            commit('SET_TEAM_BANNER', data.teamBanner ?? null)
+            // v4.22.17 - a team another server owns: the owner's layout names
+            // the owner's banner route, so the picture is fetched through
+            // this server's banner proxy instead (DESIGN §2.325).
+            const layoutTeam = (state.teams || []).find(team => team.id === teamId)
+            if (layoutTeam?.is_remote === true) {
+                const path = remoteBannerPath(teamId, data.teamBanner?.url ?? null)
+                commit('SET_TEAM_BANNER', path ? { url: generateUrl(path) } : null)
+            } else {
+                commit('SET_TEAM_BANNER', data.teamBanner ?? null)
+            }
             // Budget integration (v3.92.0) — per-team toggle rides along
             // with the layout, same pattern as timelineConfig.
             if (data.budgetConfig) {
@@ -2247,11 +2282,25 @@ export default createStore({
                     if (state.currentTeamId !== teamId) return
                     const boardId = board.board_id ?? board
                     try {
-                        const { data } = await axios.get(
-                            generateUrl(`/apps/deck/api/v1.0/boards/${boardId}/stacks`),
-                            { headers: { 'OCS-APIRequest': 'true' } }
-                        )
-                        ;(Array.isArray(data) ? data : []).forEach(stack => {
+                        // v4.22.19 (DESIGN §2.327) - a board another server
+                        // shared (a team another server owns) is read through
+                        // Deck's OCS API, which fetches it from that server;
+                        // the REST route answers only for boards kept here.
+                        let stacks
+                        if (board.external === true) {
+                            const { data } = await axios.get(
+                                generateOcsUrl('/apps/deck/api/v1.0/stacks/{boardId}', { boardId }),
+                                { headers: { 'OCS-APIRequest': 'true' } },
+                            )
+                            stacks = data?.ocs?.data
+                        } else {
+                            const { data } = await axios.get(
+                                generateUrl(`/apps/deck/api/v1.0/boards/${boardId}/stacks`),
+                                { headers: { 'OCS-APIRequest': 'true' } }
+                            )
+                            stacks = data
+                        }
+                        ;(Array.isArray(stacks) ? stacks : []).forEach(stack => {
                             ;(stack.cards || []).forEach(card => {
                                 if (card.archived || card.done) return
 

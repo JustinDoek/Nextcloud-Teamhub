@@ -34,6 +34,7 @@
                     'manage-tab--muted': !!tab.unavailable,
                 }"
                 :aria-disabled="tab.unavailable ? 'true' : null"
+                :aria-current="activeTab === tab.key ? 'true' : undefined"
                 @click="activeTab = tab.key">
                 <component :is="tab.icon" :size="ICON_BODY" />
                 {{ tab.label }}
@@ -366,29 +367,8 @@
                         :clearable="false" />
                 </div>
 
-                <!-- v4.20.0 — Email all members on or off. Off hides the
-                     sidebar action for everyone in the team, admins
-                     included, and the compose endpoint refuses. The value
-                     rides each sidebar team row, so there is nothing to
-                     load here. -->
-                <div class="manage-section__row">
-                    <div class="manage-section__row-info">
-                        <span class="manage-section__row-title">{{ t('teamhub', 'Email all members') }}</span>
-                        <span class="manage-section__row-desc">{{ t('teamhub', 'Let members write one email to the whole team from the team menu in the sidebar.') }}</span>
-                    </div>
-                    <NcCheckboxRadioSwitch
-                        type="switch"
-                        :model-value="memberMailEnabled"
-                        :disabled="savingMemberMail"
-                        :aria-label="t('teamhub', 'Allow emailing all members of this team')"
-                        @update:model-value="saveMemberMailEnabled" />
-                </div>
-
                 <p v-if="meetingSettingsError" class="manage-settings-error">
                     {{ meetingSettingsError }}
-                </p>
-                <p v-if="memberMailError" class="manage-settings-error" role="alert">
-                    {{ memberMailError }}
                 </p>
             </div>
 
@@ -2421,17 +2401,20 @@
                                                 v-model="lane.editorSearch"
                                                 class="teamhub-budget-cfg__input teamhub-budget-cfg__input--narrow"
                                                 :placeholder="t('teamhub', 'Add editor')"
-                                                @input="onEditorSearchInput(lane)"
+                                                @update:model-value="onEditorSearchInput(lane)"
                                                 label-outside
                                                 :aria-label="t('teamhub', 'Add editor')" />
                                             <ul v-if="lane.editorSuggestions && lane.editorSuggestions.length" class="teamhub-budget-cfg__editor-suggestions">
                                                 <li
                                                     v-for="s in lane.editorSuggestions"
-                                                    :key="'s-' + lane.laneId + '-' + s.uid"
-                                                    class="teamhub-budget-cfg__editor-suggestion"
-                                                    @mousedown.prevent="addEditor(lane, s)">
-                                                    {{ s.displayName }}
-                                                    <span class="teamhub-budget-cfg__editor-suggestion-uid">{{ s.uid }}</span>
+                                                    :key="'s-' + lane.laneId + '-' + s.uid">
+                                                    <button
+                                                        type="button"
+                                                        class="th-picker-row"
+                                                        @click="focusPickerField($event); addEditor(lane, s)">
+                                                        {{ s.displayName }}
+                                                        <span class="teamhub-budget-cfg__editor-suggestion-uid">{{ s.uid }}</span>
+                                                    </button>
                                                 </li>
                                             </ul>
                                         </div>
@@ -2912,7 +2895,7 @@
                         class="manage-owner-input"
                         :placeholder="t('teamhub', 'Search team members…')"
                         autocomplete="off"
-                        @input="onOwnerSearchInput"
+                        @update:model-value="onOwnerSearchInput"
                         label-outside
                         :aria-label="t('teamhub', 'Search team members')" />
 
@@ -2920,20 +2903,23 @@
                     <ul v-if="ownerSuggestions.length" class="manage-owner-suggestions">
                         <li
                             v-for="u in ownerSuggestions"
-                            :key="u.id"
-                            class="manage-owner-suggestion"
-                            @mousedown.prevent="selectOwnerSuggestion(u)">
-                            <NcAvatar :user="u.id" :display-name="u.displayName" :size="24" :hide-status="true" :disable-menu="true" />
-                            <span class="manage-owner-suggestion__name">{{ u.displayName }}</span>
-                            <!-- v4.8.35 — an inherited candidate says where they
-                                 come from, so it is clear before choosing that
-                                 this person reaches the team through a group and
-                                 will be given a direct membership by the
-                                 transfer. Reuses the Members tab's own string. -->
-                            <span v-if="u.via" class="manage-owner-suggestion__via">
-                                {{ t('teamhub', 'via {source}', { source: u.via }) }}
-                            </span>
-                            <span class="manage-owner-suggestion__uid">{{ u.id }}</span>
+                            :key="u.id">
+                            <button
+                                type="button"
+                                class="th-picker-row"
+                                @click="focusPickerField($event); selectOwnerSuggestion(u)">
+                                <NcAvatar :user="u.id" :display-name="u.displayName" :size="24" :hide-status="true" :disable-menu="true" />
+                                <span class="manage-owner-suggestion__name">{{ u.displayName }}</span>
+                                <!-- v4.8.35 — an inherited candidate says where they
+                                     come from, so it is clear before choosing that
+                                     this person reaches the team through a group and
+                                     will be given a direct membership by the
+                                     transfer. Reuses the Members tab's own string. -->
+                                <span v-if="u.via" class="manage-owner-suggestion__via">
+                                    {{ t('teamhub', 'via {source}', { source: u.via }) }}
+                                </span>
+                                <span class="manage-owner-suggestion__uid">{{ u.id }}</span>
+                            </button>
                         </li>
                     </ul>
                 </div>
@@ -2972,7 +2958,11 @@
                  kept so the existing 3 px error border-left and other
                  danger-scoped styling still applies. -->
             <div class="manage-section manage-section--danger">
-                <h2>{{ t('teamhub', 'Delete team') }}</h2>
+                <!-- v4.22.42 (DESIGN §2.333) — a team another app claims is
+                     removed from TeamHub, never destroyed: the heading, the
+                     text and the button say so, and name where to delete the
+                     rest. -->
+                <h2>{{ teamClaim ? t('teamhub', 'Remove from TeamHub') : t('teamhub', 'Delete team') }}</h2>
 
                 <!-- Pending deletion — team is hidden, grace period is running -->
                 <div
@@ -3008,7 +2998,11 @@
                              same words. Retired; the section heading now
                              owns that label. -->
                         <span class="manage-danger-desc">{{ deleteTeamDescription }}</span>
-                        <span class="manage-danger-warning" role="note">
+                        <span v-if="teamClaim" class="manage-danger-warning" role="note">
+                            <AlertIcon :size="ICON_BODY" aria-hidden="true" />
+                            <span>{{ teamClaimMessage }}</span>
+                        </span>
+                        <span v-else class="manage-danger-warning" role="note">
                             <AlertIcon :size="ICON_BODY" aria-hidden="true" />
                             <span>{{ t('teamhub', 'Heads up: any app resource connected to this team (calendar, folder, board, conversation) will be permanently deleted along with the team. Even if it was created outside TeamHub. To preserve a connected resource, remove this team from its sharing permissions before deleting the team.') }}</span>
                         </span>
@@ -3016,7 +3010,7 @@
                     <NcButton
                         variant="error"
                         :disabled="archiving || deleting || archiveStatusLoading || (archiveStatusRow && archiveStatusRow.status === 'pending')"
-                        :aria-label="t('teamhub', 'Delete this team')"
+                        :aria-label="teamClaim ? t('teamhub', 'Remove this team from TeamHub') : t('teamhub', 'Delete this team')"
                         @click="onDeleteTeamClicked">
                         <template #icon>
                             <NcLoadingIcon v-if="archiving || archiveStatusLoading || deleting" :size="ICON_BODY" />
@@ -3024,7 +3018,7 @@
                         </template>
                         {{ archiveStatusRow && archiveStatusRow.status === 'failed'
                             ? t('teamhub', 'Retry delete')
-                            : t('teamhub', 'Delete team') }}
+                            : (teamClaim ? t('teamhub', 'Remove from TeamHub') : t('teamhub', 'Delete team')) }}
                     </NcButton>
                 </div>
             </div>
@@ -3040,11 +3034,12 @@
             <!-- No-archive delete confirmation dialog -->
             <NcDialog
                 v-if="pendingNoArchiveDelete"
-                :name="t('teamhub', 'Delete team {name}?', { name: team.name })"
+                :name="teamClaim ? t('teamhub', 'Remove {name} from TeamHub?', { name: team.name }) : t('teamhub', 'Delete team {name}?', { name: team.name })"
                 :open="true"
                 @update:open="cancelNoArchiveDelete">
                 <template #default>
                     <p class="mtv-dialog__paragraph mtv-dialog__paragraph--spacious">{{ noArchiveDeleteMessage }}</p>
+                    <p v-if="teamClaim" class="mtv-dialog__paragraph mtv-dialog__paragraph--spacious">{{ teamClaimMessage }}</p>
                     <p class="mtv-dialog__paragraph mtv-dialog__paragraph--last mtv-dialog__paragraph--danger">
                         {{ t('teamhub', 'This action cannot be undone.') }}
                     </p>
@@ -3058,7 +3053,7 @@
                             <NcLoadingIcon v-if="deleting" :size="ICON_BODY" />
                             <Delete v-else :size="ICON_BODY" />
                         </template>
-                        {{ t('teamhub', 'Yes, delete team') }}
+                        {{ teamClaim ? t('teamhub', 'Yes, remove from TeamHub') : t('teamhub', 'Yes, delete team') }}
                     </NcButton>
                 </template>
             </NcDialog>
@@ -3188,6 +3183,7 @@ import { translate as t, translatePlural as n } from '@nextcloud/l10n'
 import { getCurrentUser } from '@nextcloud/auth'
 import { generateUrl } from '@nextcloud/router'
 import { showSuccess, showError } from '@nextcloud/dialogs'
+import { confirmAction } from '../lib/confirmAction.js'
 import AccountCheckOutline from 'vue-material-design-icons/AccountCheckOutline.vue'
 import axios from '@nextcloud/axios'
 import { teamImageUrl, uploadTeamsAvatar, removeTeamsAvatar } from '../lib/teamAvatar.js'
@@ -3265,6 +3261,7 @@ import { ICON_INLINE, ICON_TOOLBAR, ICON_NAV, ICON_BODY, ICON_LARGE, ICON_XL } f
 // wording. The server sends the key, the stored label and `isSeeded`; this is
 // the one function that turns those three into the name a user should read.
 import { FIELD as POLICY_FIELD, dependencyNote, profileDisplayName } from '../constants/policy.js'
+import { focusPickerField } from '../lib/pickerFocus.js'
 
 // Circles config bitmask constants — canonical values from circlesConfig.js.
 // These MUST match OCA\Circles\Model\Circle::CFG_* in the Circles app.
@@ -3446,9 +3443,6 @@ export default {
             dashboardError: null,
             meetingSettingsSaved: false,
             meetingSettingsError: null,
-            // v4.20.0 — Email all members switch (Settings → Permissions).
-            savingMemberMail: false,
-            memberMailError: null,
             // Owner transfer
             ownerSearch: '',
             ownerSuggestions: [],
@@ -3459,6 +3453,9 @@ export default {
             // Archive status (fetched when danger tab opens)
             archiveStatusRow: null,
             archiveStatusLoading: false,
+            // v4.22.42 — the app that claims this team's circle
+            // ('collectives' | 'app'), or null. From the archive status call.
+            teamClaim: null,
             // ── Expiration date (v4.6.13) ──────────────────────────────────
             // { eligible, expiry, request, warningDays } from
             // GET /teams/{id}/expiry. Null until the Maintenance tab is opened.
@@ -3556,15 +3553,6 @@ export default {
         // v4.6.15 — presenceConfig / decisionsConfig / timelineConfig joined the
         // list so the watchers below see the toggles this view itself commits.
         ...mapState(['intravoxAvailable', 'collectivesConfig', 'resourceWarningFocus', 'presenceModuleEnabled', 'decisionsModuleEnabled', 'presenceConfig', 'decisionsConfig', 'timelineConfig', 'project', 'projectTabFocus', 'manageTeamDeepLink', 'dashboardConfig', 'availableTabs', 'dashboardWidgetCatalog', 'teamType', 'openProjectConfig', 'licensed', 'resources', 'serviceDeskConfig', 'availableTabsTeamId', 'loading']),
-
-        /**
-         * v4.20.0 — read from the sidebar team row, the same field that
-         * decides whether the sidebar offers the action. Only an explicit
-         * `false` is off: a row from before this field existed means on.
-         */
-        memberMailEnabled() {
-            return this.team?.member_mail_enabled !== false
-        },
 
         /**
          * v4.5.35 — the Collective toggle has three states, not two.
@@ -3908,8 +3896,38 @@ export default {
             return this.normalPendingResources.filter(r => this.isResourceUnavailable(r))
         },
 
+        /**
+         * v4.22.42 (DESIGN §2.333) — where the rest of a claimed team is
+         * deleted: TeamHub removes only its own part.
+         */
+        teamClaimMessage() {
+            return this.teamClaim === 'collectives'
+                ? t('teamhub', 'This team stays in Nextcloud because Collectives manages it. To remove it completely, delete the collective in Collectives.')
+                : t('teamhub', 'This team stays in Nextcloud because another app manages it. To remove it completely, delete it in the app that manages it.')
+        },
+
+        /** What removing a claimed team does, by the deletion mode. */
+        claimRemovalText() {
+            switch (this.archiveSettings.archiveMode) {
+            case 'soft30':
+                return t('teamhub', 'Remove the team from TeamHub. What TeamHub added to it is deleted. It is hidden from TeamHub immediately and removed after 30 days. An administrator can restore it before then.')
+            case 'soft60':
+                return t('teamhub', 'Remove the team from TeamHub. What TeamHub added to it is deleted. It is hidden from TeamHub immediately and removed after 60 days. An administrator can restore it before then.')
+            case 'hard':
+            default:
+                return t('teamhub', 'Remove the team from TeamHub now. What TeamHub added to it is deleted.')
+            }
+        },
+
         // Description text under "Delete team" — depends on archive setting + mode
         deleteTeamDescription() {
+            // v4.22.42 — a claimed team is removed from TeamHub; its circle stays.
+            if (this.teamClaim) {
+                if (this.archiveSettings.archiveBeforeDelete) {
+                    return t('teamhub', 'Export all team data to an archive file, then remove the team from TeamHub. What TeamHub added to it is deleted. An administrator can restore it during the grace period.')
+                }
+                return this.claimRemovalText
+            }
             if (this.archiveSettings.archiveBeforeDelete) {
                 return t('teamhub', 'Export all team data to an archive file, then delete the team. An administrator can restore the team during the grace period.')
             }
@@ -3927,6 +3945,9 @@ export default {
 
         // Confirmation message in the no-archive dialog — mirrors the description
         noArchiveDeleteMessage() {
+            if (this.teamClaim) {
+                return this.claimRemovalText
+            }
             switch (this.archiveSettings.archiveMode) {
             case 'soft30':
                 return t('teamhub', 'The team will be hidden immediately and permanently deleted in 30 days. An administrator can restore it before then. No archive will be produced.')
@@ -4343,6 +4364,7 @@ export default {
             this.editedDescription = this.team.description || ''
             this.activeTab = 'description'
             this.archiveStatusRow = null
+            this.teamClaim = null
             this.loadAll()
         },
         // v4.6.15 — the Integrations toggles on this very screen decide which
@@ -4500,6 +4522,7 @@ export default {
     },
     methods: {
         t, n,
+        focusPickerField,
 
         ...mapMutations(['SET_RESOURCE_WARNING_FOCUS', 'SET_PRESENCE_CONFIG', 'SET_DECISIONS_CONFIG', 'SET_TIMELINE_CONFIG', 'SET_MESSAGES_CONFIG', 'SET_COLLECTIVES_CONFIG', 'SET_BUDGET_CONFIG', 'SET_TIME_CONFIG', 'SET_PROJECT_TAB_FOCUS']),
 
@@ -5098,9 +5121,11 @@ export default {
             try {
                 const { data } = await axios.get(generateUrl(`/apps/teamhub/api/v1/teams/${this.team.id}/archive/status`))
                 this.archiveStatusRow = data.pending || null
+                this.teamClaim = data.claimedBy || null
             } catch (err) {
                 // Non-fatal — just don't show a stale failed banner
                 this.archiveStatusRow = null
+                this.teamClaim = null
             } finally {
                 this.archiveStatusLoading = false
             }
@@ -5245,12 +5270,14 @@ export default {
                         generateUrl(`/apps/teamhub/api/v1/teams/${this.team.id}/soft-delete`)
                     )
                     this.archiveStatusRow = data
-                    showSuccess(t('teamhub', 'Team scheduled for deletion'))
+                    showSuccess(this.teamClaim
+                        ? t('teamhub', 'Team scheduled for removal from TeamHub')
+                        : t('teamhub', 'Team scheduled for deletion'))
                     this.$emit('team-deleted')
                 } else {
                     // Hard delete without archive — straight DELETE.
                     await axios.delete(generateUrl(`/apps/teamhub/api/v1/teams/${this.team.id}`))
-                    showSuccess(t('teamhub', 'Team deleted'))
+                    showSuccess(this.teamClaim ? t('teamhub', 'Team removed from TeamHub') : t('teamhub', 'Team deleted'))
                     this.$emit('team-deleted')
                 }
             } catch (error) {
@@ -6617,8 +6644,12 @@ export default {
         },
 
         async confirmDeleteMilestone(m) {
-            // eslint-disable-next-line no-alert
-            if (!window.confirm(t('teamhub', 'Delete milestone "{name}"? This cannot be undone.', { name: m.label }))) {
+            // v4.22.27: Nextcloud's dialog, not window.confirm() (src/lib/confirmAction.js).
+            if (!await confirmAction({
+                name: t('teamhub', 'Delete milestone'),
+                text: t('teamhub', 'Delete milestone "{name}"? This cannot be undone.', { name: m.label }),
+                labelConfirm: t('teamhub', 'Delete milestone'),
+            })) {
                 return
             }
             try {
@@ -6729,8 +6760,12 @@ export default {
         },
 
         async confirmDeleteDecCategory(cat) {
-            // eslint-disable-next-line no-alert
-            if (!window.confirm(t('teamhub', 'Delete category "{name}"? Existing decisions will keep their text but lose the link to this category.', { name: cat.name }))) {
+            // v4.22.27: Nextcloud's dialog, not window.confirm() (src/lib/confirmAction.js).
+            if (!await confirmAction({
+                name: t('teamhub', 'Delete category'),
+                text: t('teamhub', 'Delete category "{name}"? Existing decisions will keep their text but lose the link to this category.', { name: cat.name }),
+                labelConfirm: t('teamhub', 'Delete category'),
+            })) {
                 return
             }
             try {
@@ -6992,32 +7027,6 @@ export default {
             } catch (e) {
                 const msg = e?.response?.data?.error || t('teamhub', 'Failed to save')
                 this.meetingSettingsError = msg
-            }
-        },
-
-        /**
-         * v4.20.0 — switch Email all members for this team. The store row is
-         * updated only after the server agrees, so the sidebar menu and this
-         * switch never show a state that was not saved.
-         *
-         * @param {boolean} enabled the new value
-         */
-        async saveMemberMailEnabled(enabled) {
-            this.savingMemberMail = true
-            this.memberMailError = null
-            try {
-                const { data } = await axios.put(
-                    generateUrl(`/apps/teamhub/api/v1/teams/${this.team.id}/members/mail/config`),
-                    { member_mail_enabled: !!enabled },
-                )
-                this.$store.commit('SET_TEAM_MEMBER_MAIL_ENABLED', {
-                    teamId: this.team.id,
-                    enabled: data?.member_mail_enabled !== false,
-                })
-            } catch (e) {
-                this.memberMailError = t('teamhub', 'Could not save the email setting. Try again.')
-            } finally {
-                this.savingMemberMail = false
             }
         },
 
@@ -7555,6 +7564,12 @@ export default {
 .teamhub-budget-cfg__select {
     min-width: 160px;
 }
+/* NcSelect sets `min-width: 260px` with three classes and loads later,
+   which pushed the lane table out of the page on a tablet (v4.22.53). */
+.teamhub-budget-cfg__lanes .teamhub-budget-cfg__select.teamhub-budget-cfg__select {
+    width: calc(46 * var(--default-grid-baseline));
+    min-width: 0;
+}
 .teamhub-budget-cfg__input--narrow {
     min-width: 100px;
     width: 120px;
@@ -7640,7 +7655,7 @@ export default {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
-    min-width: 200px;
+    min-width: calc(40 * var(--default-grid-baseline));
 }
 .teamhub-budget-cfg__editor-chip {
     display: inline-flex;
@@ -7680,19 +7695,8 @@ export default {
     max-height: 200px;
     overflow-y: auto;
 }
-.teamhub-budget-cfg__editor-suggestion {
-    padding: 4px 8px;
-    font-size: var(--th-font-meta);
-    cursor: pointer;
-    display: flex;
-    justify-content: space-between;
-    gap: 8px;
-}
-.teamhub-budget-cfg__editor-suggestion:hover,
-.teamhub-budget-cfg__editor-suggestion:focus {
-    background: var(--color-background-hover);
-}
 .teamhub-budget-cfg__editor-suggestion-uid {
+    margin-inline-start: auto;
     color: var(--color-text-maxcontrast);
     font-size: var(--th-font-micro);
 }
@@ -9136,19 +9140,6 @@ export default {
     overflow-y: auto;
 }
 
-.manage-owner-suggestion {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 12px;
-    cursor: pointer;
-    transition: background var(--animation-quick);
-}
-
-.manage-owner-suggestion:hover {
-    background: var(--color-background-hover);
-}
-
 .manage-owner-suggestion__name {
     font-size: var(--th-font-body);
     font-weight: 500;
@@ -9567,7 +9558,7 @@ export default {
         align-items: stretch;
     }
 
-    .manage-section__row > .teamhub-dec-level-select {
+    .manage-section__row > .teamhub-dec-level-select.teamhub-dec-level-select {
         flex: 0 0 auto;
         width: 100%;
         min-width: 0;

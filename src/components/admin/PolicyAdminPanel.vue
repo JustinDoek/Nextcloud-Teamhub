@@ -48,13 +48,12 @@
 			     adding a Restricted profile fail against templates nobody
 			     pairs it with. -->
 			<section v-if="conflicts.length" class="th-policy__section th-policy__conflicts">
-				<h3 class="th-policy__h3">
-					<AlertCircleOutlineIcon :size="iconBody" aria-hidden="true" />
-					{{ t('teamhub', 'Templates and profiles that disagree') }}
-				</h3>
-				<p class="th-policy__hint">
-					{{ t('teamhub', 'The profile always wins, so a team created from one of these pairs is still correct: it simply does not get everything the template offers. Change one side if that is not what you meant.') }}
-				</p>
+				<ExplainedTitle hint-id="thp-conflicts-about" :topic="t('teamhub', 'Templates and profiles that disagree')" :texts="[t('teamhub', 'The profile always wins, so a team created from one of these pairs is still correct: it simply does not get everything the template offers. Change one side if that is not what you meant.')]">
+					<h3 class="th-policy__h3">
+						<AlertCircleOutlineIcon :size="iconBody" aria-hidden="true" />
+						{{ t('teamhub', 'Templates and profiles that disagree') }}
+					</h3>
+				</ExplainedTitle>
 				<ul class="th-policy__conflict-list">
 					<li v-for="(c, i) in conflicts" :key="i" class="th-policy__conflict">
 						<strong>{{ templateName(c.templateKey) }} + {{ profileName(c.profileKey) }}</strong>
@@ -69,7 +68,9 @@
 			     deciding how sensitive any of them are. -->
 			<section class="th-policy__section">
 				<div class="th-policy__section-head">
-					<h3 class="th-policy__h3">{{ t('teamhub', 'Team templates') }}</h3>
+					<ExplainedTitle class="th-policy__section-title" hint-id="thp-templates-about" :topic="t('teamhub', 'Team templates')" :texts="[t('teamhub', 'A template decides what a new team is created with: its apps, its modules, the integrations its teams take part in, and whether teams of that kind can be given an expiration date.')]">
+						<h3 class="th-policy__h3">{{ t('teamhub', 'Team templates') }}</h3>
+					</ExplainedTitle>
 					<!-- v4.13.24 — every Nextcloud administrator can make one.
 					     The table was read-and-edit only until now: the five
 					     templates TeamHub seeds were the only kinds of team an
@@ -80,9 +81,6 @@
 						{{ t('teamhub', 'New template') }}
 					</NcButton>
 				</div>
-				<p class="th-policy__hint">
-					{{ t('teamhub', 'A template decides what a new team is created with: its apps, its modules, the integrations its teams take part in, and whether teams of that kind can be given an expiration date.') }}
-				</p>
 				<p v-if="!liveAtCreation" class="th-policy__warn">
 					<AlertCircleOutlineIcon :size="iconInline" aria-hidden="true" />
 					{{ t('teamhub', 'Editing a template here does not change team creation yet. The team creation form still uses the values built into this version.') }}
@@ -273,18 +271,21 @@
 				     team creator reads about this policy — labelled and sized
 				     accordingly. -->
 				<div class="th-policy__field">
+					<ExplainedTitle hint-id="thp-description-about" :topic="t('teamhub', 'Description shown when creating a team')" :texts="[t('teamhub', 'Shown under the policy dropdown in the team creation wizard, and in the list above. Leave empty to show nothing.')]">
+						<label class="th-policy__label" for="thp-description">{{ t('teamhub', 'Description shown when creating a team') }}</label>
+					</ExplainedTitle>
 					<NcTextArea
+						id="thp-description"
 						v-model="profileEditor.description"
-						:label="t('teamhub', 'Description shown when creating a team')"
+						label-outside
 						:placeholder="t('teamhub', 'Explain what this policy means for the team: who can find it, who can join, what is shared.')"
 						:rows="4" />
-					<span class="th-policy__hint">
-						{{ t('teamhub', 'Shown under the policy dropdown in the team creation wizard, and in the list above. Leave empty to show nothing.') }}
-					</span>
 				</div>
 
 				<div class="th-policy__field">
-					<label class="th-policy__label" :for="sortInputId">{{ t('teamhub', 'Order') }}</label>
+					<ExplainedTitle hint-id="thp-order-about" :topic="t('teamhub', 'Order')" :texts="[t('teamhub', 'Lower numbers are less sensitive and appear first.')]">
+						<label class="th-policy__label" :for="sortInputId">{{ t('teamhub', 'Order') }}</label>
+					</ExplainedTitle>
 					<NcTextField
 						:id="sortInputId"
 						v-model.number="profileEditor.sortIndex"
@@ -293,13 +294,11 @@
 						max="32000"
 						class="th-policy__number"
 						label-outside />
-					<span class="th-policy__hint">{{ t('teamhub', 'Lower numbers are less sensitive and appear first.') }}</span>
 				</div>
 
-				<h4 class="th-policy__h4">{{ t('teamhub', 'Settings this profile governs') }}</h4>
-				<p class="th-policy__hint">
-					{{ t('teamhub', '“Team decides” leaves a setting to each team. “Always on” and “Always off” fix it for every team this profile is applied to, and team administrators see it greyed out.') }}
-				</p>
+				<ExplainedTitle class="th-policy__h4-line" hint-id="thp-governs-about" :topic="t('teamhub', 'Settings this profile governs')" :texts="[t('teamhub', '“Team decides” leaves a setting to each team. “Always on” and “Always off” fix it for every team this profile is applied to, and team administrators see it greyed out.')]">
+					<h4 class="th-policy__h4">{{ t('teamhub', 'Settings this profile governs') }}</h4>
+				</ExplainedTitle>
 
 				<!-- The legend, not a per-row tooltip. A `title` attribute is
 				     not reachable by keyboard, and this is the distinction the
@@ -340,6 +339,12 @@
 							<span :id="'thp-field-' + f.fieldKey" class="th-policy__field-name">
 								{{ fieldLabel(f.fieldKey) }}
 							</span>
+							<InfoHint
+								v-if="fieldHint(f.fieldKey)"
+								:controls="'thp-about-' + f.fieldKey"
+								:open="openFieldHint === f.fieldKey"
+								:label="t('teamhub', 'Explanation: {topic}', { topic: fieldLabel(f.fieldKey) })"
+								@toggle="openFieldHint = openFieldHint === f.fieldKey ? null : f.fieldKey" />
 							<span class="th-policy__tag" :class="'th-policy__tag--' + f.tag">{{ tagLabel(f.tag) }}</span>
 						</div>
 
@@ -370,9 +375,11 @@
 							<LockOutline :size="iconInline" aria-hidden="true" />
 							{{ confidentialAppNote(confidentialFiles) }}
 						</p>
-						<p v-else-if="fieldHint(f.fieldKey)" class="th-policy__grid-note">
-							{{ fieldHint(f.fieldKey) }}
-						</p>
+						<HintText
+							v-if="openFieldHint === f.fieldKey"
+							:id="'thp-about-' + f.fieldKey"
+							class="th-policy__grid-hint"
+							:texts="[fieldHint(f.fieldKey)]" />
 
 						<!-- Only the non-bool types still need a value control of
 						     their own; a bool's value IS its state above. The
@@ -517,7 +524,9 @@
 				     person creating the team can pick a different one; this is
 				     the preselection, not a lock. -->
 				<div class="th-policy__field">
-					<label class="th-policy__label" for="thp-tpl-default">{{ t('teamhub', 'Default policy') }}</label>
+					<ExplainedTitle hint-id="thp-default-about" :topic="t('teamhub', 'Default policy')" :texts="[t('teamhub', 'Preselected when someone creates this kind of team. They can choose a different policy.')]">
+						<label class="th-policy__label" for="thp-tpl-default">{{ t('teamhub', 'Default policy') }}</label>
+					</ExplainedTitle>
 					<NcSelect
 						input-id="thp-tpl-default"
 						label-outside
@@ -526,9 +535,6 @@
 						:options="[{ id: '', label: t('teamhub', 'None') }, ...profiles.map(p => ({ id: p.profileKey, label: profileName(p.profileKey, p.label) }))]"
 						:reduce="o => o.id"
 						:clearable="false" />
-					<span class="th-policy__hint">
-						{{ t('teamhub', 'Preselected when someone creates this kind of team. They can choose a different policy.') }}
-					</span>
 				</div>
 
 				<NcCheckboxRadioSwitch
@@ -538,9 +544,9 @@
 				</NcCheckboxRadioSwitch>
 
 				<div v-if="templateEditor.expiryEnabled" class="th-policy__field">
-					<label class="th-policy__label" for="thp-expiry-days">
-						{{ t('teamhub', 'Default expiration period (days)') }}
-					</label>
+					<ExplainedTitle hint-id="thp-expiry-about" :topic="t('teamhub', 'Default expiration period (days)')" :texts="[t('teamhub', 'The date the picker opens on when someone creates this kind of team. 0 leaves it on the standard six months.')]">
+						<label class="th-policy__label" for="thp-expiry-days">{{ t('teamhub', 'Default expiration period (days)') }}</label>
+					</ExplainedTitle>
 					<NcTextField
 						id="thp-expiry-days"
 						v-model.number="templateEditor.expiryDefaultDays"
@@ -549,9 +555,6 @@
 						max="3650"
 						class="th-policy__number"
 						label-outside />
-					<span class="th-policy__hint">
-						{{ t('teamhub', 'The date the picker opens on when someone creates this kind of team. 0 leaves it on the standard six months.') }}
-					</span>
 				</div>
 
 				<!-- v4.9.6 — the OpenProject template's workspace settings, in
@@ -579,7 +582,12 @@
 				     below a control that has already saved is otherwise a
 				     quiet lie. -->
 				<template v-if="!templateEditor.isNew">
-					<span class="th-policy__label">{{ t('teamhub', 'Integrations these teams take part in') }}</span>
+					<ExplainedTitle
+						hint-id="thp-inclusion-about"
+						:topic="t('teamhub', 'Integrations these teams take part in')"
+						:texts="[t('teamhub', 'Teams created from this template take part in these integrations. Every widget and tab of an included integration is shown by default; a team administrator may hide individual ones but cannot add or remove the integration itself.')]">
+						<span class="th-policy__label">{{ t('teamhub', 'Integrations these teams take part in') }}</span>
+					</ExplainedTitle>
 					<span class="th-policy__hint">
 						{{ t('teamhub', 'Each change here is saved and takes effect when you confirm it, not when you save the template.') }}
 					</span>
@@ -856,6 +864,9 @@
 <script>
 import { translate as t, translatePlural as n } from '@nextcloud/l10n'
 import { generateUrl } from '@nextcloud/router'
+import ExplainedTitle from '../ExplainedTitle.vue'
+import HintText from '../HintText.vue'
+import InfoHint from './InfoHint.vue'
 import LayoutDefaultEditor from './LayoutDefaultEditor.vue'
 import axios from '@nextcloud/axios'
 import { NcButton, NcCheckboxRadioSwitch, NcEmptyContent, NcLoadingIcon, NcModal, NcNoteCard, NcSelect, NcTextArea, NcTextField } from '@nextcloud/vue'
@@ -941,6 +952,9 @@ import {
 export default {
 	name: 'PolicyAdminPanel',
 	components: {
+		ExplainedTitle,
+		HintText,
+		InfoHint,
 		NcButton,
 		LayoutDefaultEditor,
 		OpenProjectBlueprintSection,
@@ -989,6 +1003,8 @@ export default {
 			saving: false,
 			error: null,
 			notice: null,
+			/** The setting in the profile grid whose explanation is open. */
+			openFieldHint: null,
 
 			fields: [],
 			// v4.8.24 — arrives with the field catalogue, not from an endpoint
@@ -2113,7 +2129,18 @@ export default {
 .th-policy__h4 {
 	font-size: var(--th-font-body);
 	font-weight: var(--th-font-weight-semibold);
-	margin: 16px 0 0;
+	margin: 0;
+}
+
+.th-policy__h4-line {
+	margin-block-start: var(--th-space-lg);
+}
+
+/* The room beside the button. From zero, not from its text: an opened
+   explanation would push the button to the next line (v4.22.67). */
+.th-policy__section-title {
+	flex: 1 1 0;
+	min-inline-size: 0;
 }
 
 .th-policy__hint {
@@ -2310,9 +2337,11 @@ export default {
 	padding: 0 4px;
 }
 
-.th-policy__row-actions {
-	display: flex;
-	gap: 4px;
+/* Stays a table cell, or its bottom line sits higher than the row's. The
+   buttons go side by side at their own width, and below each other without room. */
+.th-policy__row-actions > :deep(.button-vue) {
+	display: inline-flex;
+	vertical-align: top;
 }
 
 .th-policy__sr {
@@ -2502,6 +2531,7 @@ export default {
 
 /* Notes and value controls are extra lines in the row's own grid. */
 .th-policy__grid-note,
+.th-policy__grid-hint,
 .th-policy__grid-body {
 	grid-column: 1 / -1;
 }

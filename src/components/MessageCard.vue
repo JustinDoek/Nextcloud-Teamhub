@@ -36,78 +36,82 @@
                 <span class="message-card__decision-badge-dot" aria-hidden="true">·</span>
                 <span class="message-card__decision-badge-status">{{ statusLabel(decisionStatus) }}</span>
             </span>
-            <!-- v4.8.7 (GitHub #95) — follow this thread's comments.
-                 Ungated: every member of the team may decide for themselves
-                 whether they hear about replies, and the server re-checks
-                 membership before it sends anything.
+            <!-- v4.22.52 — the buttons as one group, so a narrow card moves them
+                 to their own line together instead of over the date. -->
+            <div class="message-card__actions">
+                <!-- v4.8.7 (GitHub #95) — follow this thread's comments.
+                     Ungated: every member of the team may decide for themselves
+                     whether they hear about replies, and the server re-checks
+                     membership before it sends anything.
 
-                 A real toggle button, not two actions sharing a slot: the
-                 label is stable and names the thing being toggled, `pressed`
-                 carries the state (NcButton turns that into `aria-pressed`
-                 plus the checked style), and the icon shows the same state so
-                 it is not conveyed by styling alone. DESIGN §2.75 is why that
-                 distinction is spelled out here — the Follow toggle removed in
-                 v4.5.40 failed because its two ends were different actions
-                 rather than each other's undo. Subscribe and unsubscribe are
-                 exact inverses. -->
-            <NcButton
-                variant="tertiary"
-                :pressed="isSubscribed"
-                :disabled="subscriptionSaving"
-                :aria-label="t('teamhub', 'Notify me about new comments')"
-                :title="t('teamhub', 'Notify me about new comments')"
-                @click="toggleSubscription">
-                <template #icon>
-                    <BellOutline v-if="isSubscribed" :size="iconBody" />
-                    <BellOffOutline v-else :size="iconBody" />
-                </template>
-            </NcButton>
-            <!-- Unpin button — shown on the pinned slot to users who can moderate -->
-            <NcButton
-                v-if="canManage && isPinnedSlot"
-                variant="tertiary"
-                :aria-label="t('teamhub', 'Unpin message')"
-                :title="t('teamhub', 'Unpin message')"
-                @click="doUnpin">
-                <template #icon><PinOff :size="ICON_BODY" /></template>
-            </NcButton>
-            <!-- Pin button — shown on regular messages to users who can moderate -->
-            <NcButton
-                v-else-if="canManage && !isPinnedSlot"
-                variant="tertiary"
-                :aria-label="t('teamhub', 'Pin message')"
-                :title="t('teamhub', 'Pin message')"
-                @click="doPin">
-                <template #icon><Pin :size="ICON_BODY" /></template>
-            </NcButton>
-            <!-- v4.20.30 — a follow-up task on this message: for yourself, a
-                 colleague or the team, titled from the message and linking
-                 back to it. Every member may, like the tab bar's quick task;
-                 shown only where a task can be stored. -->
-            <QuickTaskButton
-                v-if="canCreateTeamTask && !editing"
-                :team-id="$store.state.currentTeamId || ''"
-                :label="t('teamhub', 'Create follow-up task')"
-                :link="followUpLink"
-                :link-label="t('teamhub', 'this message')"
-                :initial-title="followUpTitle" />
-            <!-- v4.7.4 — the author always, plus anyone clearing the team's
-                 moderation floor. Hidden rather than disabled, per SKILLS.md
-                 § Permissions. The service re-checks both. -->
-            <NcButton
-                v-if="canEditThis"
-                variant="tertiary"
-                :aria-label="t('teamhub', 'Edit message')"
-                @click="startEdit">
-                <template #icon><Pencil :size="ICON_BODY" /></template>
-            </NcButton>
-            <NcButton
-                v-if="canEditThis"
-                variant="tertiary"
-                :aria-label="t('teamhub', 'Delete message')"
-                @click="confirmDelete">
-                <template #icon><Delete :size="ICON_BODY" /></template>
-            </NcButton>
+                     A real toggle button, not two actions sharing a slot: the
+                     label is stable and names the thing being toggled, `pressed`
+                     carries the state (NcButton turns that into `aria-pressed`
+                     plus the checked style), and the icon shows the same state so
+                     it is not conveyed by styling alone. DESIGN §2.75 is why that
+                     distinction is spelled out here — the Follow toggle removed in
+                     v4.5.40 failed because its two ends were different actions
+                     rather than each other's undo. Subscribe and unsubscribe are
+                     exact inverses. -->
+                <NcButton
+                    variant="tertiary"
+                    :pressed="isSubscribed"
+                    :disabled="subscriptionSaving"
+                    :aria-label="t('teamhub', 'Notify me about new comments')"
+                    :title="t('teamhub', 'Notify me about new comments')"
+                    @click="toggleSubscription">
+                    <template #icon>
+                        <BellOutline v-if="isSubscribed" :size="iconBody" />
+                        <BellOffOutline v-else :size="iconBody" />
+                    </template>
+                </NcButton>
+                <!-- Unpin button — shown on the pinned slot to users who can moderate -->
+                <NcButton
+                    v-if="canManage && isPinnedSlot"
+                    variant="tertiary"
+                    :aria-label="t('teamhub', 'Unpin message')"
+                    :title="t('teamhub', 'Unpin message')"
+                    @click="doUnpin">
+                    <template #icon><PinOff :size="ICON_BODY" /></template>
+                </NcButton>
+                <!-- Pin button — shown on regular messages to users who can moderate -->
+                <NcButton
+                    v-else-if="canManage && !isPinnedSlot"
+                    variant="tertiary"
+                    :aria-label="t('teamhub', 'Pin message')"
+                    :title="t('teamhub', 'Pin message')"
+                    @click="doPin">
+                    <template #icon><Pin :size="ICON_BODY" /></template>
+                </NcButton>
+                <!-- v4.20.30 — a follow-up task on this message: for yourself, a
+                     colleague or the team, titled from the message and linking
+                     back to it. Every member may, like the tab bar's quick task;
+                     shown only where a task can be stored. -->
+                <QuickTaskButton
+                    v-if="canCreateTeamTask && !editing"
+                    :team-id="$store.state.currentTeamId || ''"
+                    :label="t('teamhub', 'Create follow-up task')"
+                    :link="followUpLink"
+                    :link-label="t('teamhub', 'this message')"
+                    :initial-title="followUpTitle" />
+                <!-- v4.7.4 — the author always, plus anyone clearing the team's
+                     moderation floor. Hidden rather than disabled, per SKILLS.md
+                     § Permissions. The service re-checks both. -->
+                <NcButton
+                    v-if="canEditThis"
+                    variant="tertiary"
+                    :aria-label="t('teamhub', 'Edit message')"
+                    @click="startEdit">
+                    <template #icon><Pencil :size="ICON_BODY" /></template>
+                </NcButton>
+                <NcButton
+                    v-if="canEditThis"
+                    variant="tertiary"
+                    :aria-label="t('teamhub', 'Delete message')"
+                    @click="confirmDelete">
+                    <template #icon><Delete :size="ICON_BODY" /></template>
+                </NcButton>
+            </div>
         </div>
 
         <!-- Edit mode -->
@@ -686,6 +690,7 @@ import {
     listMarker, moveCaretBack, resolveEditorElement, selectedText,
 } from '../lib/markdownToolbar.js'
 import { showSuccess, showError } from '@nextcloud/dialogs'
+import { confirmAction } from '../lib/confirmAction.js'
 import { getCurrentUser } from '@nextcloud/auth'
 import { NcAvatar, NcButton, NcLoadingIcon, NcRichContenteditable, NcDialog, NcTextField, NcChip, NcTextArea } from '@nextcloud/vue'
 import axios from '@nextcloud/axios'
@@ -1358,7 +1363,12 @@ export default {
             }
         },
         async confirmDelete() {
-            if (!confirm(t('teamhub', 'Are you sure you want to delete this message?'))) {
+            // v4.22.27: Nextcloud's dialog, not window.confirm() (src/lib/confirmAction.js).
+            if (!await confirmAction({
+                name: t('teamhub', 'Delete message'),
+                text: t('teamhub', 'Are you sure you want to delete this message?'),
+                labelConfirm: t('teamhub', 'Delete message'),
+            })) {
                 return
             }
             
@@ -1679,7 +1689,14 @@ export default {
             }
         },
         async closePoll() {
-            if (!confirm(t('teamhub', 'Close this poll? No more votes will be accepted.'))) {
+            // v4.22.27: Nextcloud's dialog, not window.confirm(). Closing a
+            // poll ends the vote but deletes nothing, so the button is primary.
+            if (!await confirmAction({
+                name: t('teamhub', 'Close poll'),
+                text: t('teamhub', 'Close this poll? No more votes will be accepted.'),
+                labelConfirm: t('teamhub', 'Close poll'),
+                destructive: false,
+            })) {
                 return
             }
             
@@ -1859,8 +1876,9 @@ export default {
 
 .message-card__header {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 12px;
+    gap: 8px 12px;
     margin-bottom: 16px;
 }
 
@@ -1868,8 +1886,16 @@ export default {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    flex: 1;
+    /* Room for a date and time on one line; below it the buttons wrap. */
+    flex: 1 1 180px;
     min-width: 0;
+}
+
+.message-card__actions {
+    display: flex;
+    align-items: center;
+    gap: var(--th-space-xs);
+    margin-inline-start: auto;
 }
 
 .message-card__author {
@@ -2511,6 +2537,7 @@ a.message-card__origin-pill:focus-visible {
    PostMessageForm's toolbar so the chrome reads consistently. */
 .message-card__edit-md-toolbar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 4px;
     padding: 4px 4px;
@@ -2565,7 +2592,8 @@ a.message-card__origin-pill:focus-visible {
     cursor: default;
 }
 
-.teamhub-lightbox__close {
+/* Doubled to outrank NcButton's own `position: relative` (v4.22.52). */
+.teamhub-lightbox__close.teamhub-lightbox__close {
     position: absolute;
     top: 16px;
     inset-inline-end: 16px;

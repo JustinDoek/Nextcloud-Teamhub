@@ -367,6 +367,8 @@ export default {
 }
 
 .free-room__filter :deep(.v-select.select) {
+    inline-size: 100%;
+    min-inline-size: 0;
     margin: 0;
 }
 

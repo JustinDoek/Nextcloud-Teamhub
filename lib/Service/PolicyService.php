@@ -1437,13 +1437,15 @@ class PolicyService {
      * this feature can make. The caller renders the zero case as its own neutral
      * pill; the payload keeps the counts honest by making it visible.
      *
-     * **What a finding can and cannot tell you.** Eight of the nine governed
-     * fields are ASSERTED — Contacts and the Teams app write them too and
+     * **What a finding can and cannot tell you.** Most governed fields
+     * are ASSERTED — Contacts and the Teams app write them too and
      * dispatch no event doing it (DESIGN §2.103) — so a finding records *that*
      * the team no longer matches, never *who* changed it. `public_messages` is
-     * the one ENFORCED field: a finding there means the value was set before the
-     * profile was applied, or through a route since closed, because no open path
-     * writes it against a governing profile.
+     * the one ENFORCED field compared here (`member_review_months` and
+     * `member_mail` are derived, so no team can differ): a finding there
+     * means the value was set before the profile was applied, or through a
+     * route since closed, because no open path writes it against a governing
+     * profile.
      *
      * Cost is a fixed four reads for the whole instance — three set queries and
      * one app-config load — not one per team. See `PolicyObservationMapper`.

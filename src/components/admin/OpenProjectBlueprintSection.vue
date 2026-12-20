@@ -1,9 +1,8 @@
 <template>
 	<section class="bp-section">
-		<h4 class="bp-section__title">{{ t('teamhub', 'OpenProject workspace') }}</h4>
-		<p class="bp-section__desc">
-			{{ t('teamhub', 'How a workspace of this kind is built around its OpenProject project. The apps and modules above decide what the team is connected to; this decides the project, the roles, the files and the dashboard. What is inside the OpenProject project (work-package types, milestones, phases) is the OpenProject template\'s.') }}
-		</p>
+		<ExplainedTitle hint-id="bp-about" :topic="t('teamhub', 'OpenProject workspace')" :texts="[t('teamhub', 'How a workspace of this kind is built around its OpenProject project. The apps and modules above decide what the team is connected to; this decides the project, the roles, the files and the dashboard. What is inside the OpenProject project (work-package types, milestones, phases) is the OpenProject template\'s.')]">
+			<h4 class="bp-section__title">{{ t('teamhub', 'OpenProject workspace') }}</h4>
+		</ExplainedTitle>
 
 		<div v-if="loading" class="bp-section__state"><NcLoadingIcon :size="ICON_NAV" /></div>
 		<p v-else-if="loadError" class="bp-section__error" role="alert">{{ loadError }}</p>
@@ -22,10 +21,9 @@
 				</NcCheckboxRadioSwitch>
 			</div>
 
-			<span class="bp-section__label">{{ t('teamhub', 'Approved OpenProject templates') }}</span>
-			<span class="bp-section__hint">
-				{{ t('teamhub', 'Only these templates are offered when a new project is created. None ticked means every template the creator may copy.') }}
-			</span>
+			<ExplainedTitle class="bp-section__head" hint-id="bp-templates-about" :topic="t('teamhub', 'Approved OpenProject templates')" :texts="[t('teamhub', 'Only these templates are offered when a new project is created. None ticked means every template the creator may copy.')]">
+				<span class="bp-section__label">{{ t('teamhub', 'Approved OpenProject templates') }}</span>
+			</ExplainedTitle>
 			<p v-if="opError" class="bp-section__error" role="alert">{{ opError }}</p>
 			<div v-else-if="opTemplates.length" class="bp-section__checks">
 				<NcCheckboxRadioSwitch
@@ -54,10 +52,9 @@
 				</NcCheckboxRadioSwitch>
 			</div>
 
-			<span class="bp-section__label">{{ t('teamhub', 'Role mapping') }}</span>
-			<span class="bp-section__hint">
-				{{ t('teamhub', 'The OpenProject role each TeamHub role gets when a workspace is created. Memberships are created as the person creating the workspace, so OpenProject applies its own rules on top.') }}
-			</span>
+			<ExplainedTitle class="bp-section__head" hint-id="bp-roles-about" :topic="t('teamhub', 'Role mapping')" :texts="[t('teamhub', 'The OpenProject role each TeamHub role gets when a workspace is created. Memberships are created as the person creating the workspace, so OpenProject applies its own rules on top.')]">
+				<span class="bp-section__label">{{ t('teamhub', 'Role mapping') }}</span>
+			</ExplainedTitle>
 			<table class="bp-section__table">
 				<thead>
 					<tr>
@@ -85,7 +82,9 @@
 			</table>
 
 			<div class="bp-section__field">
-				<label class="bp-section__label" for="bp-folder">{{ t('teamhub', 'Project files') }}</label>
+				<ExplainedTitle class="bp-section__head" hint-id="bp-folder-about" :topic="t('teamhub', 'Project files')" :texts="[t('teamhub', 'The project folder OpenProject manages is OpenProject\'s: linked, never created or changed by TeamHub. The team folder is the team\'s.')]">
+					<label class="bp-section__label" for="bp-folder">{{ t('teamhub', 'Project files') }}</label>
+				</ExplainedTitle>
 				<NcSelect
  input-id="bp-folder"
  label-outside
@@ -94,13 +93,11 @@
  :options="[{ id: 'both', label: t('teamhub', 'Team folder, and link the OpenProject project folder') }, { id: 'teamhub', label: t('teamhub', 'Team folder only') }, { id: 'openproject', label: t('teamhub', 'Link the OpenProject project folder only') }, { id: 'none', label: t('teamhub', 'No folder') }]"
  :reduce="o => o.id"
  :clearable="false" />
-				<span class="bp-section__hint">
-					{{ t('teamhub', 'The project folder OpenProject manages is OpenProject\'s: linked, never created or changed by TeamHub. The team folder is the team\'s.') }}
-				</span>
 			</div>
 
-			<span class="bp-section__label">{{ t('teamhub', 'Dashboard widgets shown') }}</span>
-			<span class="bp-section__hint">{{ t('teamhub', 'Widgets for applications the workspace does not have are hidden anyway. Leave every box unticked to hide nothing else.') }}</span>
+			<ExplainedTitle class="bp-section__head" hint-id="bp-widgets-about" :topic="t('teamhub', 'Dashboard widgets shown')" :texts="[t('teamhub', 'Widgets for applications the workspace does not have are hidden anyway. Leave every box unticked to hide nothing else.')]">
+				<span class="bp-section__label">{{ t('teamhub', 'Dashboard widgets shown') }}</span>
+			</ExplainedTitle>
 			<div class="bp-section__checks">
 				<NcCheckboxRadioSwitch
 					v-for="w in vocabulary.widgets"
@@ -126,6 +123,7 @@ import { translate as t } from '@nextcloud/l10n'
 import { generateUrl } from '@nextcloud/router'
 import axios from '@nextcloud/axios'
 import { NcButton, NcCheckboxRadioSwitch, NcLoadingIcon, NcSelect } from '@nextcloud/vue'
+import ExplainedTitle from '../ExplainedTitle.vue'
 import { ICON_NAV } from '../../constants/uiTokens.js'
 import { classifyError } from '../../lib/openProject.js'
 import { roleLabel } from '../../lib/provisioning.js'
@@ -144,7 +142,7 @@ import { roleLabel } from '../../lib/provisioning.js'
 export default {
 	name: 'OpenProjectBlueprintSection',
 
-	components: {  NcSelect, NcButton, NcCheckboxRadioSwitch, NcLoadingIcon },
+	components: { ExplainedTitle, NcSelect, NcButton, NcCheckboxRadioSwitch, NcLoadingIcon },
 
 	props: {
 		templateKey: { type: String, required: true },
@@ -355,7 +353,6 @@ export default {
 	font-weight: var(--th-font-weight-semibold);
 }
 
-.bp-section__desc,
 .bp-section__hint {
 	margin: 0;
 	font-size: var(--th-font-meta);
@@ -376,6 +373,15 @@ export default {
 	margin: 0;
 	font-size: var(--th-font-meta);
 	color: var(--color-text-error);
+}
+
+/* The label's own space above, moved to the line it shares with the (i). */
+.bp-section__head {
+	margin-block-start: var(--th-space-sm);
+}
+
+.bp-section__head .bp-section__label {
+	margin-block: 0;
 }
 
 .bp-section__label {

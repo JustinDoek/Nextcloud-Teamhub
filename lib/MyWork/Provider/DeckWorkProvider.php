@@ -173,9 +173,20 @@ class DeckWorkProvider implements IWorkProvider {
     // ---------------------------------------------------------------------
 
     public function fetchItems(WorkQuery $query): WorkItemPage {
-        if (!$this->isAvailable() || $query->teamIds === []) {
+        if (!$this->isAvailable()) {
             return WorkItemPage::empty();
         }
+        $local  = $query->teamIds === [] ? WorkItemPage::empty() : $this->fetchLocalItems($query);
+        $remote = $this->fetchRemoteItems($query);
+        if ($remote === []) {
+            return $local;
+        }
+        $items = array_merge($local->items, $remote);
+        return new WorkItemPage($items, count($items), $local->truncated, $local->warnings);
+    }
+
+    /** The cards on this server's boards (everything before v4.22.22). */
+    private function fetchLocalItems(WorkQuery $query): WorkItemPage {
 
         // 1. Which boards belong to which team?
         $boardTeams = $this->resolveBoardTeams($query->teamIds);
@@ -360,6 +371,262 @@ class DeckWorkProvider implements IWorkProvider {
     }
 
     // ---------------------------------------------------------------------
+    // Teams another server owns (v4.22.22, DESIGN §2.327)
+    // ---------------------------------------------------------------------
+
+    /** Seconds a remote board's cards are kept per person. */
+    private const REMOTE_CACHE_TTL = 120;
+
+    /**
+     * The cards assigned to this person on the board copies of teams another
+     * server owns. This server holds none of those cards: Deck fetches them
+     * from the owning server when the board is opened, so they are fetched
+     * the same way here, through Deck's own `ExternalBoardService`, as the
+     * signed-in person. Open only: the rows carry no Complete, and nothing is
+     * written on this server (DESIGN §2.256 keeps remote teams out of every
+     * other source for exactly that reason).
+     *
+     * @return list<WorkItem>
+     */
+    private function fetchRemoteItems(WorkQuery $query): array {
+        if ($query->remoteTeamNames === [] || $query->teamFilterActive
+            || !in_array(self::ID, WorkQuery::REMOTE_READ_PROVIDERS, true)) {
+            return [];
+        }
+        try {
+            // Deck's services act as the signed-in user; a query for anybody
+            // else (or with nobody signed in) gets no remote cards.
+            if ($this->container->get(\OCP\IUserSession::class)->getUser()?->getUID() !== $query->userId) {
+                return [];
+            }
+            $resources = $this->container->get(\OCA\TeamHub\Federation\RemoteTeamResourceService::class);
+        } catch (\Throwable) {
+            return [];
+        }
+
+        $me    = $this->displayName($query->userId);
+        $items = [];
+        foreach (array_keys($query->remoteTeamNames) as $teamId) {
+            foreach ($this->remoteCards((string)$teamId, $query->userId, $resources) as $card) {
+                $item = $this->buildRemoteItem($query, (string)$teamId, $card, $me);
+                if ($item !== null) {
+                    $items[] = $item;
+                }
+                if (count($items) >= $query->perProviderCap) {
+                    return $items;
+                }
+            }
+        }
+        return $items;
+    }
+
+    /**
+     * This person's cards on the team's board copies, from the cache when it
+     * is fresh. A board that could not be read is left out and not cached.
+     *
+     * @return list<array<string, mixed>>
+     */
+    private function remoteCards(string $teamId, string $uid, object $resources): array {
+        $cache = null;
+        $key   = md5($uid . '|' . $teamId);
+        try {
+            $cache  = $this->container->get(\OCP\ICacheFactory::class)->createDistributed('teamhub-mywork-deck-remote');
+            $cached = $cache->get($key);
+            if (is_array($cached)) {
+                return $cached;
+            }
+        } catch (\Throwable) {
+            $cache = null;
+        }
+
+        try {
+            $boards = (array)($resources->resourcesFor($teamId, $uid)['deck'] ?? []);
+        } catch (\Throwable $e) {
+            $this->logger->info('[TeamHub][MyWork][Deck] Board copies of a team on another server could not be listed', [
+                'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
+            ]);
+            return [];
+        }
+
+        $cards    = [];
+        $complete = true;
+        foreach ($boards as $board) {
+            $boardId = is_array($board) ? (int)($board['board_id'] ?? 0) : 0;
+            if ($boardId <= 0) {
+                continue;
+            }
+            try {
+                $local  = $this->container->get('OCA\Deck\Db\BoardMapper')->find($boardId);
+                $stacks = $this->container->get('OCA\Deck\Service\ExternalBoardService')
+                    ->getExternalStacksFromRemote($local)->getData();
+                foreach (self::assignedRemoteCards((array)$stacks, $uid, $this->ownCloudId($uid)) as $card) {
+                    $card['board_id']    = $boardId;
+                    $card['board_title'] = (string)$local->getTitle();
+                    $card['board_color'] = (string)$local->getColor();
+                    $cards[] = $card;
+                }
+            } catch (\Throwable $e) {
+                $complete = false;
+                $this->logger->info('[TeamHub][MyWork][Deck] A board on another server could not be read', [
+                    'teamId' => $teamId, 'boardId' => $boardId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
+                ]);
+            }
+        }
+        if ($complete && $cache !== null) {
+            try {
+                $cache->set($key, $cards, self::REMOTE_CACHE_TTL);
+            } catch (\Throwable) {
+                // An unwritable cache costs a fetch next time, nothing else.
+            }
+        }
+        return $cards;
+    }
+
+    private function ownCloudId(string $uid): string {
+        try {
+            return $this->container->get(\OCP\Federation\ICloudIdManager::class)->getCloudId($uid, null)->getId();
+        } catch (\Throwable) {
+            return '';
+        }
+    }
+
+    /**
+     * The cards of Deck's stacks answer (localised by Deck: this server's own
+     * people are `User` objects, everybody else `FederatedUser`) that are
+     * assigned to this person as a person, not deleted. A person on the
+     * board's own server is type 0; anybody else, which on a remote board is
+     * this person, is type 6 (Deck's `PERMISSION_TYPE_REMOTE`). Group and team
+     * assignments (1, 7) are not this person's own.
+     *
+     * @param list<mixed> $stacks
+     * @return list<array<string, mixed>>
+     */
+    public static function assignedRemoteCards(array $stacks, string $uid, string $cloudId): array {
+        $out = [];
+        foreach ($stacks as $stack) {
+            $stack = self::plain($stack);
+            foreach ((array)($stack['cards'] ?? []) as $card) {
+                $card = self::plain($card);
+                $id   = (int)($card['id'] ?? 0);
+                if ($id <= 0 || (int)($card['deletedAt'] ?? 0) > 0) {
+                    continue;
+                }
+                $mine = false;
+                foreach ((array)($card['assignedUsers'] ?? []) as $assignment) {
+                    $assignment = self::plain($assignment);
+                    if (!in_array((int)($assignment['type'] ?? 0), [0, 6], true)) {
+                        continue;
+                    }
+                    $participant = $assignment['participant'] ?? null;
+                    $who = is_object($participant) && method_exists($participant, 'getUID')
+                        ? (string)$participant->getUID()
+                        : (string)(self::plain($participant)['uid'] ?? '');
+                    if ($who !== '' && ($who === $uid || ($cloudId !== '' && strcasecmp($who, $cloudId) === 0))) {
+                        $mine = true;
+                        break;
+                    }
+                }
+                if (!$mine) {
+                    continue;
+                }
+                $out[] = [
+                    'id'            => $id,
+                    'title'         => (string)($card['title'] ?? ''),
+                    'stack_title'   => (string)($stack['title'] ?? ''),
+                    'duedate'       => $card['duedate'] ?? null,
+                    'done'          => $card['done'] ?? null,
+                    'archived'      => (bool)($card['archived'] ?? false),
+                    'last_modified' => $card['lastModified'] ?? null,
+                    'created_at'    => $card['createdAt'] ?? null,
+                ];
+            }
+        }
+        return $out;
+    }
+
+    /** An entity or array as an array; objects keep only their JSON fields. */
+    private static function plain(mixed $value): array {
+        if (is_array($value)) {
+            return $value;
+        }
+        if ($value instanceof \JsonSerializable) {
+            $json = $value->jsonSerialize();
+            return is_array($json) ? $json : [];
+        }
+        return [];
+    }
+
+    /** @param array<string, mixed> $card */
+    private function buildRemoteItem(WorkQuery $query, string $teamId, array $card, string $me): ?WorkItem {
+        $dueAt  = $this->toTimestamp($card['duedate'] ?? null);
+        $doneAt = $this->toTimestamp($card['done'] ?? null);
+        $isDone = $doneAt !== null || (bool)$card['archived'];
+
+        if ($isDone) {
+            if (!$query->includeCompleted || $doneAt === null || $doneAt < $query->completedSince()) {
+                return null;
+            }
+            [$category, $status, $priority, $reason] = [Category::COMPLETED, self::STATUS_DONE, Priority::LOW, $this->l->t('You completed this card')];
+        } elseif ($dueAt === null) {
+            return null;
+        } elseif ($dueAt < $query->now) {
+            [$category, $status, $priority, $reason] = [Category::ACTION_REQUIRED, self::STATUS_OVERDUE, Priority::URGENT, $this->l->t('Assigned to you')];
+        } elseif ($dueAt > $query->dueHorizon()) {
+            return null;
+        } else {
+            [$category, $status, $priority, $reason] = [Category::UPCOMING, self::STATUS_ASSIGNED, Priority::NORMAL, $this->l->t('Assigned to you')];
+        }
+
+        $boardId = (int)$card['board_id'];
+        $cardId  = (int)$card['id'];
+        // Not a card id of this server: Deck numbers a remote board's cards on
+        // the owning server, so the id says which board copy it came through.
+        $itemId  = 'remote-' . $boardId . '-' . $cardId;
+        $boardTitle = (string)$card['board_title'];
+        $stackTitle = (string)$card['stack_title'];
+
+        return WorkItem::make([
+            'providerId'     => self::ID,
+            'providerItemId' => $itemId,
+            'teamId'         => $teamId,
+            'teamName'       => $query->teamName($teamId),
+            'category'       => $category,
+            'title'          => (string)$card['title'],
+            'subtitle'       => $boardTitle !== '' && $stackTitle !== ''
+                ? $this->l->t('%1$s · %2$s', [$boardTitle, $stackTitle])
+                : ($boardTitle !== '' ? $boardTitle : $stackTitle),
+            'resourceType'   => self::RESOURCE_TYPE,
+            'resourceId'     => $itemId,
+            'resourceUrl'    => '/apps/deck/board/' . $boardId . '/card/' . $cardId,
+            'openTarget'     => OpenTarget::deckCard($boardId, $cardId, $boardTitle),
+            'priority'       => $priority,
+            'status'         => $status,
+            'reason'         => $reason,
+            'createdAt'      => $this->toTimestamp($card['created_at'] ?? null),
+            'updatedAt'      => $this->toTimestamp($card['last_modified'] ?? null),
+            'dueAt'          => $dueAt,
+            'completedAt'    => $isDone ? $doneAt : null,
+            'assignee'       => ['uid' => $query->userId, 'displayName' => $me],
+            'waitingFor'     => null,
+            'availableActions' => [],
+            'metadata'       => [
+                'boardId'    => $boardId,
+                'boardTitle' => $boardTitle,
+                'boardColor' => (string)$card['board_color'],
+                'stackTitle' => $stackTitle,
+                'archived'   => (bool)$card['archived'],
+                'blockedBy'  => [],
+                'additionalTeamIds' => [],
+                'remote'     => true,
+            ],
+            'permissions'    => [
+                'canOpen'     => true,
+                'canComplete' => false,
+            ],
+        ]);
+    }
+
+    // ---------------------------------------------------------------------
     // Actions
     // ---------------------------------------------------------------------
 
@@ -402,35 +669,31 @@ class DeckWorkProvider implements IWorkProvider {
             return ActionResult::gone($this->l->t('This card no longer exists.'));
         }
 
-        // Prefer Deck's own service so the app emits its activity entries and
-        // notifications, and applies its own ACL. Fall back to a direct column
-        // write only when the method is absent on this Deck version — a
-        // silently-skipped completion would be worse than a slightly quieter
-        // one. (SKILLS.md § "If a TeamHub or NC API does not work, report it"
-        // applies to broken APIs; this is a method that does not exist on
-        // older versions, which is a supported-range problem, not a bug.)
-        $viaService = $this->completeViaDeckService($cardId);
-        if ($viaService !== null) {
-            return $viaService;
-        }
-
-        return $this->completeViaDb($cardId);
+        // Deck's own service only, so Deck emits its activity entries and
+        // notifications and applies its own ACL. 4.22.4: the direct write of
+        // `deck_cards.done` after a refusal is gone. It was meant for Deck
+        // releases without CardService::done(), none of which runs on
+        // Nextcloud 34 or 35, and in practice it only ran when Deck had said
+        // no for a reason it did not name.
+        return $this->completeViaDeckService($cardId);
     }
 
     /**
-     * Try `OCA\Deck\Service\CardService::done()`. Returns null when that path
-     * is not usable on this install, so the caller can fall back.
+     * Complete the card through `OCA\Deck\Service\CardService::done()`.
      */
-    private function completeViaDeckService(int $cardId): ?ActionResult {
+    private function completeViaDeckService(int $cardId): ActionResult {
         $class = '\OCA\Deck\Service\CardService';
+        $unsupported = fn (): ActionResult => ActionResult::unsupported($this->l->t(
+            'This version of Deck does not support marking cards as done from outside the app. Open the card in Deck instead.',
+        ));
         if (!class_exists($class)) {
-            return null;
+            return $unsupported();
         }
 
         try {
             $service = $this->container->get($class);
             if (!method_exists($service, 'done')) {
-                return null;
+                return $unsupported();
             }
             $service->done($cardId);
             return ActionResult::success(
@@ -459,45 +722,8 @@ class DeckWorkProvider implements IWorkProvider {
                 );
             }
 
-            $this->logger->warning('[TeamHub][MyWork][Deck] CardService::done failed, falling back to a direct write', [
+            $this->logger->error('[TeamHub][MyWork][Deck] CardService::done failed', [
                 'cardId' => $cardId, 'error' => $msg, 'app' => Application::APP_ID,
-            ]);
-            return null;
-        }
-    }
-
-    /**
-     * Direct write of `deck_cards.done`, for Deck versions without
-     * `CardService::done()`.
-     *
-     * The caller has already established that the user is assigned to the card
-     * and can edit the board, so this is not an authorisation bypass — it is
-     * the same decision Deck would make, taken by us because the method to ask
-     * with does not exist.
-     */
-    private function completeViaDb(int $cardId): ActionResult {
-        if (!$this->cardsHaveDoneColumn()) {
-            return ActionResult::unsupported($this->l->t(
-                'This version of Deck does not support marking cards as done from outside the app. Open the card in Deck instead.',
-            ));
-        }
-
-        try {
-            $qb = $this->db->getQueryBuilder();
-            $qb->update('deck_cards')
-                ->set('done', $qb->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
-                ->set('last_modified', $qb->createNamedParameter(time(), IQueryBuilder::PARAM_INT))
-                ->where($qb->expr()->eq('id', $qb->createNamedParameter($cardId, IQueryBuilder::PARAM_INT)));
-            $affected = $qb->executeStatement();
-
-            if ($affected === 0) {
-                return ActionResult::gone($this->l->t('This card no longer exists.'));
-            }
-
-            return ActionResult::success($this->l->t('Card marked as completed.'), null, true);
-        } catch (\Throwable $e) {
-            $this->logger->error('[TeamHub][MyWork][Deck] Direct done-write failed', [
-                'cardId' => $cardId, 'exception' => $e, 'app' => Application::APP_ID,
             ]);
             return ActionResult::failure($this->l->t('Deck could not complete this card.'));
         }
@@ -956,10 +1182,8 @@ class DeckWorkProvider implements IWorkProvider {
         // Reaching here means the user is assigned to a card on a board they
         // have no *direct* edit row for — typical when access comes through
         // the team circle. Deck's circle ACL grants edit by default for team
-        // boards TeamHub created, and Deck's own service re-checks on the
-        // preferred path, so allow the action to be offered. The direct-write
-        // fallback is the only case where this is the final word, and it is
-        // reached only on Deck versions old enough to lack CardService::done().
+        // boards TeamHub created, and Deck's own service re-checks when the
+        // card is completed, so allow the action to be offered.
         return true;
     }
 

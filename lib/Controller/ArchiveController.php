@@ -138,7 +138,12 @@ class ArchiveController extends Controller {
     public function getArchiveStatus(string $teamId): JSONResponse {
         try {
             $row = $this->archiveService->getTeamArchiveStatus($teamId);
-            return new JSONResponse(['pending' => $row]);
+            // v4.22.42 — `claimedBy`: a team another app claims is removed
+            // from TeamHub instead of deleted, and the section says so.
+            return new JSONResponse([
+                'pending'   => $row,
+                'claimedBy' => $this->archiveService->claimOf($teamId),
+            ]);
         } catch (AccessDeniedException $e) {
             return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_FORBIDDEN);
         } catch (\Throwable $e) {

@@ -262,6 +262,7 @@ class WorkflowActorResolver {
             $qb->select('user_id')
                ->from('circles_member')
                ->where($qb->expr()->eq('circle_id', $qb->createNamedParameter($teamId)))
+               ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'instance'))
                ->andWhere($qb->expr()->eq('user_type', $qb->createNamedParameter(1, IQueryBuilder::PARAM_INT)))
                ->andWhere($qb->expr()->eq('status', $qb->createNamedParameter('Member')))
                ->andWhere($qb->expr()->gte('level', $qb->createNamedParameter($level, IQueryBuilder::PARAM_INT)));
@@ -364,6 +365,7 @@ class WorkflowActorResolver {
                ->leftJoin('c', 'circles_member', 'm', $qb->expr()->andX(
                    $qb->expr()->eq('m.circle_id', 'c.unique_id'),
                    $qb->expr()->eq('m.user_id',   $qb->createNamedParameter($uid)),
+                   \OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'm.instance'),
                    $qb->expr()->eq('m.user_type', $qb->createNamedParameter(1, IQueryBuilder::PARAM_INT)),
                    $qb->expr()->eq('m.status',    $qb->createNamedParameter('Member')),
                ));

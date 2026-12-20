@@ -8,7 +8,7 @@
 
 		<NcNoteCard v-else-if="error" type="error">
 			{{ error }}
-			<template #action>
+			<template #actions>
 				<NcButton variant="secondary" @click="load">
 					{{ t('teamhub', 'Try again') }}
 				</NcButton>
@@ -16,10 +16,6 @@
 		</NcNoteCard>
 
 		<template v-else-if="template">
-			<p class="th-incl__lead">
-				{{ t('teamhub', 'Teams created from this template take part in these integrations. Every widget and tab of an included integration is shown by default; a team administrator may hide individual ones but cannot add or remove the integration itself.') }}
-			</p>
-
 			<!-- A save is announced, not only shown. Same shape as the two
 			     panels this section can appear inside. -->
 			<div class="th-incl__status" role="status" aria-live="polite">
@@ -535,12 +531,6 @@ export default {
 	gap: var(--th-space-sm);
 	padding: var(--th-space-md) 0;
 	color: var(--color-text-maxcontrast);
-}
-
-.th-incl__lead {
-	margin: 0 0 var(--th-space-sm);
-	color: var(--color-text-maxcontrast);
-	font-size: var(--th-font-meta);
 }
 
 .th-incl__status {

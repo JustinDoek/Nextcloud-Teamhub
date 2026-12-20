@@ -998,6 +998,7 @@ class ApprovalWorkProvider implements IWorkProvider {
                 ->innerJoin('ms', 'circles_member', 'm', $qb->expr()->andX(
                     $qb->expr()->eq('m.single_id', 'ms.single_id'),
                     $qb->expr()->eq('m.user_id', $qb->createNamedParameter($userId)),
+                    \OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'm.instance'),
                     $qb->expr()->eq('m.user_type', $qb->createNamedParameter(1, IQueryBuilder::PARAM_INT)),
                 ))
                 ->executeQuery();

@@ -26,7 +26,7 @@
 
 		<NcNoteCard v-if="error && !busy" type="error">
 			{{ error.message || t('teamhub', 'Could not load the requests.') }}
-			<template #action>
+			<template #actions>
 				<NcButton variant="secondary" @click="reload">{{ t('teamhub', 'Try again') }}</NcButton>
 			</template>
 		</NcNoteCard>

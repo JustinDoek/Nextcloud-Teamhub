@@ -336,6 +336,16 @@ class ResourceService {
             throw new \Exception('User not authenticated');
         }
         $uid = $user->getUID();
+
+        // v4.22.19 (DESIGN §2.327) — a team another server owns: its
+        // resources are this person's copies of what the owner shared with
+        // them, found through each app here. Nothing below applies: the
+        // registry, the reconciliation and the membership rows are the owner's.
+        $remote = $this->container->get(\OCA\TeamHub\Federation\RemoteTeamResourceService::class)->resourcesFor($teamId, $uid);
+        if ($remote !== null) {
+            return $remote;
+        }
+
         $db  = $this->container->get(\OCP\IDBConnection::class);
 
         $isDirectMember   = $this->getMemberLevelFromDb($db, $teamId, $uid) > 0;
@@ -1091,6 +1101,48 @@ class ResourceService {
         return $count;
     }
 
+    /**
+     * Release an adopted team's resources when it is removed from TeamHub
+     * because another app claims its circle (v4.22.42, DESIGN §2.333).
+     *
+     * The circle stays in Nextcloud, so what the team had before TeamHub
+     * accepted it must keep working for it: only an active row TeamHub
+     * provisioned (`teamhub_create`, the template's apps at adoption) goes
+     * through {@see deleteSpecificResource()}, which destroys it or, when
+     * another team holds it too, detaches this team. Every other row is
+     * TeamHub's bookkeeping only and is dropped without touching the
+     * resource or the circle's access to it. The collective is never a
+     * `teamhub_create` row here: it is the claiming app's, and its pointer
+     * is dropped by `CollectivesService::forgetTeamCollective()`.
+     *
+     * @return array{destroyed: int, forgotten: int}
+     */
+    public function releaseForClaimedTeam(string $teamId): array {
+        $destroyed = 0;
+        $forgotten = 0;
+        foreach ($this->resourceMapper->findAllByTeam($teamId) as $row) {
+            if ($this->isActive($row) && $this->isTeamHubCreated($row) && $row->getAppId() !== 'collectives') {
+                $result = $this->deleteSpecificResource($teamId, $row->getAppId(), $row->getResourceId());
+                if ($result['success'] ?? false) {
+                    $destroyed++;
+                    // A detach leaves a disconnected row; the team is leaving.
+                    $left = $this->resourceMapper->findByTeamAppResource($teamId, $row->getAppId(), $row->getResourceId());
+                    if ($left !== null) {
+                        $this->resourceMapper->deleteById($left->getId());
+                    }
+                    continue;
+                }
+                $this->logger->warning('[TeamHub][ResourceService] releaseForClaimedTeam: a resource TeamHub made could not be removed; its row is dropped', [
+                    'teamId' => $teamId, 'resourceApp' => $row->getAppId(), 'resourceId' => $row->getResourceId(),
+                    'app' => Application::APP_ID,
+                ]);
+            }
+            $this->resourceMapper->deleteById($row->getId());
+            $forgotten++;
+        }
+        return ['destroyed' => $destroyed, 'forgotten' => $forgotten];
+    }
+
     /** The answer when this team's access could not be removed: logged, row untouched. */
     private function accessStripFailed(string $where, string $teamId, string $app, string $resourceId, \Throwable $e): array {
         $this->logger->error('[TeamHub][ResourceService] ' . $where . ': team access could not be removed, registry row left as it was', [
@@ -1613,8 +1665,17 @@ class ResourceService {
         string $decidedBy
     ): void {
         try {
+            // 4.22.6 — the owner as the app records it, so the row can be
+            // handed over if that account is deleted (UserDeletedListener
+            // looks rows up by owner_uid). Null for a group folder or a
+            // collective, which have no personal owner.
+            $ownerUid = $this->discoveryService->resolveOwnerUid($teamId, $appId, $resourceId);
+
             $existing = $this->resourceMapper->findByTeamAppResource($teamId, $appId, $resourceId);
             if ($existing !== null) {
+                if ($ownerUid !== null && $existing->getOwnerUid() === null) {
+                    $this->resourceMapper->updateOwnerUid($existing->getId(), $ownerUid);
+                }
                 // If the row already exists but is pending, ignored, or
                 // disconnected, promote it to active. This happens when
                 // discovery already found the resource before the admin
@@ -1650,6 +1711,7 @@ class ResourceService {
                 displayOrder: 0,
                 decidedBy:    $decidedBy,
                 decidedAt:    time(),
+                ownerUid:     $ownerUid,
             );
             $this->logger->debug('[TeamHub][ResourceService] upsertResourceRow — inserted', [
                 'teamId' => $teamId, 'appId' => $appId, 'resourceId' => $resourceId,
@@ -1729,6 +1791,7 @@ class ResourceService {
             $ucRes = $ucQb->select('circle_id')
                 ->from('circles_member')
                 ->where($ucQb->expr()->eq('user_id',   $ucQb->createNamedParameter($uid)))
+                ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($ucQb, 'instance'))
                 ->andWhere($ucQb->expr()->eq('user_type', $ucQb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
                 ->executeQuery();
             $circleIds = [];
@@ -1774,6 +1837,7 @@ class ResourceService {
             ->from('circles_member')
             ->where($qb->expr()->eq('circle_id', $qb->createNamedParameter($teamId)))
             ->andWhere($qb->expr()->eq('user_id',   $qb->createNamedParameter($userId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'instance'))
             ->andWhere($qb->expr()->eq('status',    $qb->createNamedParameter('Member')))
             ->setMaxResults(1)
             ->executeQuery();

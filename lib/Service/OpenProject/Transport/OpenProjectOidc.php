@@ -39,8 +39,7 @@ use Psr\Log\LoggerInterface;
  *
  * **Nothing here is private to another app.** The three event classes and
  * the token model are `user_oidc`'s published surface. They are still
- * checked with `class_exists()` before use rather than trusted, the way
- * {@see IntegrationAppTransport} checks the one method it calls — an app
+ * checked with `class_exists()` before use rather than trusted: an app
  * that is absent, disabled or older than its event API must report a
  * cause, not fatal on a widget render.
  *

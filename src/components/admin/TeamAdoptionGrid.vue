@@ -18,29 +18,47 @@
 		</NcNoteCard>
 
 		<template v-else>
-			<!-- v4.11.34 — the description follows the instance's rule: in
-			     the two automatic modes nothing ever waits here, so promising
-			     that teams turn up within a few minutes would be a lie. The
-			     server sends the mode because this component is also a widget
-			     on the holding team, where the setting is out of reach. -->
-			<NcEmptyContent
-				v-if="queue.length === 0"
-				:name="t('teamhub', 'No teams are waiting')"
-				:description="emptyDescription">
-				<template #icon>
-					<AccountMultipleCheckOutline :size="ICON_LARGE" />
-				</template>
-			</NcEmptyContent>
+			<!-- v4.22.44 — one left-aligned line with the explanation behind an
+			     (i), with and without rows (Justin, 2026-12-19). The centred
+			     NcEmptyContent sat alone above left-aligned prose. -->
+			<p id="team-adoption-title" class="team-adoption__title">
+				{{ queue.length === 0
+					? t('teamhub', 'No teams are waiting')
+					: t('teamhub', 'Teams and groups waiting for a decision') }}
+				<InfoHint
+					controls="team-adoption-hint"
+					:open="hintOpen"
+					@toggle="hintOpen = !hintOpen" />
+			</p>
+
+			<div v-if="hintOpen" id="team-adoption-hint" class="team-adoption__hint">
+				<p>
+					{{ t('teamhub', 'Accepting a team shows it in TeamHub at once and locks it against deletion from the Teams page; its apps are added within a few minutes. Accepting a group builds a new team whose members follow the group. Declining leaves either one exactly as it is in Nextcloud.') }}
+				</p>
+				<!-- v4.11.39 — what has been decided is in the audit log
+				     (DESIGN §2.172), not in a table of its own here. The link
+				     is admin-only because the Compliance tab is.
+				     v4.22.44 — a plain click is the parent's to handle: the
+				     href is this same page, so the browser changes only the
+				     hash and the tab never switched. -->
+				<p v-if="!compact && directory">
+					{{ t('teamhub', 'Every decision is recorded in the audit log, under Compliance.') }}
+					<a class="team-adoption__link" :href="auditLogUrl" @click.exact.prevent="$emit('open-audit-log')">{{ t('teamhub', 'Open the audit log') }}</a>
+				</p>
+			</div>
+
+			<!-- v4.11.34 — the sentence follows the instance's rule: where
+			     nothing ever waits here, promising that teams turn up within
+			     a few minutes would be a lie. -->
+			<p v-if="queue.length === 0" class="team-adoption__empty">
+				{{ emptyDescription }}
+			</p>
 
 			<div v-else class="team-adoption__table-wrap">
-				<table class="team-adoption__table">
-					<caption class="team-adoption__sr">
-						{{ t('teamhub', 'Teams and groups waiting for a decision') }}
-					</caption>
+				<table class="team-adoption__table" aria-labelledby="team-adoption-title">
 					<thead>
 						<tr>
 							<th scope="col">{{ t('teamhub', 'Team or group') }}</th>
-							<th v-if="directory" scope="col">{{ t('teamhub', 'Comes from') }}</th>
 							<th scope="col">{{ t('teamhub', 'Who') }}</th>
 							<th v-if="!compact" scope="col">{{ t('teamhub', 'Found') }}</th>
 							<th scope="col">{{ t('teamhub', 'Template') }}</th>
@@ -54,14 +72,18 @@
 						<tr v-for="row in queue" :key="row.key">
 							<td class="team-adoption__name">
 								{{ row.name }}
+								<!-- The pill is the whole reason one list works
+								     (Justin, 2026-10-09): the two kinds answer
+								     different questions and the row has to say
+								     which it is before anybody presses Accept.
+								     v4.22.43 — under the name, not in a column of
+								     its own: the two drop-downs need that width. -->
+								<NcChip
+									no-close
+									variant="tertiary"
+									class="team-adoption__source"
+									:text="kindLabel(row.kind, row.source)" />
 								<span v-if="row.sub" class="team-adoption__meta team-adoption__reason">{{ row.sub }}</span>
-							</td>
-							<!-- The pill is the whole reason one list works
-							     (Justin, 2026-10-09): the two kinds answer
-							     different questions and the row has to say
-							     which it is before anybody presses Accept. -->
-							<td v-if="directory">
-								<NcChip no-close variant="tertiary" :text="kindLabel(row.kind)" />
 							</td>
 							<td>{{ row.who }}</td>
 							<td v-if="!compact">{{ formatWhen(row.detectedAt) }}</td>
@@ -118,22 +140,6 @@
 					</tbody>
 				</table>
 			</div>
-
-			<p class="team-adoption__hint">
-				{{ t('teamhub', 'Accepting a team shows it in TeamHub at once and locks it against deletion from the Teams page; its apps are added within a few minutes. Accepting a group builds a new team whose members follow the group. Declining leaves either one exactly as it is in Nextcloud.') }}
-			</p>
-
-			<!-- v4.11.39 — what has been decided is in the audit log now
-			     (DESIGN §2.172). Both halves of this grid kept their own
-			     thirty-day table, which was a third surface for one history
-			     and the only record of a group that failed; the Compliance
-			     tab already holds every other decision TeamHub makes, keeps
-			     it for the retention window rather than thirty days, and
-			     exports. The link is admin-only because that tab is. -->
-			<p v-if="!compact && directory" class="team-adoption__hint">
-				{{ t('teamhub', 'Every decision is recorded in the audit log, under Compliance.') }}
-				<a :href="auditLogUrl">{{ t('teamhub', 'Open the audit log') }}</a>
-			</p>
 		</template>
 
 		<NcDialog
@@ -170,10 +176,10 @@ import { generateUrl } from '@nextcloud/router'
 import { showError, showSuccess } from '@nextcloud/dialogs'
 import axios from '@nextcloud/axios'
 import {
-	NcButton, NcChip, NcDialog, NcEmptyContent, NcLoadingIcon, NcNoteCard, NcSelect, NcTextArea,
+	NcButton, NcChip, NcDialog, NcLoadingIcon, NcNoteCard, NcSelect, NcTextArea,
 } from '@nextcloud/vue'
-import AccountMultipleCheckOutline from 'vue-material-design-icons/AccountMultipleCheckOutline.vue'
-import { ICON_BODY, ICON_LARGE } from '../../constants/uiTokens.js'
+import InfoHint from './InfoHint.vue'
+import { ICON_BODY } from '../../constants/uiTokens.js'
 import { formatDateTime } from '../../lib/localDate.js'
 
 /**
@@ -188,8 +194,7 @@ export default {
 	name: 'TeamAdoptionGrid',
 
 	components: {
-		NcButton, NcChip, NcDialog, NcEmptyContent, NcLoadingIcon, NcNoteCard, NcSelect, NcTextArea,
-		AccountMultipleCheckOutline,
+		InfoHint, NcButton, NcChip, NcDialog, NcLoadingIcon, NcNoteCard, NcSelect, NcTextArea,
 	},
 
 	props: {
@@ -212,6 +217,14 @@ export default {
 		mode: { type: String, default: '' },
 
 		/**
+		 * v4.22.42 — the answer per source (`people`, `scim`, `collectives`,
+		 * `app`), when the parent knows it; null means "ask the server".
+		 * Same reason as `mode`: the admin panel knows it before the save
+		 * lands (DESIGN §2.333).
+		 */
+		rules: { type: Object, default: null },
+
+		/**
 		 * Also list the Nextcloud groups waiting for a team (v4.11.38).
 		 *
 		 * One queue, two kinds, told apart by a pill (Justin, 2026-10-09).
@@ -232,10 +245,12 @@ export default {
 		directoryProfile: { type: String, default: '' },
 	},
 
+	emits: ['open-audit-log'],
+
 	data() {
 		return {
 			ICON_BODY,
-			ICON_LARGE,
+			hintOpen: false,
 			loading: false,
 			loaded: false,
 			loadError: '',
@@ -244,6 +259,8 @@ export default {
 			// Admin → TeamHub → Import/Export. The `mode` prop wins over it
 			// when the parent passes one (v4.11.36).
 			serverMode: 'review',
+			// v4.22.42 — the answer per source, as the server reports it.
+			serverRules: null,
 			pending: [],
 			templates: [],
 			profiles: [],
@@ -271,6 +288,11 @@ export default {
 			return this.mode || this.serverMode
 		},
 
+		/** v4.22.42 — the answer per source: the parent's, else the server's. */
+		effectiveRules() {
+			return this.rules || this.serverRules
+		},
+
 		/**
 		 * One queue, both kinds (v4.11.38). The row shape is the table's,
 		 * not either endpoint's, so the markup never asks which kind it is
@@ -283,7 +305,9 @@ export default {
 				id: row.id,
 				name: row.teamName,
 				who: row.ownerName || row.ownerUid || t('teamhub', 'No owner'),
-				sub: '',
+				// v4.22.42 — a claimed team says so before anybody accepts it.
+				sub: this.claimNote(row.source),
+				source: row.source || '',
 				detectedAt: row.detectedAt,
 				templateKey: row.templateKey,
 				profileKey: row.profileKey,
@@ -319,6 +343,7 @@ export default {
 		/**
 		 * Compliance → Audit log, where the decisions are kept (v4.11.39).
 		 *
+		 * For opening in a new tab; a plain click emits `open-audit-log`.
 		 * `#audit-log`, not `#tab-panel-audit`: the panel's own id is not a
 		 * hash the admin page acts on, so linking to it lands on the default
 		 * tab. `AdminSettings.mounted()` switches tabs for this one.
@@ -354,6 +379,13 @@ export default {
 			if (this.directory) {
 				return t('teamhub', 'Teams made elsewhere in Nextcloud, and Nextcloud groups that qualify for a team, appear here within a few minutes.')
 			}
+			// v4.22.42 — with a rule per source, nothing waits only when no
+			// source asks (DESIGN §2.333).
+			if (this.effectiveRules) {
+				return Object.values(this.effectiveRules).includes('review')
+					? t('teamhub', 'Teams made in Contacts, on the Teams page or by a provisioning tool appear here within a few minutes.')
+					: t('teamhub', 'This instance decides every team made outside TeamHub without asking anybody, so none waits for a decision.')
+			}
 			if (this.effectiveMode === 'accept') {
 				return t('teamhub', 'This instance accepts a team made outside TeamHub automatically, so none ever waits for a decision.')
 			}
@@ -377,6 +409,7 @@ export default {
 			try {
 				const { data } = await axios.get(generateUrl('/apps/teamhub/api/v1/team-adoptions'))
 				this.serverMode = data.mode || 'review'
+				this.serverRules = data.rules || null
 				this.pending = data.pending || []
 				this.templates = data.templates || []
 				this.profiles = data.profiles || []
@@ -503,12 +536,34 @@ export default {
 			return secs ? formatDateTime(secs * 1000) : ''
 		},
 
-		kindLabel(kind) {
-			return kind === 'directory'
+		kindLabel(kind, source = '') {
+			if (kind === 'directory') {
 				// TRANSLATORS: pill on a queue row - this one is a Nextcloud group that has no team yet
-				? t('teamhub', 'Nextcloud group')
-				// TRANSLATORS: pill on a queue row - this one is a team that already exists outside TeamHub
-				: t('teamhub', 'Team made elsewhere')
+				return t('teamhub', 'Nextcloud group')
+			}
+			// v4.22.42 — where the team was found, named as on the settings
+			// page. A row from before 4.22.42 has no source.
+			switch (source) {
+			case 'people': return t('teamhub', 'Made by a person')
+			case 'scim': return t('teamhub', 'From a directory (SCIM)')
+			case 'collectives': return t('teamhub', 'Claimed by Collectives')
+			case 'app': return t('teamhub', 'Claimed by another app')
+			}
+			// TRANSLATORS: pill on a queue row - this one is a team that already exists outside TeamHub
+			return t('teamhub', 'Team made elsewhere')
+		},
+
+		/**
+		 * v4.22.42 — what accepting a claimed team means, said on the row
+		 * before anybody presses Accept (DESIGN §2.333). Nothing for a
+		 * collective's team: the pill says who claims it, and the collective
+		 * already belongs to that team (Justin, 2026-12-19).
+		 */
+		claimNote(source) {
+			if (source === 'app') {
+				return t('teamhub', 'Claimed by another app. Removing it from TeamHub later leaves the team in Nextcloud.')
+			}
+			return ''
 		},
 	},
 }
@@ -561,15 +616,22 @@ export default {
 
 /* NcSelect carries its own `min-width: 260px`; two of them per row pushed
    the table past the page and gave it a horizontal scrollbar (Justin,
-   2026-09-29). The drop-downs take the column's width instead, 144px at
-   least — enough for a template or policy name. */
+   2026-09-29). The drop-downs take the column's width instead, 192px at
+   least. v4.22.43 — never below 160px: that is the fixed minimum of the list
+   a select opens, so a narrower box gets a list that sticks out on both
+   sides (it was 144px, and 128px in the widget), and *Collaboration* did not
+   fit in it either. */
 .team-adoption__pick {
-	min-width: calc(36 * var(--default-grid-baseline));
+	min-width: calc(48 * var(--default-grid-baseline));
 
 	:deep(.v-select.select) {
 		width: 100%;
-		min-width: calc(36 * var(--default-grid-baseline));
+		min-width: calc(48 * var(--default-grid-baseline));
 	}
+}
+
+.team-adoption__source {
+	margin-block-start: var(--th-space-xs);
 }
 
 .team-adoption__actions {
@@ -592,22 +654,41 @@ export default {
 	margin-block-start: var(--th-space-xs);
 }
 
-.team-adoption__hint {
-	margin: var(--th-space-sm) 0 0;
-	font-size: var(--th-font-meta);
+.team-adoption__title {
+	display: flex;
+	align-items: center;
+	margin: 0 0 var(--th-space-sm);
+	font-weight: var(--th-font-weight-semibold);
+}
+
+.team-adoption__empty {
+	margin: 0;
 	color: var(--color-text-maxcontrast);
+}
+
+/* The box every hint in this panel opens into (.admin-grid__hint). */
+.team-adoption__hint {
+	margin-block-end: var(--th-space-sm);
+	padding: var(--th-space-sm) var(--th-space-md);
+	border-radius: var(--th-radius-card);
+	background: var(--color-background-hover);
+	font-size: var(--th-font-meta);
+
+	p {
+		margin: 0;
+	}
+
+	p + p {
+		margin-block-start: var(--th-space-sm);
+	}
+}
+
+.team-adoption__link {
+	text-decoration: underline;
 }
 
 .team-adoption__dialog-text {
 	margin-block-end: var(--th-space-sm);
-}
-
-.team-adoption--compact .team-adoption__pick {
-	min-width: calc(32 * var(--default-grid-baseline));
-
-	:deep(.v-select.select) {
-		min-width: calc(32 * var(--default-grid-baseline));
-	}
 }
 
 .team-adoption__sr {

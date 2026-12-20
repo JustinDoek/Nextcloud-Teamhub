@@ -8,8 +8,10 @@ use OCA\TeamHub\Workflow\Definition\QuotaRequestDefinition;
 use OCA\TeamHub\Workflow\WorkflowStatus;
 use OCA\TeamHub\AppInfo\Application;
 use OCA\TeamHub\Constants\TeamApps;
+use OCA\TeamHub\Db\PendingDeletionMapper;
 use OCA\TeamHub\Db\TeamAppResourceMapper;
 use OCA\TeamHub\Db\TeamAppResource;
+use OCA\TeamHub\Db\TeamRegistryMapper;
 use OCP\App\IAppManager;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
@@ -59,6 +61,12 @@ class ResourceDiscoveryService {
         private readonly WorkflowInstanceMapper $workflowInstances,
         // v4.20.48 — the apps that claim Team folders as their own.
         private readonly ManagedFolderService   $managedFolders,
+        // v4.22.15 — a team in its deletion grace period is not reconciled
+        // (reconcileTeam()). A mapper over teamhub_pending_dels: a DI leaf.
+        private readonly PendingDeletionMapper  $pendingDeletions,
+        // v4.22.41 — the hourly sweep covers registered teams only
+        // (getAllTeamIds()). A DI leaf over teamhub_team_registry.
+        private readonly TeamRegistryMapper     $teamRegistry,
     ) {}
 
     // -------------------------------------------------------------------------
@@ -72,6 +80,21 @@ class ResourceDiscoveryService {
      * @param string $teamId  circles_circle.unique_id
      */
     public function reconcileTeam(string $teamId): void {
+        // v4.22.15 (DESIGN §2.324) — not while the team is pending deletion.
+        // Deleting a team suspends its resources (the team share, the group
+        // folder entry, the Talk attendee, the calendar and board shares), so
+        // they all look withdrawn: the hourly job deleted every row, audited
+        // TeamHub's own suspension as `resource.external_withdrawn`, and a
+        // restore brought them back as new discoveries without their origin
+        // and owner, a group folder left pending. The rows wait for the
+        // restore or the hard delete instead.
+        if ($this->pendingDeletions->isTeamPendingDeletion($teamId)) {
+            $this->logger->debug('[TeamHub][ResourceDiscoveryService] reconcileTeam skipped: team pending deletion', [
+                'teamId' => $teamId, 'app' => Application::APP_ID,
+            ]);
+            return;
+        }
+
         $this->logger->debug('[TeamHub][ResourceDiscoveryService] reconcileTeam start', [
             'teamId' => $teamId, 'app' => Application::APP_ID,
         ]);
@@ -1109,6 +1132,20 @@ class ResourceDiscoveryService {
     /**
      * Return the NC user UID who owns the given resource, or null if unknown.
      */
+    /**
+     * The resource's owner as its own app records it now, or null when it has
+     * no personal owner (a group folder, a collective) or cannot be read.
+     *
+     * Public since 4.22.6 for `ResourceService::upsertResourceRow()`: a
+     * resource TeamHub creates or connects carries its owner from the first
+     * moment, instead of waiting for the hourly reconcile. Until then an
+     * account deleted within that hour handed nothing over, because
+     * `UserDeletedListener` finds resources by `owner_uid` (walk 2026-12-11).
+     */
+    public function resolveOwnerUid(string $teamId, string $appId, string $resourceId): ?string {
+        return $this->getResourceOwner($teamId, $appId, $resourceId);
+    }
+
     private function getResourceOwner(string $teamId, string $appId, string $resourceId): ?string {
         return match ($appId) {
             'files'    => $this->getFilesOwner($teamId, $resourceId),
@@ -1241,6 +1278,7 @@ class ResourceDiscoveryService {
                 ->from('circles_member')
                 ->where($qb->expr()->eq('circle_id', $qb->createNamedParameter($teamId)))
                 ->andWhere($qb->expr()->eq('user_id', $qb->createNamedParameter($uid)))
+                ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'instance'))
                 ->andWhere($qb->expr()->eq('user_type', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
                 ->setMaxResults(1);
 
@@ -1254,13 +1292,26 @@ class ResourceDiscoveryService {
     }
 
     /**
-     * Return all team IDs (circles_circle.unique_id) for the cron sweep.
+     * Return the team IDs (circles_circle.unique_id) for the cron sweep:
+     * registered TeamHub teams whose circle still exists.
+     *
+     * v4.22.41 — until now this read every row of `circles_circle`, so the
+     * hourly job reconciled circles that are not teams (DESIGN §2.136): a
+     * collective's own circle, a SCIM circle still waiting for adoption, a
+     * user's single circle. On claudius a collective made in the Collectives
+     * app got a pending `collectives` resource row and a `resource.discovered`
+     * audit line for a circle TeamHub neither shows nor offers for adoption.
+     * The registry join is the same gate every member-facing team reader
+     * uses. An adopted team is registered before it is provisioned, so the
+     * sweep picks it up from the next run.
+     *
      * @return string[]
      */
     private function getAllTeamIds(): array {
         try {
             $qb = $this->db->getQueryBuilder();
-            $qb->select('unique_id')->from('circles_circle');
+            $qb->select('c.unique_id')->from('circles_circle', 'c');
+            $this->teamRegistry->joinRegistered($qb, 'c');
             $result = $qb->executeQuery();
             $ids = [];
             while ($row = $result->fetch()) {

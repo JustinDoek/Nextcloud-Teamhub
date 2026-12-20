@@ -302,6 +302,13 @@ export default {
     font-size: var(--th-font-meta);
 }
 
+/* NcSelect's own minimum is 260px: the name and the account were squeezed for it. */
+.prov-roles__member .prov-roles__decision.prov-roles__decision {
+    inline-size: calc(52 * var(--default-grid-baseline));
+    min-inline-size: 0;
+    max-inline-size: 100%;
+}
+
 .prov-roles__member--unmatched {
     background: var(--color-background-dark);
 }

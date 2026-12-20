@@ -26,6 +26,16 @@ export const COUNTRY_CODES = Object.freeze([
 ])
 
 /**
+ * The EU countries: the ones whose VAT numbers VIES can check, so the quote
+ * form asks for a number there and leaves it optional elsewhere. The server
+ * decides (`QuoteRequestService::EU_VAT_FORMATS`); this copy is for the form.
+ */
+export const EU_COUNTRY_CODES = Object.freeze([
+	'AT', 'BE', 'BG', 'CY', 'CZ', 'DE', 'DK', 'EE', 'ES', 'FI', 'FR', 'GR', 'HR', 'HU',
+	'IE', 'IT', 'LT', 'LU', 'LV', 'MT', 'NL', 'PL', 'PT', 'RO', 'SE', 'SI', 'SK',
+])
+
+/**
  * `{ id, label }` options for NcSelect, named in `locale` and sorted by that
  * name. Falls back to the bare code where the browser has no name for it.
  *

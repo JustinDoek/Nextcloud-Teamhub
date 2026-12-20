@@ -1,5 +1,5 @@
 <template>
-    <div class="teamhub-team-view">
+    <div class="teamhub-team-view" :class="{ 'teamhub-team-view--flow': isTablet && currentView === 'msgstream' }">
 
         <!-- ── Tab bar ─────────────────────────────────────────────── -->
         <TeamTabBar
@@ -7,7 +7,7 @@
             :edit-mode="editMode"
             :is-mobile="isMobile"
             :is-tablet="isTablet"
-            :can-manage-links="canManageLinks"
+            :can-manage-links="canManageLinks && !$store.state.currentTeamIsRemote"
             :layout-enforced="layoutEnforced"
             :can-edit-enforced="canSetTeamDefault"
             :has-team-layout="hasTeamLayout"
@@ -183,6 +183,9 @@
                  v-show = only display when it IS the active view.
                  Together: iframes stay alive in the DOM once rendered (instant
                  tab switches), but aren't created until needed or preloaded. -->
+            <!-- v4.22.49 - an app of a team on another server that is not
+                 switched on here: the tab says why instead of opening it. -->
+            <RemoteAppNotice v-if="closedApp" :app="currentView" :reason="closedApp" />
             <AppEmbed
                 v-if="(preloadedViews.has('talk') || currentView === 'talk') && resources.talk"
                 v-show="currentView === 'talk'"
@@ -217,7 +220,7 @@
                 calendar to the internet.
             -->
             <AppEmbed
-                v-if="preloadedViews.has('calendar') || currentView === 'calendar'"
+                v-if="(preloadedViews.has('calendar') || currentView === 'calendar') && !resources.unavailable?.calendar"
                 v-show="currentView === 'calendar'"
                 ref="calendarEmbed"
                 :hosted="true"
@@ -232,7 +235,8 @@
                     :team-id="currentTeamId"
                     :view="calendarView"
                     :date="calendarDate"
-                    :has-calendar="(resources.calendar || []).length > 0" />
+                    :has-calendar="(resources.calendar || []).length > 0"
+                    :busy-times="!$store.state.currentTeamIsRemote" />
             </AppEmbed>
             <AppEmbed
                 v-if="(preloadedViews.has('deck') || currentView === 'deck') && resources.deck && resources.deck.length > 0"
@@ -497,15 +501,23 @@
                     <p v-if="pagesData.subPages.length === 0" class="teamhub-pages-hint teamhub-pages-hint--tight">
                         {{ t('teamhub', 'No sub-pages to delete. The main team page can only be removed by disabling the Pages app for this team.') }}
                     </p>
-                    <label
-                        v-for="page in pagesData.subPages"
-                        :key="page.uniqueId"
-                        class="teamhub-page-delete-option"
-                        :class="{ 'teamhub-page-delete-option--selected': deletePageTarget && deletePageTarget.uniqueId === page.uniqueId }">
-                        <input v-model="deletePageTarget" type="radio" :value="page" class="teamhub-page-delete-radio" />
-                        <FileDocumentOutline :size="ICON_BODY" />
-                        <span>{{ page.title }}</span>
-                    </label>
+                    <NcRadioGroup
+                        v-else
+                        :model-value="deletePageTarget ? String(deletePageTarget.uniqueId) : ''"
+                        :label="t('teamhub', 'Sub-page to delete')"
+                        hide-label
+                        @update:model-value="selectDeletePage">
+                        <!-- v4.22.16: NcRadioGroup (design guide § Checkboxes
+                             and radio buttons). The hand-rolled rows hid their
+                             radios with display: none, so the list could not
+                             be reached by keyboard. -->
+                        <NcCheckboxRadioSwitch
+                            v-for="page in pagesData.subPages"
+                            :key="page.uniqueId"
+                            :value="String(page.uniqueId)">
+                            {{ page.title }}
+                        </NcCheckboxRadioSwitch>
+                    </NcRadioGroup>
                 </div>
             </template>
             <template #actions>
@@ -597,14 +609,13 @@ import { buildPageLink, embedPathFor } from '../lib/pageLink.js'
 import axios from '@nextcloud/axios'
 import { showError, showSuccess, showWarning, showConfirmation } from '@nextcloud/dialogs'
 import { getCurrentUser } from '@nextcloud/auth'
-import { NcButton, NcDialog, NcTextField, NcLoadingIcon } from '@nextcloud/vue'
+import { NcButton, NcDialog, NcTextField, NcLoadingIcon, NcRadioGroup, NcCheckboxRadioSwitch } from '@nextcloud/vue'
 import {
     buildAllTabDescriptors,
     isNcRelativeUrl,
     orderTabDescriptors,
 } from '../lib/teamTabs.js'
 
-import FileDocumentOutline from 'vue-material-design-icons/FileDocumentOutline.vue'
 import CalendarPlus from 'vue-material-design-icons/CalendarPlus.vue'
 import CalendarRemove from 'vue-material-design-icons/CalendarRemove.vue'
 import CalendarClock from 'vue-material-design-icons/CalendarClock.vue'
@@ -634,6 +645,7 @@ import AddOpenProjectWorkPackageModal from './AddOpenProjectWorkPackageModal.vue
 import AddPersonalTaskModal from './AddPersonalTaskModal.vue'
 import AppEmbed from './AppEmbed.vue'
 import TeamCalendarGrid from './TeamCalendarGrid.vue'
+import RemoteAppNotice from './RemoteAppNotice.vue'
 import ProjectSwimlaneView from './ProjectSwimlaneView.vue'
 import ProjectBudgetView from './ProjectBudgetView.vue'
 import ProjectTimeView from './ProjectTimeView.vue'
@@ -641,6 +653,7 @@ import TeamPresenceView   from './TeamPresenceView.vue'
 import TeamRosterView    from './TeamRosterView.vue'
 import TeamDecisionsView  from './TeamDecisionsView.vue'
 import { debounce } from '../lib/debounce.js'
+import { unavailableReason } from '../lib/remoteApps.js'
 import { talkConversationPath, talkMessageHash } from '../lib/talkChat.js'
 import ServicesWidget     from './ServicesWidget.vue'
 import ServiceTeamTabView from './services/ServiceTeamTabView.vue'
@@ -731,13 +744,13 @@ export default {
     name: 'TeamView',
 
     components: {
-        NcButton, NcDialog, NcTextField, NcLoadingIcon,
-        FileDocumentOutline, CalendarPlus, CalendarRemove, CalendarClock,
+        NcButton, NcDialog, NcTextField, NcLoadingIcon, NcRadioGroup, NcCheckboxRadioSwitch,
+        CalendarPlus, CalendarRemove, CalendarClock,
         ChevronLeft, ChevronRight, CalendarToday,
         CalendarIcon, GavelIcon, CardTextIcon, FilterVariant, Printer,
         TeamTabBar, TeamBanner, TeamNotices, TeamWidgetGrid, CollectivesPageRail,
         ActivityFeedView, ManageLinksModal, InviteMemberModal,
-        AddEventModal, SuggestMeetingWizard, FreeRoomNowModal, DeleteEventsModal, AddTaskModal, AddPersonalTaskModal, AddOpenProjectWorkPackageModal, AppEmbed, TeamCalendarGrid, ProjectSwimlaneView, ProjectBudgetView, ProjectTimeView,
+        AddEventModal, SuggestMeetingWizard, FreeRoomNowModal, DeleteEventsModal, AddTaskModal, AddPersonalTaskModal, AddOpenProjectWorkPackageModal, AppEmbed, RemoteAppNotice, TeamCalendarGrid, ProjectSwimlaneView, ProjectBudgetView, ProjectTimeView,
         TeamPresenceView,
         TeamRosterView,
         TeamDecisionsView,
@@ -997,6 +1010,14 @@ export default {
             return !!this.timelineConfig?.card_dependencies_supported
         },
 
+        /**
+         * Why the open tab's app is closed here, or ''. A single file opened
+         * from a link still has the Files embed: it may be anybody's file.
+         */
+        closedApp() {
+            if (this.currentView === 'files' && this.filesEmbedFileUrl) return ''
+            return unavailableReason(this.resources, this.currentView)
+        },
         talkUrl() {
             const token = this.resources.talk?.token
             // Trailing slash on the no-token fallback for the same reason as
@@ -1139,6 +1160,16 @@ export default {
                     label: t('teamhub', 'Today'),
                     icon:  CalendarToday,
                 },
+                // v4.22.19 (DESIGN §2.327) — a team another server owns: its
+                // calendar is the person's federated copy, edited in Calendar
+                // itself; these write to the owner's calendar and are hidden.
+                ...(this.resources?.remote ? [] : this.calendarWriteActions),
+            ]
+        },
+
+        /** The calendar bar's write actions, for a team owned on this server. */
+        calendarWriteActions() {
+            return [
                 {
                     id:         'add-event',
                     // TRANSLATORS: tooltip / accessible name for the add-event button in the calendar toolbar
@@ -2450,7 +2481,6 @@ export default {
                     text: t('teamhub', 'Unlocking will discard unpublished layout changes. Continue?'),
                     labelConfirm: t('teamhub', 'Unlock layout'),
                     labelReject: t('teamhub', 'Cancel'),
-                    severity: 'warning',
                 })
                 if (!confirmed || teamId !== this.currentTeamId || !this.editingTeamPreset || this.teamLayoutActionBusy) return
             }
@@ -3129,6 +3159,9 @@ export default {
 
         openCreatePage() { this.newPageTitle = ''; this.showCreatePage = true },
         openDeletePage() { this.deletePageTarget = null; this.showDeletePage = true },
+        selectDeletePage(uniqueId) {
+            this.deletePageTarget = this.pagesData.subPages.find(p => String(p.uniqueId) === uniqueId) || null
+        },
         /**
          * A page picked in the rail. Commits the deep-link and nothing else:
          * we are already on the Collectives view, so SET_VIEW would be a
@@ -3363,6 +3396,31 @@ export default {
     position: relative;
 }
 
+/* v4.22.52 — the home on a tablet in landscape is one scrolling page. The
+   banner, the phase stepper and the Project Compass stood still above two
+   separately scrolling columns, which left about 230px of a 768px screen for
+   the messages. Only on Home: every other tab keeps the fixed-height column
+   its embedded app needs. The tab bar stays in view. */
+.teamhub-team-view--flow {
+    overflow-x: hidden;
+    overflow-y: auto;
+}
+
+.teamhub-team-view--flow > * {
+    flex-shrink: 0;
+}
+
+.teamhub-team-view--flow > .teamhub-tab-bar {
+    position: sticky;
+    inset-block-start: 0;
+    z-index: 20;
+}
+
+.teamhub-team-view--flow > .teamhub-content {
+    flex: 0 0 auto;
+    overflow: visible;
+}
+
 /* Services tab (v4.10.41): the content area is a fixed-height column
    (.teamhub-content hides overflow), so the tab scrolls itself. */
 .teamhub-services-tab {
@@ -3420,30 +3478,6 @@ export default {
     overflow-y: auto;
 }
 
-.teamhub-page-delete-option {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 12px;
-    border-radius: var(--border-radius-element);
-    border: 2px solid var(--color-border);
-    cursor: pointer;
-    font-size: var(--th-font-body);
-    transition: border-color var(--animation-quick), background var(--animation-quick);
-}
-
-.teamhub-page-delete-option:hover {
-    border-color: var(--color-primary-element);
-    background: var(--color-background-hover);
-}
-
-.teamhub-page-delete-option--selected {
-    border-color: var(--color-error);
-    background: var(--color-error);
-    color: var(--color-error-text);
-}
-
-.teamhub-page-delete-radio { display: none; }
 </style>
 
 <style>

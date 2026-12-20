@@ -476,6 +476,13 @@ export default {
     margin-bottom: 0;
 }
 
+/* NcSelect's own minimum is 260px, wider than this box: it lay over the next field. */
+.th-op-create__row .th-op-create__field :deep(.v-select.select) {
+    inline-size: 100%;
+    min-inline-size: 0;
+    margin: 0;
+}
+
 .th-op-create__label {
     display: block;
     margin-bottom: var(--th-space-xs);

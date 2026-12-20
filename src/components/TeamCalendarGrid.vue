@@ -33,7 +33,7 @@
                  calendars, times only; nobody shares anything. The grid is
                  kept mounted behind it (v-show) so its window and events
                  survive switching back. -->
-            <div class="th-calgrid__busybar">
+            <div v-if="busyTimes" class="th-calgrid__busybar">
                 <NcCheckboxRadioSwitch
                     :model-value="busyOn"
                     type="switch"
@@ -43,16 +43,16 @@
             </div>
 
             <TeamBusyTimeline
-                v-if="busyOn"
+                v-if="showBusy"
                 ref="busy"
                 class="th-calgrid__busy"
                 :team-id="teamId" />
 
-            <div v-show="!busyOn" class="th-calgrid__fc">
+            <div v-show="!showBusy" class="th-calgrid__fc">
                 <FullCalendar ref="fc" :options="calendarOptions" />
             </div>
 
-            <div v-if="loading && !busyOn" class="th-calgrid__loading">
+            <div v-if="loading && !showBusy" class="th-calgrid__loading">
                 <NcLoadingIcon :size="iconNav" />
             </div>
 
@@ -255,6 +255,11 @@ export default {
         date: { type: Date, required: true },
         /** False when the team has no calendar at all — shows the empty state. */
         hasCalendar: { type: Boolean, default: true },
+        /**
+         * v4.22.47 - whether busy times can be shown. False for a team another
+         * server owns: this server has no free/busy for that team's people.
+         */
+        busyTimes: { type: Boolean, default: true },
     },
 
     emits: ['range-change'],
@@ -285,6 +290,11 @@ export default {
         iconInline() { return ICON_INLINE },
         iconBody()   { return ICON_BODY },
         iconNav()    { return ICON_NAV },
+
+        /** The remembered switch counts only where busy times exist. */
+        showBusy() {
+            return this.busyTimes && this.busyOn
+        },
 
         noCalendar() {
             return !this.hasCalendar
@@ -362,6 +372,13 @@ export default {
     },
 
     watch: {
+        /** Back to the grid, which measured nothing while hidden. */
+        showBusy(on) {
+            if (!on) {
+                this.$nextTick(() => this.withApi(api => api.updateSize()))
+            }
+        },
+
         view(next) {
             this.withApi(api => api.changeView(next))
         },
@@ -483,7 +500,7 @@ export default {
         /** Reload the window currently displayed. Bound to the toolbar's Reload. */
         refresh() {
             // The toolbar's Reload reloads whichever view is showing.
-            if (this.busyOn) {
+            if (this.showBusy) {
                 this.$refs.busy?.refresh()
             }
             const api = this.$refs.fc?.getApi?.()
@@ -531,10 +548,6 @@ export default {
         onBusyToggle(value) {
             this.busyOn = value
             writeStorage(BUSY_ON_KEY, value ? '1' : '0')
-            if (!value) {
-                // Back to the grid, which measured nothing while hidden.
-                this.$nextTick(() => this.withApi(api => api.updateSize()))
-            }
         },
 
         editHref(ev) {

@@ -22,6 +22,7 @@
  *    applyHidden: false. It must list already-hidden widgets, otherwise the
  *    admin who hid one could never un-hide it.
  */
+import { unavailableReason } from './remoteApps.js'
 
 /**
  * Whether a capability draws its own card body — v4.13.24, shared v4.13.26.
@@ -125,7 +126,9 @@ export function computeActiveWidgetIds(ctx, { applyHidden = true } = {}) {
         active.add('widget-birthdays')
     }
 
-    if (ctx.resources?.calendar?.length > 0) {
+    // v4.22.49 - an app of a team on another server that is off here keeps its
+    // widget, which says why (DESIGN §2.334).
+    if (ctx.resources?.calendar?.length > 0 || unavailableReason(ctx.resources, 'calendar')) {
         active.add('widget-calendar')
     }
 
@@ -133,6 +136,7 @@ export function computeActiveWidgetIds(ctx, { applyHidden = true } = {}) {
     // OR (v4.9.5) when the team is linked to an OpenProject project, whose
     // work packages it then lists by due date.
     if ((ctx.resources?.deck?.length > 0)
+        || unavailableReason(ctx.resources, 'deck')
         || (ctx.resources?.tasks && ctx.resources?.calendar?.length > 0)
         || (ctx.openProjectConfig?.eligible && ctx.openProjectConfig?.linked)) {
         active.add('widget-deck')
@@ -144,7 +148,7 @@ export function computeActiveWidgetIds(ctx, { applyHidden = true } = {}) {
         active.add('widget-pages')
     }
 
-    if (ctx.resources?.files) {
+    if (ctx.resources?.files || unavailableReason(ctx.resources, 'files')) {
         active.add('widget-files-center')
     }
 
@@ -152,7 +156,7 @@ export function computeActiveWidgetIds(ctx, { applyHidden = true } = {}) {
     // Not gated on the viewer being a participant: that is Talk's answer,
     // known only after a request, and the widget says so itself rather than
     // leaving a hole in the layout that differs per viewer.
-    if (ctx.resources?.talk?.token) {
+    if (ctx.resources?.talk?.token || unavailableReason(ctx.resources, 'talk')) {
         active.add('widget-talk')
     }
 
@@ -223,5 +227,43 @@ export function computeActiveWidgetIds(ctx, { applyHidden = true } = {}) {
         (ctx.dashboardConfig?.hidden_widgets || []).forEach(id => active.delete(id))
     }
 
+    // v4.22.16 (DESIGN §2.325) - a team another server owns draws only what
+    // its owner serves through the proxy (appinfo/federation-routes.json).
+    // The rest would ask this server for data it does not hold, or the owner
+    // for a route it refuses. Its apps (Talk, Files, Calendar, Deck) come
+    // through each app's own federation, not as these widgets.
+    //
+    // v4.22.20 (DESIGN §2.327) - Calendar, Files and Talk read this person's
+    // own copies on this server, so they join the list. Deck only for a board
+    // copy: its other source, OpenProject, is the owner's link and its route
+    // is not federated.
+    if (ctx.currentTeamIsRemote) {
+        for (const id of [...active]) {
+            if (!REMOTE_TEAM_WIDGETS.has(id)) {
+                active.delete(id)
+            }
+        }
+        if (!(ctx.resources?.deck?.length > 0) && !unavailableReason(ctx.resources, 'deck')) {
+            active.delete('widget-deck')
+        }
+    }
+
     return active
 }
+
+/** v4.22.16 - the widgets a team owned by another server can show. */
+export const REMOTE_TEAM_WIDGETS = new Set([
+    'msgstream',
+    'widget-teaminfo',
+    'widget-members',
+    'widget-activity',
+    'widget-decisions',
+    'widget-project-health',
+    // v4.22.20 - the person's own copies (RemoteTeamResourceService).
+    'widget-calendar',
+    'widget-deck',
+    'widget-files-center',
+    'widget-talk',
+    // v4.22.22 - Shared with team lists the person's copies of the team's tables.
+    'widget-shared',
+])

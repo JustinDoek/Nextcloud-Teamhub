@@ -698,7 +698,9 @@ export default {
                 return
             }
 
-            const moreWidth = 100
+            // "More…" with its padding and chevron; longer in some languages.
+            const moreTrigger = bar.querySelector('.teamhub-tab-more-trigger')
+            const moreWidth = Math.max(116, moreTrigger ? moreTrigger.offsetWidth : 0)
             const availableWithMore = available - moreWidth - gap
 
             let used = 0

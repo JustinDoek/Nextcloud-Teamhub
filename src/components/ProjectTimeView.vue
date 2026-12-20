@@ -1345,7 +1345,8 @@ export default {
 }
 .th-time__bar-row {
     display: grid;
-    grid-template-columns: 160px 1fr 120px;
+    /* v4.22.52 — the name gives way first, so the numbers stay inside. */
+    grid-template-columns: minmax(72px, 160px) minmax(40px, 1fr) 120px;
     align-items: center;
     gap: 12px;
     font-size: 0.9em;

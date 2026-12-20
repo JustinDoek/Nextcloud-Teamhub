@@ -1,8 +1,9 @@
 <template>
     <div class="presence-types-manager">
-        <NcSettingsSection
+        <AdminSection
+            hint-id="admin-status-types-about"
             :name="t('teamhub', 'Status types')"
-            :description="t('teamhub', 'The vocabulary your organisation uses for presence: what people can pick to describe where they are. Built-in types cannot be deleted but their label, icon, and colour can be customised. Drag rows to reorder.')">
+            :texts="[t('teamhub', 'The vocabulary your organisation uses for presence: what people can pick to describe where they are. Built-in types cannot be deleted but their label, icon, and colour can be customised. Drag rows to reorder.')]">
 
             <div v-if="loading" class="presence-loading">
                 <NcLoadingIcon :size="ICON_LARGE" />
@@ -92,7 +93,7 @@
                     </li>
                 </ul>
             </template>
-        </NcSettingsSection>
+        </AdminSection>
 
         <!-- ──────────────────────────────────────────────────────────────
              Create / edit dialog
@@ -187,12 +188,13 @@
 </template>
 
 <script>
+import AdminSection from './admin/AdminSection.vue'
 import { ICON_BODY, ICON_INLINE, ICON_LARGE } from '../constants/uiTokens.js'
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 import { showError, showSuccess } from '@nextcloud/dialogs'
 import { translate as t, translatePlural as n } from '@nextcloud/l10n'
-import { NcSettingsSection, NcButton, NcLoadingIcon, NcTextField, NcCheckboxRadioSwitch, NcDialog } from '@nextcloud/vue'
+import { NcButton, NcLoadingIcon, NcTextField, NcCheckboxRadioSwitch, NcDialog } from '@nextcloud/vue'
 import PlusIcon          from 'vue-material-design-icons/Plus.vue'
 import PencilIcon        from 'vue-material-design-icons/Pencil.vue'
 import DeleteIcon        from 'vue-material-design-icons/Delete.vue'
@@ -216,7 +218,8 @@ import ContentSaveIcon   from 'vue-material-design-icons/ContentSave.vue'
 export default {
     name: 'PresenceTypesManager',
     components: {
-        NcSettingsSection, NcButton, NcLoadingIcon, NcTextField,
+        AdminSection,
+        NcButton, NcLoadingIcon, NcTextField,
         NcCheckboxRadioSwitch, NcDialog,
         PlusIcon, PencilIcon, DeleteIcon, LockIcon,
         ChevronUpIcon, ChevronDownIcon, ContentSaveIcon,

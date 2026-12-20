@@ -32,10 +32,12 @@
 			     selected source — availability, sync facts, the action
 			     allow-list, integration details — is read in the pane. -->
 			<section class="mywork-admin__section">
-				<h3 class="mywork-admin__heading">{{ t('teamhub', 'Sources') }}</h3>
-				<p class="mywork-admin__hint">
-					{{ t('teamhub', 'A source that is turned off, or whose app is missing, is skipped entirely. A source that fails at request time never blocks the others. Members see the results that did arrive plus a notice.') }}
-				</p>
+				<ExplainedTitle
+					hint-id="mywork-admin-sources-about"
+					:topic="t('teamhub', 'Sources')"
+					:texts="[t('teamhub', 'A source that is turned off, or whose app is missing, is skipped entirely. A source that fails at request time never blocks the others. Members see the results that did arrive plus a notice.')]">
+					<h3 class="mywork-admin__heading">{{ t('teamhub', 'Sources') }}</h3>
+				</ExplainedTitle>
 
 				<div v-if="!providers.length" class="mywork-admin__empty">
 					{{ t('teamhub', 'No sources are registered.') }}
@@ -170,9 +172,17 @@
 					     not after it. Justin's smoke test: a card due tomorrow sat
 					     under Upcoming, and "all cards should be handled before
 					     the due date". -->
-					<label class="mywork-admin__field">
-						<span class="mywork-admin__label">{{ t('teamhub', 'Action required starts this many days before the due date') }}</span>
+					<div class="mywork-admin__field">
+						<span class="mywork-admin__label-line">
+							<label class="mywork-admin__label" for="mywork-admin-actionRequiredDays">{{ t('teamhub', 'Action required starts this many days before the due date') }}</label>
+							<InfoHint
+								controls="mywork-admin-actionRequiredDays-about"
+								:open="openHint === 'actionRequiredDays'"
+								:label="t('teamhub', 'Explanation: {topic}', { topic: t('teamhub', 'Action required starts this many days before the due date') })"
+								@toggle="openHint = openHint === 'actionRequiredDays' ? null : 'actionRequiredDays'" />
+						</span>
 						<NcTextField
+							id="mywork-admin-actionRequiredDays"
 							v-model.number="config.actionRequiredDays"
 							type="number"
 							class="mywork-admin__input"
@@ -181,10 +191,12 @@
 							@change="save"
 							label-outside
 							:aria-label="t('teamhub', 'Action required starts this many days before the due date')" />
-						<span class="mywork-admin__hint">
-							{{ t('teamhub', 'Overdue items are always Action required. Set this to 0 if only overdue work should count as actionable.') }}
-						</span>
-					</label>
+						<HintText
+							v-if="openHint === 'actionRequiredDays'"
+							id="mywork-admin-actionRequiredDays-about"
+							class="mywork-admin__field-hint"
+							:texts="[t('teamhub', 'Overdue items are always Action required. Set this to 0 if only overdue work should count as actionable.')]" />
+					</div>
 
 					<label class="mywork-admin__field">
 						<span class="mywork-admin__label">{{ t('teamhub', 'Upcoming covers the next (days)') }}</span>
@@ -212,9 +224,17 @@
 							:aria-label="t('teamhub', 'Completed keeps items for (days)')" />
 					</label>
 
-					<label class="mywork-admin__field">
-						<span class="mywork-admin__label">{{ t('teamhub', 'Treat a pending approval as expired after (days)') }}</span>
+					<div class="mywork-admin__field">
+						<span class="mywork-admin__label-line">
+							<label class="mywork-admin__label" for="mywork-admin-approvalStaleDays">{{ t('teamhub', 'Treat a pending approval as expired after (days)') }}</label>
+							<InfoHint
+								controls="mywork-admin-approvalStaleDays-about"
+								:open="openHint === 'approvalStaleDays'"
+								:label="t('teamhub', 'Explanation: {topic}', { topic: t('teamhub', 'Treat a pending approval as expired after (days)') })"
+								@toggle="openHint = openHint === 'approvalStaleDays' ? null : 'approvalStaleDays'" />
+						</span>
 						<NcTextField
+							id="mywork-admin-approvalStaleDays"
 							v-model.number="config.approvalStaleDays"
 							type="number"
 							class="mywork-admin__input"
@@ -223,10 +243,12 @@
 							@change="save"
 							label-outside
 							:aria-label="t('teamhub', 'Treat a pending approval as expired after (days)')" />
-						<span class="mywork-admin__hint">
-							{{ t('teamhub', 'The Nextcloud Approval app has no expiry of its own. This is a TeamHub display rule and it never changes anything in the source app.') }}
-						</span>
-					</label>
+						<HintText
+							v-if="openHint === 'approvalStaleDays'"
+							id="mywork-admin-approvalStaleDays-about"
+							class="mywork-admin__field-hint"
+							:texts="[t('teamhub', 'The Nextcloud Approval app has no expiry of its own. This is a TeamHub display rule and it never changes anything in the source app.')]" />
+					</div>
 
 					<label class="mywork-admin__field">
 						<span class="mywork-admin__label">{{ t('teamhub', 'Warn this many days beforehand') }}</span>
@@ -245,9 +267,17 @@
 				<section class="mywork-admin__section">
 					<h3 class="mywork-admin__heading">{{ t('teamhub', 'Performance') }}</h3>
 
-					<label class="mywork-admin__field">
-						<span class="mywork-admin__label">{{ t('teamhub', 'Cache results for (seconds)') }}</span>
+					<div class="mywork-admin__field">
+						<span class="mywork-admin__label-line">
+							<label class="mywork-admin__label" for="mywork-admin-cacheTtl">{{ t('teamhub', 'Cache results for (seconds)') }}</label>
+							<InfoHint
+								controls="mywork-admin-cacheTtl-about"
+								:open="openHint === 'cacheTtl'"
+								:label="t('teamhub', 'Explanation: {topic}', { topic: t('teamhub', 'Cache results for (seconds)') })"
+								@toggle="openHint = openHint === 'cacheTtl' ? null : 'cacheTtl'" />
+						</span>
 						<NcTextField
+							id="mywork-admin-cacheTtl"
 							v-model.number="config.cacheTtl"
 							type="number"
 							class="mywork-admin__input"
@@ -256,14 +286,24 @@
 							@change="save"
 							label-outside
 							:aria-label="t('teamhub', 'Cache results for (seconds)')" />
-						<span class="mywork-admin__hint">
-							{{ t('teamhub', 'Zero disables caching. Acting on an item always clears that member’s cache immediately, so a short lifetime is safe.') }}
-						</span>
-					</label>
+						<HintText
+							v-if="openHint === 'cacheTtl'"
+							id="mywork-admin-cacheTtl-about"
+							class="mywork-admin__field-hint"
+							:texts="[t('teamhub', 'Zero disables caching. Acting on an item always clears that member’s cache immediately, so a short lifetime is safe.')]" />
+					</div>
 
-					<label class="mywork-admin__field">
-						<span class="mywork-admin__label">{{ t('teamhub', 'Total time budget for all sources (milliseconds)') }}</span>
+					<div class="mywork-admin__field">
+						<span class="mywork-admin__label-line">
+							<label class="mywork-admin__label" for="mywork-admin-budgetMs">{{ t('teamhub', 'Total time budget for all sources (milliseconds)') }}</label>
+							<InfoHint
+								controls="mywork-admin-budgetMs-about"
+								:open="openHint === 'budgetMs'"
+								:label="t('teamhub', 'Explanation: {topic}', { topic: t('teamhub', 'Total time budget for all sources (milliseconds)') })"
+								@toggle="openHint = openHint === 'budgetMs' ? null : 'budgetMs'" />
+						</span>
 						<NcTextField
+							id="mywork-admin-budgetMs"
 							v-model.number="config.budgetMs"
 							type="number"
 							class="mywork-admin__input"
@@ -273,10 +313,12 @@
 							@change="save"
 							label-outside
 							:aria-label="t('teamhub', 'Total time budget for all sources (milliseconds)')" />
-						<span class="mywork-admin__hint">
-							{{ t('teamhub', 'Sources run in order until the budget is spent; any that have not run yet are reported as timed out rather than being started.') }}
-						</span>
-					</label>
+						<HintText
+							v-if="openHint === 'budgetMs'"
+							id="mywork-admin-budgetMs-about"
+							class="mywork-admin__field-hint"
+							:texts="[t('teamhub', 'Sources run in order until the budget is spent; any that have not run yet are reported as timed out rather than being started.')]" />
+					</div>
 				</section>
 			</div>
 
@@ -293,6 +335,9 @@ import RefreshIcon from 'vue-material-design-icons/Refresh.vue'
 import ChevronRightIcon from 'vue-material-design-icons/ChevronRight.vue'
 
 import { actionLabel, formatAbsolute } from '../../constants/myWork.js'
+import ExplainedTitle from '../ExplainedTitle.vue'
+import HintText from '../HintText.vue'
+import InfoHint from '../admin/InfoHint.vue'
 import { ICON_BODY, ICON_LARGE } from '../../constants/uiTokens.js'
 
 /**
@@ -311,10 +356,12 @@ import { ICON_BODY, ICON_LARGE } from '../../constants/uiTokens.js'
  */
 export default {
 	name: 'MyWorkAdminSettings',
-	components: {   NcTextField, ChevronRightIcon, NcButton, NcCheckboxRadioSwitch, NcLoadingIcon, RefreshIcon },
+	components: { ExplainedTitle, HintText, InfoHint, NcTextField, ChevronRightIcon, NcButton, NcCheckboxRadioSwitch, NcLoadingIcon, RefreshIcon },
 
 	data() {
 		return {
+			/** The number field whose explanation is open, by config key. */
+			openHint: null,
 			ICON_LARGE,
 			ICON_BODY,
 			loading: true,
@@ -534,13 +581,6 @@ export default {
 	margin: 0;
 	font-size: var(--th-font-heading, 16px);
 	font-weight: var(--th-font-weight-bold, 700);
-}
-
-.mywork-admin__hint {
-	margin: 0;
-	font-size: var(--th-font-meta, 12px);
-	color: var(--color-text-maxcontrast);
-	line-height: var(--th-line-height-body, 1.4);
 }
 
 .mywork-admin__empty {
@@ -763,6 +803,11 @@ export default {
 	padding: var(--th-space-xs, 4px) 0;
 }
 
+.mywork-admin__label-line {
+	display: inline-flex;
+	align-items: center;
+}
+
 .mywork-admin__label {
 	font-size: var(--th-font-meta, 12px);
 	font-weight: var(--th-font-weight-semibold, 600);
@@ -772,7 +817,7 @@ export default {
 
 /* Full-width, under both columns — a hint belongs to the pair, not to the
    input alone. */
-.mywork-admin__field > .mywork-admin__hint {
+.mywork-admin__field-hint {
 	grid-column: 1 / -1;
 }
 

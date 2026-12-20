@@ -137,16 +137,14 @@ class TeamOpenProjectLinkService {
         // rows and the Manage team panel all gate on those two facts, so one
         // answer here hides every surface without a frontend branch per
         // widget. The row stays; switching back on brings it all back. An
-        // integration-level problem (app disabled, no host) is deliberately
+        // connection-level problem (not configured, no host) is deliberately
         // *not* treated this way — the widgets render and say what is wrong,
         // which is how 4.9.13's "connection lost" picture reaches a member.
         if (!$this->client->isModuleAvailable()) {
             return ['moduleAvailable' => false, 'available' => false, 'eligible' => false, 'linked' => false, 'stale' => false, 'project' => null];
         }
         // The light check, deliberately: this runs on every layout load for
-        // every member, and resolving the official app's service (which
-        // `compatibilityProblem()` does) would build its whole dependency
-        // graph each time. "Enabled and has a host" is what decides whether
+        // every member. "Enabled and has a host" is what decides whether
         // the widgets are worth rendering; the widgets' own request answers
         // the rest.
         $available = $this->client->isIntegrationEnabled() && $this->client->getHost() !== '';

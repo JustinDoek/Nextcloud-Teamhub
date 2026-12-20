@@ -66,6 +66,8 @@ use Psr\Log\LoggerInterface;
  *
  * **This deletes rows Circles owns.** It is the one thing in TeamHub that
  * does so without Circles' API, and deliberately: there is no API for it.
+ * Only the member and circle rows: the membership cache is rebuilt by
+ * Circles' own `MembershipService::onUpdate()` since v4.22.9.
  * Circles ships no command to purge a remote-owned copy, and its own destroy
  * is the owner's prerogative — calling it here would try to destroy the
  * original on the owner, which is the opposite of what is wanted.
@@ -229,16 +231,29 @@ class FederatedTeamCleanupService {
     }
 
     /**
-     * Drop this instance's copy: the membership cache, the member rows, then
-     * the circle. In that order, so a failure part way never leaves a circle
-     * that members still resolve against.
+     * Drop this instance's copy: the member rows, the circle, then Circles'
+     * own rebuild of the membership cache.
+     *
+     * v4.22.9 — the same three steps as Circles' own `CircleDestroy::manage()`
+     * (read on Circles 35.0.0): delete the circle and its members, then
+     * `MembershipService::onUpdate()` on the circle.
+     * `onUpdate()` finds every account whose cached membership runs through
+     * the circle (`getInherited()` left-joins the circle, so it still answers
+     * once the row is gone), regenerates their memberships without it,
+     * deletes the rows that no longer hold and dispatches
+     * `MembershipsRemovedEvent`, so listeners (TeamHub's own resource
+     * reconcile among them) hear about the removal. Until 4.22.8 TeamHub
+     * deleted the cache rows itself and nobody heard.
+     *
+     * The member and circle rows are still deleted directly: Circles has no
+     * call that drops a remote-owned copy (see the class docblock). If the
+     * rebuild fails, the copy is still gone and the rest of the pass goes on;
+     * the next pass finds no circle to judge, so stale cache rows would stay
+     * until Circles' own `occ circles:memberships` runs, which is why the
+     * failure is logged as an error that names that command. No table write
+     * stands in for it.
      */
     private function removeLocalCopy(string $teamId): void {
-        $msQb = $this->db->getQueryBuilder();
-        $msQb->delete('circles_membership')
-            ->where($msQb->expr()->eq('circle_id', $msQb->createNamedParameter($teamId)))
-            ->executeStatement();
-
         $mQb = $this->db->getQueryBuilder();
         $mQb->delete('circles_member')
             ->where($mQb->expr()->eq('circle_id', $mQb->createNamedParameter($teamId)))
@@ -248,5 +263,16 @@ class FederatedTeamCleanupService {
         $cQb->delete('circles_circle')
             ->where($cQb->expr()->eq('unique_id', $cQb->createNamedParameter($teamId)))
             ->executeStatement();
+
+        try {
+            $this->container->get(\OCA\Circles\Service\MembershipService::class)->onUpdate($teamId);
+        } catch (\Throwable $e) {
+            $this->logger->error('[TeamHub][FederatedTeamCleanupService] Circles could not rebuild the membership cache for a removed copy; run occ circles:memberships', [
+                'teamId'    => $teamId,
+                'exception' => get_class($e),
+                'error'     => $e->getMessage(),
+                'app'       => Application::APP_ID,
+            ]);
+        }
     }
 }

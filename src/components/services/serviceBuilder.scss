@@ -48,6 +48,13 @@
 	align-items: flex-start;
 }
 
+/* NcSelect's own minimum is 260px, wider than this box: it lay over the next field. */
+.svc-builder__row .svc-builder__field :deep(.v-select.select) {
+	inline-size: 100%;
+	min-inline-size: 0;
+	margin: 0;
+}
+
 .svc-builder__steps {
 	display: flex;
 	flex-direction: column;

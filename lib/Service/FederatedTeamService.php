@@ -197,6 +197,7 @@ class FederatedTeamService {
                 ->leftJoin('c', 'circles_member', 'm', $qb->expr()->andX(
                     $qb->expr()->eq('m.circle_id', 'c.unique_id'),
                     $qb->expr()->eq('m.user_id', $qb->createNamedParameter($uid)),
+                    \OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'm.instance'),
                     $qb->expr()->in('m.user_type', $qb->createNamedParameter(self::MEMBER_TYPES, IQueryBuilder::PARAM_INT_ARRAY)),
                     $qb->expr()->eq('m.status', $qb->createNamedParameter('Member')),
                 ))
@@ -327,6 +328,83 @@ class FederatedTeamService {
         ];
     }
 
+    /**
+     * The server that owns a remote team the viewer is in, or null: the gate
+     * of the member-side proxy (v4.22.16, DESIGN §2.325). The same three
+     * conditions as {@see describe()} without reading the roster, because the
+     * proxy asks it on every call.
+     */
+    public function ownerInstanceForViewer(string $teamId, string $uid, ?string $singleId): ?string {
+        $instance = $this->visibleRemoteTeam($teamId);
+        if ($instance === null) {
+            return null;
+        }
+        return $this->viewerLevel($teamId, $uid, $singleId) === null ? null : $instance;
+    }
+
+    /**
+     * Is this a TeamHub team this server owns? The owner side of the
+     * federation gateway (v4.22.16, DESIGN §2.325) answers only for these.
+     */
+    public function isOwnedHere(string $teamId): bool {
+        if ($teamId === '' || !$this->hasRegistryRow($teamId)) {
+            return false;
+        }
+        $qb  = $this->db->getQueryBuilder();
+        $res = $qb->select('m.instance')
+            ->from('circles_member', 'm')
+            ->where($qb->expr()->eq('m.circle_id', $qb->createNamedParameter($teamId)))
+            ->andWhere($qb->expr()->eq('m.level', $qb->createNamedParameter(self::LEVEL_OWNER, IQueryBuilder::PARAM_INT)))
+            ->setMaxResults(1)
+            ->executeQuery();
+        $row = $res->fetch();
+        $res->closeCursor();
+        return $row !== false && trim((string)($row['instance'] ?? '')) === '';
+    }
+
+    /**
+     * The member row of a person on another server in a team this server
+     * owns, or null when there is none (v4.22.16, DESIGN §2.325).
+     *
+     * `$host` is the host the member's server signed with. Circles stores the
+     * member's instance as that server's own name for itself, which is its
+     * host, sometimes followed by the path Nextcloud lives under; both are
+     * accepted, compared without case. The row is returned with its stored
+     * instance so the caller asks with exactly that value afterwards.
+     *
+     * @return array{instance: string, displayName: string, level: int}|null
+     */
+    public function findRemoteMember(string $teamId, string $remoteUid, string $host): ?array {
+        if ($teamId === '' || $remoteUid === '' || $host === '') {
+            return null;
+        }
+        $qb  = $this->db->getQueryBuilder();
+        $res = $qb->select('instance', 'level', 'cached_name')
+            ->from('circles_member')
+            ->where($qb->expr()->eq('circle_id', $qb->createNamedParameter($teamId)))
+            ->andWhere($qb->expr()->eq('user_id', $qb->createNamedParameter($remoteUid)))
+            ->andWhere($qb->expr()->eq('user_type', $qb->createNamedParameter(CirclesMemberType::TYPE_USER, IQueryBuilder::PARAM_INT)))
+            ->andWhere($qb->expr()->eq('status', $qb->createNamedParameter('Member')))
+            ->andWhere($qb->expr()->neq('instance', $qb->createNamedParameter('')))
+            ->executeQuery();
+        $host = strtolower($host);
+        $found = null;
+        while ($row = $res->fetch()) {
+            $instance = trim((string)($row['instance'] ?? ''));
+            $rowHost  = strtolower(explode('/', $instance, 2)[0]);
+            if ($rowHost === $host) {
+                $found = [
+                    'instance'    => $instance,
+                    'displayName' => trim((string)($row['cached_name'] ?? '')),
+                    'level'       => (int)($row['level'] ?? 0),
+                ];
+                break;
+            }
+        }
+        $res->closeCursor();
+        return $found;
+    }
+
     // ------------------------------------------------------------------
     // Internals
     // ------------------------------------------------------------------
@@ -370,6 +448,7 @@ class FederatedTeamService {
             ->from('circles_member')
             ->where($qb->expr()->eq('circle_id', $qb->createNamedParameter($teamId)))
             ->andWhere($qb->expr()->eq('user_id', $qb->createNamedParameter($uid)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'instance'))
             ->andWhere($qb->expr()->in('user_type', $qb->createNamedParameter(self::MEMBER_TYPES, IQueryBuilder::PARAM_INT_ARRAY)))
             ->andWhere($qb->expr()->eq('status', $qb->createNamedParameter('Member')))
             ->setMaxResults(1)

@@ -27,15 +27,12 @@ final class OpenProjectMessages {
 
     public function userMessage(string $code): string {
         return match ($code) {
-            // v4.9.16 — the module itself, before anything about the official
-            // app. One sentence for both: a member cannot tell a licence from
-            // a switch, and should not have to.
+            // v4.9.16 — the module itself, before anything about the
+            // connection. One sentence for both: a member cannot tell a
+            // licence from a switch, and should not have to.
             OpenProjectException::MODULE_UNLICENSED,
             OpenProjectException::MODULE_DISABLED =>
                 $this->l->t('OpenProject is not enabled in TeamHub. Ask your Nextcloud administrator.'),
-            OpenProjectException::INTEGRATION_NOT_INSTALLED,
-            OpenProjectException::INTEGRATION_DISABLED,
-            OpenProjectException::INTEGRATION_INCOMPATIBLE,
             OpenProjectException::HOST_NOT_CONFIGURED,
             // v4.13.5 — the same sentence deliberately: to a member, a
             // connection configured with a method TeamHub cannot perform
@@ -76,7 +73,7 @@ final class OpenProjectMessages {
                 $this->l->t('Somebody else changed this work package first. Reload to see their version.'),
             // v4.13.4 — the OpenProject connection this instance uses can
             // read but not write. Deliberately says nothing about PATCH,
-            // transports or the official app: none of that is the member's
+            // or transports: none of that is the member's
             // to understand, and the fix is an administrator's.
             OpenProjectException::METHOD_UNSUPPORTED =>
                 $this->l->t('This Nextcloud cannot change work packages in OpenProject. Ask your administrator.'),
@@ -96,16 +93,6 @@ final class OpenProjectMessages {
                 'The OpenProject module requires an active TeamHub license. Add or renew one under Administration settings → TeamHub → License.',
             OpenProjectException::MODULE_DISABLED =>
                 'The OpenProject module is switched off. Enable it under Administration settings → TeamHub → Integrations → Modules.',
-            // v4.13.5 — these three codes still describe real states of the
-            // fallback transport, but none of them recommends it any more
-            // (Justin, 2026-10-18). An administrator has no reason to know
-            // that app exists, and the fix TeamHub actually wants from them
-            // is its own connection, so that is the only thing suggested.
-            // The code itself still distinguishes the three in the log.
-            OpenProjectException::INTEGRATION_NOT_INSTALLED,
-            OpenProjectException::INTEGRATION_DISABLED,
-            OpenProjectException::INTEGRATION_INCOMPATIBLE =>
-                'No usable OpenProject connection. Set one up under Administration settings → TeamHub → Integrations → OpenProject connection: the OpenProject URL, a client ID and a client secret from an OAuth application registered in OpenProject.',
             OpenProjectException::HOST_NOT_CONFIGURED =>
                 'No OpenProject URL is configured. Set it under Administration settings → TeamHub → Integrations → OpenProject connection.',
             OpenProjectException::USER_NOT_CONNECTED =>

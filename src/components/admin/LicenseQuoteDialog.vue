@@ -65,10 +65,48 @@
 					:error="errorField === 'email'"
 					:helper-text="errorField === 'email' ? t('teamhub', 'Enter a valid email address.') : ''" />
 
+				<!-- v4.22.51 — who the quotation is made out to. Why each is
+				     asked is behind its (i), as on the rest of the admin
+				     panel; an error stays in view under the field. -->
 				<div class="quote-dialog__field">
-					<label class="quote-dialog__label" for="teamhub-quote-country">
-						{{ t('teamhub', 'Country') }}
-					</label>
+					<div class="quote-dialog__label-row">
+						<label class="quote-dialog__label" for="teamhub-quote-company">
+							{{ t('teamhub', 'Company or organisation') }}
+						</label>
+						<InfoHint
+							controls="teamhub-quote-company-hint"
+							:open="hints.company"
+							:label="t('teamhub', 'Why we ask for the company name')"
+							@toggle="toggleHint('company')" />
+					</div>
+					<p v-if="hints.company" id="teamhub-quote-company-hint" class="quote-dialog__hint">
+						{{ t('teamhub', 'The quotation is made out to this name. Use the registered name, because we compare it with the name your VAT number is registered to.') }}
+					</p>
+					<NcTextField
+						id="teamhub-quote-company"
+						v-model="company"
+						autocomplete="organization"
+						:maxlength="companyMax"
+						label-outside
+						:aria-label="t('teamhub', 'Company or organisation')"
+						:error="errorField === 'company'"
+						:helper-text="errorField === 'company' ? t('teamhub', 'Enter the name the quotation is for.') : ''" />
+				</div>
+
+				<div class="quote-dialog__field">
+					<div class="quote-dialog__label-row">
+						<label class="quote-dialog__label" for="teamhub-quote-country">
+							{{ t('teamhub', 'Country') }}
+						</label>
+						<InfoHint
+							controls="teamhub-quote-country-hint"
+							:open="hints.country"
+							:label="t('teamhub', 'Why we ask for the country')"
+							@toggle="toggleHint('country')" />
+					</div>
+					<p v-if="hints.country" id="teamhub-quote-country-hint" class="quote-dialog__hint">
+						{{ t('teamhub', 'We are based in the Netherlands. Which VAT rules apply to the quotation depends on the country your organisation is established in.') }}
+					</p>
 					<NcSelect
 						v-model="country"
 						input-id="teamhub-quote-country"
@@ -78,11 +116,71 @@
 						:placeholder="t('teamhub', 'Choose a country')"
 						label-outside
 						:aria-label-combobox="t('teamhub', 'Country')" />
-					<p :class="['quote-dialog__hint', { 'quote-dialog__hint--error': errorField === 'country' }]">
-						{{ errorField === 'country'
-							? t('teamhub', 'Choose the country the quotation is for.')
-							: t('teamhub', 'The quotation carries the tax treatment for this country.') }}
+					<p v-if="errorField === 'country'" class="quote-dialog__hint quote-dialog__hint--error">
+						{{ t('teamhub', 'Choose the country the quotation is for.') }}
 					</p>
+				</div>
+
+				<div class="quote-dialog__field">
+					<div class="quote-dialog__label-row">
+						<label class="quote-dialog__label" for="teamhub-quote-address">
+							{{ t('teamhub', 'Registered address') }}
+						</label>
+						<InfoHint
+							controls="teamhub-quote-address-hint"
+							:open="hints.address"
+							:label="t('teamhub', 'Why we ask for the address')"
+							@toggle="toggleHint('address')" />
+					</div>
+					<p v-if="hints.address" id="teamhub-quote-address-hint" class="quote-dialog__hint">
+						{{ t('teamhub', 'The address goes on the quotation and the invoice. We also compare it with the address your VAT number is registered to.') }}
+					</p>
+					<NcTextArea
+						id="teamhub-quote-address"
+						v-model="address"
+						autocomplete="street-address"
+						:maxlength="addressMax"
+						rows="3"
+						label-outside
+						:aria-label="t('teamhub', 'Registered address')"
+						:error="errorField === 'address'"
+						:helper-text="errorField === 'address'
+							? t('teamhub', 'Enter the address of the organisation.')
+							: t('teamhub', 'Street and number, postal code and city.')" />
+				</div>
+
+				<!-- Required in the EU, where VIES can check it, unless the
+				     organisation has none. Optional elsewhere. -->
+				<div class="quote-dialog__field">
+					<div class="quote-dialog__label-row">
+						<label class="quote-dialog__label" for="teamhub-quote-vat">
+							{{ vatLabel }}
+						</label>
+						<InfoHint
+							controls="teamhub-quote-vat-hint"
+							:open="hints.vat"
+							:label="t('teamhub', 'Why we ask for the VAT number')"
+							@toggle="toggleHint('vat')" />
+					</div>
+					<!-- TRANSLATORS: VIES is the name of the European Commission's VAT number register; do not translate it. "Reverse charged" is the tax term for VAT that the customer declares instead of the supplier. -->
+					<p v-if="hints.vat" id="teamhub-quote-vat-hint" class="quote-dialog__hint">
+						{{ t('teamhub', 'We check this number in VIES, the VAT register of the European Commission, to know whether the quotation must include VAT. With a valid number from an EU country other than the Netherlands, VAT is normally reverse charged. This is not your Chamber of Commerce or company registration number.') }}
+					</p>
+					<NcTextField
+						id="teamhub-quote-vat"
+						v-model="vatNumber"
+						autocomplete="off"
+						:maxlength="vatMax"
+						label-outside
+						:aria-label="vatLabel"
+						:disabled="vatWaived"
+						:error="errorField === 'vat_number'"
+						:helper-text="errorField === 'vat_number' ? t('teamhub', 'This is not a valid VAT number for the chosen country. Check the number and the country.') : ''" />
+					<NcCheckboxRadioSwitch
+						v-if="inEu"
+						v-model="noVatNumber">
+						{{ t('teamhub', 'This organisation has no VAT number') }}
+					</NcCheckboxRadioSwitch>
 				</div>
 
 				<NcTextField
@@ -133,7 +231,7 @@
 				     leave, the same way the member-reporting panel says what it
 				     sends. -->
 				<p class="quote-dialog__hint">
-					{{ t('teamhub', 'The request also carries this server’s instance UUID and its number of unique team members, so the quotation can be bound to this server. No names and no team content are sent.') }}
+					{{ t('teamhub', 'The request also carries this server’s instance UUID and its number of unique team members, so the quotation can be bound to this server. No user names and no team content are sent.') }}
 				</p>
 
 				<NcNoteCard v-if="failure" :type="failure === 'rate_limited' ? 'warning' : 'error'">
@@ -180,18 +278,23 @@ import { generateUrl } from '@nextcloud/router'
 import axios from '@nextcloud/axios'
 import EmailOutlineIcon from 'vue-material-design-icons/EmailOutline.vue'
 import SendIcon from 'vue-material-design-icons/Send.vue'
+import InfoHint from './InfoHint.vue'
 import { ICON_BODY } from '../../constants/uiTokens.js'
-import { countryOptions } from '../../constants/countries.js'
+import { countryOptions, EU_COUNTRY_CODES } from '../../constants/countries.js'
 
 const SEATS_MAX   = 100000
+const COMPANY_MAX = 255
+const ADDRESS_MAX = 500
+const VAT_MAX     = 32
 const MESSAGE_MAX = 2000
 
 /**
  * Admin → TeamHub → License → *Request a quote* (v4.14.12).
  *
  * Replaces the mailto the button opened since v4.10.0. The administrator
- * chooses a license or support only and gives an address, a country, the
- * intended seats (license only) and a comment; `POST /admin/license/quote`
+ * chooses a license or support only and gives an email address, who the
+ * quotation is for (name, country, address, VAT number), the intended seats
+ * (license only) and a comment; `POST /admin/license/quote`
  * adds the instance UUID and the member count on the server and passes it to
  * the licensing service, which files it with the website's quote requests.
  *
@@ -201,8 +304,8 @@ const MESSAGE_MAX = 2000
  * administrator never has to type it twice. That is why the two figures are
  * props although the form never shows them.
  *
- * No VAT number: the VAT check is done by hand after the quotation is sent
- * (Justin, 2026-11-10).
+ * The company, address and VAT number since v4.22.51 (Justin, 2026-12-19):
+ * sales needs them for the VIES check before the quotation can go out.
  */
 export default {
 	name: 'LicenseQuoteDialog',
@@ -218,6 +321,7 @@ export default {
 		NcTextField,
 		EmailOutlineIcon,
 		SendIcon,
+		InfoHint,
 	},
 
 	props: {
@@ -244,10 +348,18 @@ export default {
 			ICON_BODY,
 			seatsMax: SEATS_MAX,
 			messageMax: MESSAGE_MAX,
+			companyMax: COMPANY_MAX,
+			addressMax: ADDRESS_MAX,
+			vatMax: VAT_MAX,
 			countries: countryOptions(getCanonicalLocale()),
 			kind: 'licence',
 			email: '',
+			company: '',
 			country: null,
+			address: '',
+			vatNumber: '',
+			noVatNumber: false,
+			hints: { company: false, country: false, address: false, vat: false },
 			seats: '',
 			supportPlan: 'none',
 			message: '',
@@ -275,8 +387,23 @@ export default {
 			const v = String(this.seats).trim()
 			return /^\d+$/.test(v) ? parseInt(v, 10) : null
 		},
+		inEu() {
+			return EU_COUNTRY_CODES.includes(this.country)
+		},
+		/** Ticked, and asked: the tick means nothing once the country changes. */
+		vatWaived() {
+			return this.inEu && this.noVatNumber
+		},
+		vatLabel() {
+			return this.country && !this.inEu
+				? t('teamhub', 'VAT number (optional)')
+				: t('teamhub', 'VAT number')
+		},
 		canSubmit() {
-			if (this.sending || !this.email.trim() || !this.country) {
+			if (this.sending || !this.email.trim() || !this.company.trim() || !this.country || !this.address.trim()) {
+				return false
+			}
+			if (this.inEu && !this.noVatNumber && !this.vatNumber.trim()) {
 				return false
 			}
 			return this.kind !== 'licence' || this.seatCount !== null
@@ -301,7 +428,10 @@ export default {
 			const lines = [
 				`Request: ${this.kind === 'support' ? 'Support only' : 'License'}`,
 				`Contact e-mail: ${this.email.trim()}`,
+				`Company: ${this.company.trim()}`,
+				`Address: ${this.address.trim()}`,
 				`Country: ${countryLabel}${this.country ? ` (${this.country})` : ''}`,
+				`VAT number: ${this.vatWaived ? 'none' : (this.vatNumber.trim() || 'not given')}`,
 			]
 			if (this.kind === 'licence' && this.seatCount !== null) {
 				lines.push(`Intended seats: ${this.seatCount}`)
@@ -335,7 +465,12 @@ export default {
 		reset() {
 			this.kind = 'licence'
 			this.email = ''
+			this.company = ''
 			this.country = null
+			this.address = ''
+			this.vatNumber = ''
+			this.noVatNumber = false
+			this.hints = { company: false, country: false, address: false, vat: false }
 			this.seats = ''
 			this.supportPlan = 'none'
 			this.message = ''
@@ -344,6 +479,10 @@ export default {
 			this.failure = null
 			this.reference = ''
 			this.sentTo = ''
+		},
+
+		toggleHint(key) {
+			this.hints[key] = !this.hints[key]
 		},
 
 		onOpenChange(value) {
@@ -370,7 +509,11 @@ export default {
 				const { data } = await axios.post(generateUrl('/apps/teamhub/api/v1/admin/license/quote'), {
 					kind: this.kind,
 					email: this.email.trim(),
+					company: this.company.trim(),
 					country: this.country,
+					address: this.address.trim(),
+					vatNumber: this.vatWaived ? '' : this.vatNumber.trim(),
+					noVatNumber: this.vatWaived,
 					seats: this.kind === 'licence' ? this.seatCount : null,
 					// Always a string: the server ignores it for Support only.
 					supportPlan: this.supportPlan,
@@ -432,6 +575,11 @@ export default {
 	display: flex;
 	flex-direction: column;
 	gap: var(--th-space-xs);
+}
+
+.quote-dialog__label-row {
+	display: flex;
+	align-items: center;
 }
 
 .quote-dialog__label {

@@ -105,8 +105,8 @@ class TeamController extends Controller {
         // v4.6.26 — decides whether a compose URL points at Nextcloud Mail or
         // hands off to the OS handler. Backs the sidebar's Email all members.
         private MailClientService $mailClientService,
-        // v4.20.0 — whether the team offers Email all members at all. A DI
-        // leaf (IConfig only).
+        // v4.20.0 — whether the team offers Email all members at all; its
+        // policy profile decides since v4.22.34. A DI leaf (mappers + IConfig).
         private TeamMailSettingService $memberMail,
         // v4.9.4 — an OpenProject team is created with its project or not at
         // all: the link is checked before the circle exists and made right
@@ -535,7 +535,7 @@ class TeamController extends Controller {
     public function getTeamMailComposeUrl(string $teamId): JSONResponse {
         try {
             // v4.20.0 — membership first, so a non-member learns nothing about
-            // the team's setting; then the team's own switch.
+            // the team's setting; then what its policy profile says.
             $this->memberService->requireMemberLevel($teamId);
             $this->memberMail->requireEnabled($teamId);
 
@@ -549,38 +549,6 @@ class TeamController extends Controller {
             ]);
         } catch (\Throwable $e) {
             return $this->exceptionResponse($e, 'Failed to build the team mail compose URL', [
-                'teamId' => $teamId,
-            ]);
-        }
-    }
-
-    /**
-     * PUT /api/v1/teams/{teamId}/members/mail/config
-     * Body: { member_mail_enabled: bool }
-     *
-     * v4.20.0 — switch Email all members on or off for this team. Team admin
-     * required, the same gate as the rest of Manage team → Settings. The
-     * current value reaches the client on each sidebar team row
-     * (`member_mail_enabled`), so there is no GET beside this.
-     */
-    #[NoAdminRequired]
-    public function saveMemberMailConfig(string $teamId): JSONResponse {
-        try {
-            $this->memberService->requireAdminLevel($teamId);
-
-            $raw = $this->request->getParam('member_mail_enabled');
-            if ($raw === null) {
-                return new JSONResponse(['error' => 'member_mail_enabled is required'], Http::STATUS_BAD_REQUEST);
-            }
-            $enabled = filter_var($raw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
-            if ($enabled === null) {
-                return new JSONResponse(['error' => 'member_mail_enabled must be a boolean'], Http::STATUS_BAD_REQUEST);
-            }
-            $this->memberMail->setEnabled($teamId, $enabled);
-
-            return new JSONResponse(['member_mail_enabled' => $enabled]);
-        } catch (\Throwable $e) {
-            return $this->exceptionResponse($e, 'Failed to save the email all members setting', [
                 'teamId' => $teamId,
             ]);
         }
@@ -800,6 +768,21 @@ class TeamController extends Controller {
      * Map a Vue-side app_id ('spreed', 'files', 'calendar', 'deck', 'intravox')
      * to the resource key used by ResourceService ('talk', 'files', 'calendar', 'deck', 'intravox').
      */
+    /**
+     * v4.22.19 (DESIGN §2.327) — the reads behind the team's Calendar and
+     * Files widgets, for a team another server owns: the person is in its
+     * copy here, which the member check of a local team does not know. They
+     * then read this person's own copies (RemoteTeamResourceService). Only
+     * these four reads use it; every write keeps the local check.
+     */
+    private function requireMemberOrRemoteViewer(string $teamId): void {
+        $uid = $this->userSession->getUser()?->getUID() ?? '';
+        if ($this->container->get(\OCA\TeamHub\Federation\RemoteTeamResourceService::class)->ownerFor($teamId, $uid) !== null) {
+            return;
+        }
+        $this->memberService->requireMemberLevel($teamId);
+    }
+
     private function appIdToResourceKey(string $appId): string {
         return match($appId) {
             'spreed' => 'talk',
@@ -1160,7 +1143,7 @@ class TeamController extends Controller {
     #[NoCSRFRequired]
     public function getTeamCalendarEvents(string $teamId): JSONResponse {
         try {
-            $this->memberService->requireMemberLevel($teamId);
+            $this->requireMemberOrRemoteViewer($teamId);
             // v4.20.8 — attendee replies (the acceptance pill) are licensed;
             // an unlicensed instance is never sent them.
             $events = $this->activityService->getTeamCalendarEvents(
@@ -1930,7 +1913,7 @@ class TeamController extends Controller {
             ]);
 
             // Membership check — throws if not a member.
-            $this->memberService->requireMemberLevel($teamId);
+            $this->requireMemberOrRemoteViewer($teamId);
 
             // Resolve current uid for node lookups in FilesService.
             $user = $this->userSession->getUser();
@@ -1995,7 +1978,7 @@ class TeamController extends Controller {
                 'app' => Application::APP_ID,
             ]);
 
-            $this->memberService->requireMemberLevel($teamId);
+            $this->requireMemberOrRemoteViewer($teamId);
 
             $uid = $this->userSession->getUser()?->getUID();
             if ($uid === null) {
@@ -2042,7 +2025,7 @@ class TeamController extends Controller {
                 'app' => Application::APP_ID,
             ]);
 
-            $this->memberService->requireMemberLevel($teamId);
+            $this->requireMemberOrRemoteViewer($teamId);
 
             $uid = $this->userSession->getUser()?->getUID();
             if ($uid === null) {
@@ -2377,7 +2360,9 @@ class TeamController extends Controller {
     #[NoAdminRequired]
     public function getCalendarEventsInRange(string $teamId): JSONResponse {
         try {
-            $this->memberService->requireMemberLevel($teamId);
+            // v4.22.19 — a member on this server of a team another server
+            // owns reads its federated calendar copy here (DESIGN §2.327).
+            $this->requireMemberOrRemoteViewer($teamId);
 
             $startParam = trim((string)$this->request->getParam('start', ''));
             $endParam   = trim((string)$this->request->getParam('end', ''));
@@ -2876,10 +2861,9 @@ class TeamController extends Controller {
             // them as one. The boundary being defended here is member vs outsider,
             // and an inherited member is on the member side of it.
             //
-            // `assignOwner()` gives them the direct circles_member row as part of
-            // the transfer — the same INSERT branch, verified against a live
-            // group-only member on 2026-09-08 — so no separate promotion step is
-            // needed here.
+            // The hand-over gives them a direct row first, through Circles
+            // (`MemberService::handOverOwnership()`), so no separate promotion
+            // step is needed here.
             $targetLevel = $this->memberService->getEffectiveMemberLevel($this->db, $teamId, $userId);
             if ($targetLevel === 0) {
                 return new JSONResponse(
@@ -2888,10 +2872,12 @@ class TeamController extends Controller {
                 );
             }
 
-            // enforceNcAdmin=false: the requireOwnerLevel() check above + the
-            // membership verification is the authorisation boundary for this path.
-            $this->maintenanceService->assignOwner($teamId, $userId, false);
-            return new JSONResponse(['success' => true]);
+            // v4.22.25 — through Circles, as the owner (DESIGN §2.328); the
+            // Maintenance tab's `assignOwner()` wrote the member rows itself
+            // and reset the team's settings. The owner check above and the
+            // membership check are this route's boundary.
+            $result = $this->maintenanceService->handOverAsOwner($teamId, $userId, false);
+            return new JSONResponse(['success' => true] + $result);
         } catch (\Throwable $e) {
             return $this->exceptionResponse($e, 'Failed to transfer ownership', [
                 'teamId' => $teamId,
@@ -3299,6 +3285,8 @@ class TeamController extends Controller {
                 fn () => $this->teamService->saveAdminSettings($body),
             );
             return new JSONResponse(['success' => true]);
+        } catch (\InvalidArgumentException $e) {
+            return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
         } catch (\Throwable $e) {
             return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_INTERNAL_SERVER_ERROR);
         }
@@ -3336,29 +3324,5 @@ class TeamController extends Controller {
     #[NoCSRFRequired]
     public function checkApps(): JSONResponse {
         return new JSONResponse($this->resourceService->checkInstalledApps());
-    }
-
-    
-
-    
-
-    
-
-    
-
-    /**
-     * DEBUG: Re-insert the current user as owner of a circle that exists in DB
-     * but is invisible to the Circles API (missing/corrupt member row).
-     * GET /api/v1/debug/repair-membership/{teamId}
-     */
-    #[NoAdminRequired]
-    #[NoCSRFRequired]
-    public function repairCircleMembership(string $teamId): JSONResponse {
-        try {
-            $result = $this->teamService->repairCircleMembership($teamId);
-            return new JSONResponse($result);
-        } catch (\Throwable $e) {
-            return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_INTERNAL_SERVER_ERROR);
-        }
     }
 }

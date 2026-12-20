@@ -129,7 +129,9 @@ export default {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
+    /* v4.22.52 — the actions take a second line when the title has no room. */
+    flex-wrap: wrap;
+    gap: 4px 12px;
     padding: 8px 16px;
     min-height: 52px;
     border-bottom: 1px solid var(--color-border);
@@ -147,6 +149,7 @@ export default {
     font-size: var(--th-font-body);
     font-weight: var(--th-font-weight-semibold);
     color: var(--color-primary-element);
+    max-width: 100%;
     min-width: 0;
 }
 
@@ -183,6 +186,7 @@ export default {
     align-items: center;
     gap: 4px;
     flex-shrink: 0;
+    margin-inline-start: auto;
 }
 
 /* v3.101.1: the header chevron uses the same six-lock circular recipe

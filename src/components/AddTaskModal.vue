@@ -27,16 +27,18 @@
 
             <div class="addtask-modal__row">
                 <div class="addtask-modal__field">
-                    <label class="addtask-modal__label">{{ t('teamhub', 'Due date (optional)') }}</label>
+                    <label class="addtask-modal__label" for="th-team-task-due-date">{{ t('teamhub', 'Due date (optional)') }}</label>
                     <input
+                        id="th-team-task-due-date"
                         v-model="form.dueDate"
                         type="date"
                         class="addtask-modal__input"
                         :min="todayDate" />
                 </div>
                 <div class="addtask-modal__field">
-                    <label class="addtask-modal__label">{{ t('teamhub', 'Due time') }}</label>
+                    <label class="addtask-modal__label" for="th-team-task-due-time">{{ t('teamhub', 'Due time') }}</label>
                     <input
+                        id="th-team-task-due-time"
                         v-model="form.dueTime"
                         type="time"
                         class="addtask-modal__input"
@@ -46,8 +48,8 @@
 
             <!-- Board picker — only shown when team has 2+ boards -->
             <div v-if="showBoardPicker" class="addtask-modal__field">
-                <label class="addtask-modal__label">{{ t('teamhub', 'Board') }}</label>
-                <div class="resource-inline-picker">
+                <span id="th-team-task-board" class="addtask-modal__label">{{ t('teamhub', 'Board') }}</span>
+                <div class="resource-inline-picker" role="group" aria-labelledby="th-team-task-board">
                     <NcButton
                         v-for="board in boards"
                         :key="board.board_id"

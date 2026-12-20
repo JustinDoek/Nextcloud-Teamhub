@@ -55,6 +55,11 @@ class PresenceTeamService {
         private PresenceDefaultService   $presenceDefaults,
         // v4.21.46 — the place a member picked, by name (DESIGN §2.309).
         private PresencePlaceIndex       $placeIndex,
+        // v4.22.18 - who is asking (a member on another server sees less),
+        // and, read lazily to keep the DI graph acyclic, the federation
+        // services that need this service in turn (DESIGN §2.326).
+        private ?\OCP\IUserSession        $userSession = null,
+        private ?\Psr\Container\ContainerInterface $container = null,
     ) {}
 
     // -------------------------------------------------------------------------
@@ -193,6 +198,85 @@ class PresenceTeamService {
             ];
         }
 
+        $userIds     = array_column($members, 'userId');
+        $slotsByUser = $this->slotCells($userIds, $fromDate, $toDate, $hideReasons, true);
+
+        // v4.22.18 (DESIGN §2.326) - asked by a member on another server: a
+        // person's week goes there only when they switched it on in their
+        // personal settings (off by default), and Nextcloud's online status
+        // never does.
+        $remoteCaller = $this->userSession?->getUser() instanceof \OCA\TeamHub\Federation\RemoteMemberUser;
+        if ($remoteCaller && $this->container !== null) {
+            $sharing = $this->container->get(\OCA\TeamHub\Federation\FederatedSharingPreferences::class);
+            foreach ($members as &$member) {
+                $uid = (string)($member['userId'] ?? '');
+                if (!$sharing->sharesPresence($uid)) {
+                    $slotsByUser[$uid]         = [];
+                    $member['presence_hidden'] = true;
+                }
+            }
+            unset($member);
+        }
+
+        // v4.22.18 - members on other servers, with the week their own
+        // server shares for them, when this server owns the team.
+        if ($this->container !== null) {
+            try {
+                $remote = $this->container->get(\OCA\TeamHub\Federation\RemotePresenceService::class)
+                    ->forTeam($teamId, $fromDate, $toDate, $hideReasons);
+                if ($remote['members'] !== []) {
+                    $members = array_merge($members, $remote['members']);
+                    usort($members, static fn ($a, $b) => strcasecmp((string)$a['displayName'], (string)$b['displayName']));
+                    $slotsByUser += $remote['slots'];
+                }
+            } catch (\Throwable $e) {
+                $this->logger->warning('[TeamHub][PresenceTeamService] presence of members on other servers failed', [
+                    'teamId' => $teamId, 'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        // v4.13.64 — the grid no longer samples free/busy. §2.215 added two
+        // samples per day (10:00-11:00, 14:00-15:00) as a by-product of
+        // building NextcloudAvailabilityService for the meeting wizard, and
+        // said in as many words that if a dot were ever read as "free all day"
+        // the honest fix was to label the samples. It was labelled, and the
+        // label is the finding: a signal that needs a sentence above the table
+        // to avoid being misread was costing more than it gave. Justin's call,
+        // 2026-11-01, reasoning in §2.230.
+        //
+        // The wizard is unaffected and is where the question is decided
+        // properly, per candidate slot at exact times, including the rule that
+        // a deliberate TeamHub absence beats a `free` from FreeBusy
+        // (MeetingSuggestionService::scoreCandidate).
+
+        // Fetch live NC user status for the same members. The members widget
+        // merges this with the presence schedule into a single dot (the schedule
+        // is the baseline; an overriding NC status wins). See mapNcStatus() for
+        // the override classification.
+        $ncStatusByUser = $remoteCaller ? [] : $this->fetchNcStatuses($userIds);
+
+        return [
+            'members'      => $members,
+            'slots'        => $slotsByUser,
+            'nc_status'    => $ncStatusByUser ?: (object)[],
+            'hide_reasons' => $hideReasons,
+            'from'         => $fromDate,
+            'to'           => $toDate,
+        ];
+    }
+
+    /**
+     * The grid cells of these people for a date range: their workplace,
+     * the default week for whoever never set one, and this server's
+     * holidays on top. Split out of {@see getTeamGrid()} in v4.22.18 so a
+     * member's own server can answer for them to a team owned elsewhere
+     * ({@see federatedCells()}).
+     *
+     * @param list<string> $userIds
+     * @return array<string, array<string, mixed>>
+     */
+    private function slotCells(array $userIds, string $fromDate, string $toDate, bool $hideReasons, bool $withPlaces): array {
         // Load all type metadata once — used for enrichment and hide_reasons palette.
         $types = [];
         foreach ($this->typeMapper->findAll() as $t) {
@@ -201,10 +285,8 @@ class PresenceTeamService {
 
         // v4.21.46 — rooms by name, read once, only when the place can be
         // shown at all: a team that hides reasons never shows it.
-        $places = $hideReasons ? ['rooms' => [], 'only' => null] : $this->placeIndex->index();
+        $places = ($hideReasons || !$withPlaces) ? ['rooms' => [], 'only' => null] : $this->placeIndex->index();
 
-        // Fetch slots for all members in the date range.
-        $userIds = array_column($members, 'userId');
         $slotsByUser = [];
 
         foreach ($userIds as $uid) {
@@ -245,34 +327,21 @@ class PresenceTeamService {
             }
         }
 
-        // v4.13.64 — the grid no longer samples free/busy. §2.215 added two
-        // samples per day (10:00-11:00, 14:00-15:00) as a by-product of
-        // building NextcloudAvailabilityService for the meeting wizard, and
-        // said in as many words that if a dot were ever read as "free all day"
-        // the honest fix was to label the samples. It was labelled, and the
-        // label is the finding: a signal that needs a sentence above the table
-        // to avoid being misread was costing more than it gave. Justin's call,
-        // 2026-11-01, reasoning in §2.230.
-        //
-        // The wizard is unaffected and is where the question is decided
-        // properly, per candidate slot at exact times, including the rule that
-        // a deliberate TeamHub absence beats a `free` from FreeBusy
-        // (MeetingSuggestionService::scoreCandidate).
+        return $slotsByUser;
+    }
 
-        // Fetch live NC user status for the same members. The members widget
-        // merges this with the presence schedule into a single dot (the schedule
-        // is the baseline; an overriding NC status wins). See mapNcStatus() for
-        // the override classification.
-        $ncStatusByUser = $this->fetchNcStatuses($userIds);
-
-        return [
-            'members'      => $members,
-            'slots'        => $slotsByUser,
-            'nc_status'    => $ncStatusByUser ?: (object)[],
-            'hide_reasons' => $hideReasons,
-            'from'         => $fromDate,
-            'to'           => $toDate,
-        ];
+    /**
+     * v4.22.18 (DESIGN §2.326) - the cells of people here, for the People
+     * grid of a team another server owns. No place: rooms are this server's
+     * own. The caller has checked each person shares their week.
+     *
+     * @param list<string> $userIds
+     * @return array<string, array<string, mixed>>
+     */
+    public function federatedCells(array $userIds, string $fromDate, string $toDate, bool $hideReasons): array {
+        $this->assertIsoDate($fromDate);
+        $this->assertIsoDate($toDate);
+        return $this->slotCells($userIds, $fromDate, $toDate, $hideReasons, false);
     }
 
     /**

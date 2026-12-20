@@ -262,15 +262,21 @@
                     <p class="ctv__hint">{{ t('teamhub', 'Invite people to join this team. You can also add members later.') }}</p>
                     <div class="ctv__member-search">
                         <NcTextField
+                            ref="memberSearchField"
                             v-model="memberSearch"
                             :label="t('teamhub', 'Search members')"
                             :placeholder="t('teamhub', 'Search by name or username')"
-                            @input="onMemberSearch" />
+                            @update:model-value="onMemberSearch" />
                         <div v-if="userResults.length > 0" class="ctv__user-results">
-                            <div
+                            <!-- v4.22.30 — a button, so a result can be picked
+                                 with the keyboard (WCAG 2.1.1). Raw <button>:
+                                 the multi-line card-row carve-out in
+                                 /ui-standards. -->
+                            <button
                                 v-for="user in userResults"
                                 :key="(user.type || 'user') + ':' + user.id"
-                                class="ctv__user-result"
+                                type="button"
+                                class="th-picker-row"
                                 @click="addMember(user)">
                                 <!-- v4.10.7 — the shared person row, with the
                                      subline that says which colleague this is. -->
@@ -279,7 +285,7 @@
                                     :display-name="user.displayName"
                                     :type="user.type || 'user'"
                                     :subline="user.subline" />
-                            </div>
+                            </button>
                         </div>
                     </div>
                     <!-- Nobody matched on the server. Same two sentences as
@@ -1860,7 +1866,6 @@ export default {
                         text: t('teamhub', 'These parts may already hold content: {parts}. Remove the team and everything created for it? The OpenProject project is never deleted by TeamHub.', { parts }),
                         labelConfirm: t('teamhub', 'Remove team'),
                         labelReject: t('teamhub', 'Cancel'),
-                        severity: 'warning',
                     })
                     if (!confirmed) return
                     ({ data } = await axios.post(url, { confirm: true }))
@@ -1947,6 +1952,8 @@ export default {
             this.form.members.push({ ...user, level: 1 })
             this.memberSearch = ''
             this.userResults = []
+            // The list closes and takes the focus with it.
+            this.$refs.memberSearchField?.focus()
         },
 
         removeMember(userId, type) {
@@ -2270,8 +2277,8 @@ export default {
 
                 // 9. Member roles, and the handover — last, deliberately.
                 //
-                // `assignOwner()` demotes the outgoing owner to moderator, so
-                // the creator loses level 9 here. Everything above needs to
+                // The hand-over (through Circles since 4.22.25) takes the
+                // creator out or makes them a member, so they lose level 9 here. Everything above needs to
                 // have run while they still had it: resource creation, module
                 // config and the type/expiry write are all owner- or
                 // admin-gated. Moving this earlier breaks the steps after it.
@@ -2733,6 +2740,8 @@ export default {
 
 /* v4.8.7 — member rows with a role control */
 .ctv__members {
+    /* Keeps the role menu's arrow under the open search results. */
+    isolation: isolate;
     list-style: none;
     padding: 0;
     margin: 8px 0 0;
@@ -2757,8 +2766,14 @@ export default {
     font-size: var(--th-font-body);
 }
 
-.ctv__select--role {
+/* Three classes deep on purpose. The Tables app's smart picker leaves an
+   unscoped `.v-select.select { width: 100%; max-width: 100% }` on the page, and
+   @nextcloud/vue gives `.nc-select.v-select.select` a 260px minimum. With one
+   class the menu ran off the page and the name had no room. */
+.ctv__members .ctv__member .ctv__select--role {
     flex: 0 0 auto;
+    width: 160px;
+    min-width: 0;
     max-width: 160px;
 }
 
@@ -2999,16 +3014,6 @@ export default {
     max-height: 240px;
     overflow-y: auto;
 }
-
-.ctv__user-result {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 8px 16px;
-    cursor: pointer;
-}
-
-.ctv__user-result:hover { background: var(--color-background-hover); }
 
 .ctv__search-empty { margin-block-start: var(--th-space-sm); }
 

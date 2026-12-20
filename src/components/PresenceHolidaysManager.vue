@@ -1,8 +1,9 @@
 <template>
     <div class="presence-holidays-manager">
-        <NcSettingsSection
+        <AdminSection
+            hint-id="admin-holidays-about"
             :name="t('teamhub', 'Holidays')"
-            :description="t('teamhub', 'Public or company holidays. These dates are excluded from meeting suggestions and displayed over workplace plans without changing saved workplace entries.')">
+            :texts="[t('teamhub', 'Public or company holidays. These dates are excluded from meeting suggestions and displayed over workplace plans without changing saved workplace entries.')]">
 
             <div class="presence-holidays-toolbar">
                 <NcButton
@@ -55,7 +56,7 @@
                     </NcButton>
                 </li>
             </ul>
-        </NcSettingsSection>
+        </AdminSection>
 
         <!-- ──────────────────────────────────────────────────────────────
              Add dialog — date + name, no preview yet
@@ -164,13 +165,14 @@
 </template>
 
 <script>
+import AdminSection from './admin/AdminSection.vue'
 import { ICON_BODY, ICON_LARGE } from '../constants/uiTokens.js'
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 import { showError, showSuccess } from '@nextcloud/dialogs'
 import { translate as t, translatePlural as n } from '@nextcloud/l10n'
 import { todayIso, formatIsoDate } from '../lib/localDate.js'
-import { NcSettingsSection, NcButton, NcLoadingIcon, NcTextField, NcDialog, NcSelect } from '@nextcloud/vue'
+import { NcButton, NcLoadingIcon, NcTextField, NcDialog, NcSelect } from '@nextcloud/vue'
 import PlusIcon          from 'vue-material-design-icons/Plus.vue'
 import DeleteIcon        from 'vue-material-design-icons/Delete.vue'
 import CalendarStarIcon  from 'vue-material-design-icons/CalendarStar.vue'
@@ -198,7 +200,8 @@ import ContentSaveIcon   from 'vue-material-design-icons/ContentSave.vue'
 export default {
     name: 'PresenceHolidaysManager',
     components: {
-         NcSelect, NcSettingsSection, NcButton, NcLoadingIcon, NcTextField, NcDialog,
+        AdminSection,
+         NcSelect, NcButton, NcLoadingIcon, NcTextField, NcDialog,
         PlusIcon, DeleteIcon, CalendarStarIcon, ChevronRightIcon, ContentSaveIcon,
     },
     data() {

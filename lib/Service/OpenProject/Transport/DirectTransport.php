@@ -13,15 +13,12 @@ use Psr\Log\LoggerInterface;
  * OpenProject over TeamHub's own HTTP client and its own credentials
  * (v4.13.4).
  *
- * The second transport. It exists for the two reasons the interface
- * docblock gives — independence from `integration_openproject`'s release
- * train, and **PATCH**, which upstream's `rawRequest()` refuses outright —
- * and it is used only where an administrator has configured it.
+ * The only route to OpenProject since 4.22.39 (DESIGN §2.331). It was
+ * added in 4.13.4 beside the official `integration_openproject` app, for
+ * independence from that app's release train and for **PATCH**, which the
+ * app's `rawRequest()` refuses (§2.188).
  *
- * ## Deliberately the same wire conventions as the official app
- *
- * `OpenProjectClient` encodes a body once and classifies an error once, for
- * both transports. That only works if this one speaks the same shapes:
+ * ## Wire conventions
  *
  *  - GET: `$params` become the query string, array values repeated as
  *    `key[]=` — which is how OpenProject's API v3 reads multi-valued
@@ -30,19 +27,10 @@ use Psr\Log\LoggerInterface;
  *    JSON string, sent with `Content-Type: application/json`.
  *  - A 204 answers `['success' => true]`.
  *  - A failure answers `['error' => …, 'statusCode' => …, 'message' => …]`.
- *
- * ## One place it is deliberately *better* than the official app
- *
- * Upstream reports a connection failure as `statusCode 404` with no
- * `message` key, and a real 404 from OpenProject as 404 *with* one — so
- * telling "unreachable" from "not found" depends on the absence of an
- * array key. `OpenProjectClient::classifyError()` has to honour that quirk
- * for the other transport. Here it is not reproduced:
- *
- *  - a transport-level failure answers `statusCode => null`, which the
- *    classifier reads as `api_unavailable`;
- *  - every real HTTP response carries a `message` key, even an empty one,
- *    so a genuine 404 can never be mistaken for an unreachable host.
+ *    A transport-level failure answers `statusCode => null`, which the
+ *    classifier reads as `api_unavailable`; every real HTTP response
+ *    carries its status, so a genuine 404 is never mistaken for an
+ *    unreachable host.
  *
  * ## Security
  *
@@ -88,12 +76,9 @@ class DirectTransport implements IOpenProjectTransport {
      * Has an administrator set this transport up at all — a host, plus
      * whatever the chosen method needs (v4.13.5).
      *
-     * Deliberately separate from `unavailableCode() === null`. "Set up"
-     * and "usable" are different questions, and the selector needs the
-     * first: a transport that is configured but broken must still be
-     * *chosen*, so that its own accurate error reaches the user instead of
-     * a fallback's message about an app the administrator never meant to
-     * use.
+     * Deliberately separate from `unavailableCode() === null`: "set up"
+     * and "usable" are different questions (one set to an unsupported
+     * method is set up but not usable).
      */
     public function isConfigured(): bool {
         return $this->credentials->isConfigured();
@@ -239,7 +224,8 @@ class DirectTransport implements IOpenProjectTransport {
     }
 
     /**
-     * The query string, **byte-for-byte what the official app sends**.
+     * The query string, byte-for-byte what the official app sent while it
+     * was the route (until 4.22.38).
      *
      * Not tidied, deliberately. Upstream's `rawRequest()` does this:
      *
@@ -252,9 +238,8 @@ class DirectTransport implements IOpenProjectTransport {
      * case, and spaces are `+` rather than `%20`. Every filter grammar
      * above this layer (`OpenProjectWorkPackageService::query()` and the
      * documented date-range operators §2.120 settled on) was proven against
-     * exactly those bytes. Reproducing them means a query that works on one
-     * transport cannot subtly fail on the other, which is worth more than
-     * a tidier encoder.
+     * exactly those bytes, and a tidier encoder would risk a filter that
+     * is silently wrong.
      *
      * @param array<string, mixed> $params
      */

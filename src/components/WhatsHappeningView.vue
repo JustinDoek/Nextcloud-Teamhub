@@ -18,7 +18,7 @@
                     </span>
                 </div>
                 <!-- v4.5.39 — opens the control drawer. Narrow screens only:
-                     above 900px the rail is a permanent sidebar and there is
+                     above 1200px the rail is a permanent sidebar and there is
                      nothing to open. -->
                 <NcButton
                     variant="secondary"
@@ -124,7 +124,7 @@
         </div>
 
         <!-- Scrim. Only ever visible while the drawer is (it is display:none
-             above 900px), so the desktop layout has nothing extra in it. A
+             above 1200px), so the desktop layout has nothing extra in it. A
              plain div, not a button: it is a click target for dismissal, and
              Escape plus the drawer's own Close button are the accessible ways
              out. -->
@@ -257,7 +257,7 @@ export default {
             savingDefaults: false,
             savedDefaultsAt: 0,
             // v4.5.39 — the control drawer, on narrow screens only. Above
-            // 900px the rail is a permanent sidebar and this does nothing, so
+            // 1200px the rail is a permanent sidebar and this does nothing, so
             // there is no viewport listener to keep the two in step.
             railOpen: false,
             tabs: FEED_TABS,
@@ -764,7 +764,7 @@ export default {
        view cost a phone a seventh of its width down the entire page. The
        clearance moves onto the header alone, exactly as My Work does it, and
        the content gets ~93% of a 390px screen. */
-    @media (max-width: 900px) {
+    @media (max-width: 1200px) {
         flex-direction: column;
         padding: 16px 16px 24px 16px;
     }
@@ -808,15 +808,19 @@ export default {
     line-height: var(--th-line-height-body, 1.4);
 }
 
-// The rail is a permanent sidebar above 900px, so there is no drawer to open
+// The rail is a permanent sidebar above 1200px, so there is no drawer to open
 // and no scrim to dim. Both are mobile-only chrome.
-.whats-happening__controls-btn,
+// The button is doubled: NcButton's own `display` weighs the same as one scoped
+// class and loads later, so the button showed beside the open sidebar too.
+// v4.22.52 — 1200px, was 900: with the navigation open on a tablet the sidebar
+// took more than half of what was left for the messages.
+.whats-happening__controls-btn.whats-happening__controls-btn,
 .whats-happening__scrim {
     display: none;
 }
 
-@media (max-width: 900px) {
-    .whats-happening__controls-btn {
+@media (max-width: 1200px) {
+    .whats-happening__controls-btn.whats-happening__controls-btn {
         display: inline-flex;
         flex: 0 0 auto;
     }

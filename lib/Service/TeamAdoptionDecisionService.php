@@ -5,8 +5,10 @@ namespace OCA\TeamHub\Service;
 
 use OCA\TeamHub\AppInfo\Application;
 use OCA\TeamHub\BackgroundJob\TeamAdoptionProvisionJob;
+use OCA\TeamHub\Constants\CirclesConfig;
 use OCA\TeamHub\Constants\ServiceCatalogue;
 use OCA\TeamHub\Db\TeamAdoptionMapper;
+use OCA\TeamHub\Db\TeamRegistryMapper;
 use OCA\TeamHub\Db\TeamTypeMapper;
 use OCA\TeamHub\Exception\ValidationException;
 use OCA\TeamHub\Exception\WorkflowTransitionException;
@@ -86,6 +88,9 @@ class TeamAdoptionDecisionService {
         private ITimeFactory         $timeFactory,
         private IL10N                $l,
         private LoggerInterface      $logger,
+        // v4.22.42 — who claims the circle at the moment it is accepted
+        // (claimOf()). DESIGN §2.333.
+        private CollectivesService   $collectives,
     ) {
     }
 
@@ -214,7 +219,11 @@ class TeamAdoptionDecisionService {
             $actor = PolicyService::ACTOR_SYSTEM;
         }
 
-        $this->registry->registerAdopted($teamId, (string)$current['ownerUid']);
+        // v4.22.42 — read the claim before registerAdopted() locks the
+        // circle: once TeamHub has set CFG_APP itself, nobody can tell whose
+        // the bit was (DESIGN §2.333).
+        $claimedBy = $this->claimOf($teamId);
+        $this->registry->registerAdopted($teamId, (string)$current['ownerUid'], $claimedBy);
         $this->teamTypes->upsert($teamId, $template, $actor);
         try {
             $this->policy->assignAtCreation($teamId, $profile !== '' ? $profile : null, $template, $actor);
@@ -233,6 +242,8 @@ class TeamAdoptionDecisionService {
             'profile'   => $profile,
             'route'     => (string)$current['route'],
             'automatic' => $deciderUid === '',
+            'source'    => (string)($current['source'] ?? ''),
+            'claimedBy' => $claimedBy,
         ]);
 
         $this->jobList->add(TeamAdoptionProvisionJob::class, ['adoptionId' => $id]);
@@ -296,6 +307,41 @@ class TeamAdoptionDecisionService {
     }
 
     // ------------------------------------------------------------------
+
+    /**
+     * Which app claims this circle right now (v4.22.42): `collectives` when
+     * it carries `CFG_APP` and Collectives has a collective for it, `app`
+     * when it carries the bit and nothing tells us whose, null when nobody
+     * claims it.
+     *
+     * Read at acceptance, not taken from where the sweep found the circle: a
+     * claim can arrive while a team waits in the grid. When Collectives
+     * cannot be asked the answer is `app`, which is the safe side: a later
+     * delete then only removes the team from TeamHub and destroys nothing.
+     */
+    public function claimOf(string $teamId): ?string {
+        $qb  = $this->db->getQueryBuilder();
+        $res = $qb->select('config')
+            ->from('circles_circle')
+            ->where($qb->expr()->eq('unique_id', $qb->createNamedParameter($teamId)))
+            ->setMaxResults(1)
+            ->executeQuery();
+        $row = $res->fetch();
+        $res->closeCursor();
+        if ($row === false || ((int)$row['config'] & CirclesConfig::CFG_APP) === 0) {
+            return null;
+        }
+        try {
+            return $this->collectives->collectiveIdForCircle($teamId) !== null
+                ? TeamRegistryMapper::CLAIM_COLLECTIVES
+                : TeamRegistryMapper::CLAIM_APP;
+        } catch (\Throwable $e) {
+            $this->logger->warning('[TeamHub][TeamAdoption] could not ask Collectives who claims an accepted team; recorded as another app', [
+                'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
+            ]);
+            return TeamRegistryMapper::CLAIM_APP;
+        }
+    }
 
     public function circleExists(string $teamId): bool {
         if ($teamId === '') {

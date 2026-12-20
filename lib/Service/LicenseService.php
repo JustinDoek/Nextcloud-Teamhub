@@ -42,6 +42,11 @@ use Psr\Log\LoggerInterface;
  *                  only since v4.10.12: the grace window is fixed by the
  *                  Commercial Licence and Support Agreement (art. 13.4 / 14.3),
  *                  see PAID_GRACE_DAYS and graceDaysFor().
+ *  - partner     — "nextcloud" on a key sold through Nextcloud GmbH
+ *                  (v4.22.40): never metered, seats never checked, no
+ *                  telemetry while installed. See isPartnerContract().
+ *  - licensed_users — the contract's user count on a partner key, display
+ *                  only; `seats` is then 999999. See contractSeatsFor().
  *  - iat/nbf/exp — standard JWT time claims (seconds since epoch)
  *
  * The instance verifies the JWT offline against a hardcoded public key
@@ -175,6 +180,24 @@ class LicenseService {
     public const KIND_METERED = 'metered';
 
     /**
+     * The `partner` claim value of a key sold through Nextcloud GmbH's sales
+     * channel (Nextcloud ISV programme, 500 seats and up; v4.22.40, DESIGN
+     * §2.332). Such a key behaves the way Nextcloud sells its own subscription:
+     * the user count is a contract figure, never counted against, never
+     * reported, and no telemetry is sent while the key is installed. See
+     * isPartnerContract().
+     *
+     * **Nothing on screen names the partner.** The customer may have bought
+     * Nextcloud Enterprise with TeamHub from an MSP and never spoken to
+     * Nextcloud; a "licensed through Nextcloud GmbH" line would confuse them.
+     * The claim changes behaviour only.
+     */
+    public const PARTNER_NEXTCLOUD = 'nextcloud';
+
+    /** The seat count the app has read as "no cap" since v3.100.6. */
+    public const UNLIMITED_SEATS = 999999;
+
+    /**
      * IConfig app key names. All namespaced under app='teamhub'.
      *
      * The CFG_SEAT_REPORT_* keys are **written by SeatReportService and read
@@ -243,6 +266,7 @@ class LicenseService {
      *   seatEnforcement: 'none'|'over-warn'|'over-lock',
      *   seatCap: int|null,
      *   seatLockAt: int|null,
+     *   partnerContract: bool,
      *   reportState: 'not-required'|'ok'|'due'|'overdue'|'locked',
      *   reportOverdueDays: int,
      *   reportLastOkAt: int|null,
@@ -324,11 +348,12 @@ class LicenseService {
                     $level     = 'soft-lock';
                     $graceLeft = 0;
                 }
+                $partner = self::isPartnerContract($p);
                 return [
                     'hasKey'               => true,
                     'valid'                => false,
-                    'kind'                 => $p['kind']     ?? null,
-                    'seats'                => $p['seats']    ?? null,
+                    'kind'                 => self::effectiveKind($p),
+                    'seats'                => $partner ? self::contractSeatsFor($p) : ($p['seats'] ?? null),
                     'isTrial'              => (bool)($p['is_trial'] ?? false),
                     'licenseId'            => $p['lic']      ?? null,
                     'customer'             => $p['customer'] ?? null,
@@ -347,8 +372,9 @@ class LicenseService {
                     'invalidReason'        => $e->getMessage(),
                     'instanceUuid'         => $instanceUuid,
                     'seatsUsed'            => $seatsUsed,
-                    'seatsOverBy'          => $this->overBy($seatsUsed, $p['seats'] ?? null),
-                    ...$this->computeSeatEnforcement($seatsUsed, $p['seats'] ?? null),
+                    'seatsOverBy'          => $partner ? 0 : $this->overBy($seatsUsed, $p['seats'] ?? null),
+                    ...self::seatEnforcementFor($seatsUsed, $p['seats'] ?? null, $partner),
+                    'partnerContract'      => $partner,
                     ...$report,
                 ];
             }
@@ -366,12 +392,13 @@ class LicenseService {
         // still inside its term. This is the only place reporting state
         // changes what the app allows — see the ladder on reportStateFor().
         $report = $this->reportFragment($claims, $now);
+        $partner = self::isPartnerContract($claims);
 
         return [
             'hasKey'               => true,
             'valid'                => true,
-            'kind'                 => $claims['kind']     ?? null,
-            'seats'                => $claims['seats']    ?? null,
+            'kind'                 => self::effectiveKind($claims),
+            'seats'                => $partner ? self::contractSeatsFor($claims) : ($claims['seats'] ?? null),
             'isTrial'              => (bool)($claims['is_trial'] ?? false),
             'licenseId'            => $claims['lic']      ?? null,
             'customer'             => $claims['customer'] ?? null,
@@ -392,8 +419,9 @@ class LicenseService {
                 : null,
             'instanceUuid'         => $instanceUuid,
             'seatsUsed'            => $seatsUsed,
-            'seatsOverBy'          => $this->overBy($seatsUsed, $claims['seats'] ?? null),
-            ...$this->computeSeatEnforcement($seatsUsed, $claims['seats'] ?? null),
+            'seatsOverBy'          => $partner ? 0 : $this->overBy($seatsUsed, $claims['seats'] ?? null),
+            ...self::seatEnforcementFor($seatsUsed, $claims['seats'] ?? null, $partner),
+            'partnerContract'      => $partner,
             ...$report,
         ];
     }
@@ -415,7 +443,7 @@ class LicenseService {
      *
      * **An explicit claim, deliberately, rather than inferring "metered" from
      * an unlimited seat count.** An unlimited licence has been issuable since
-     * v3.100.6 — `computeSeatEnforcement()` uncaps at 999999 — so inferring
+     * v3.100.6 — `seatEnforcementFor()` uncaps at 999999 — so inferring
      * the obligation from the cap would retroactively convert any unlimited
      * licence already in the field into a reporting one, and then, at
      * REPORT_LOCK_DAYS, soft-lock it. A licence's obligations must not change
@@ -426,9 +454,117 @@ class LicenseService {
     }
 
     /**
+     * Whether a key was sold through Nextcloud GmbH (v4.22.40, DESIGN §2.332).
+     *
+     * Read from the signed claim set only, so an administrator cannot switch
+     * it on; the portal sets it when it signs the key. On such a key:
+     *
+     *  - it is never metered, whatever its `kind` says (isMeteredLicence());
+     *  - its user count is never compared with the team members
+     *    (seatEnforcementFor()), so it never warns or locks on seats;
+     *  - no telemetry is sent while it is installed, expired or not
+     *    (hasPartnerContractKey(), read by TelemetryService::isEnabled()).
+     *
+     * Its dates are enforced as any paid key's: grace, then soft-lock.
+     *
+     * @param array|null $claims The verified or peeked JWT payload.
+     */
+    public static function isPartnerContract(?array $claims): bool {
+        return is_array($claims) && ($claims['partner'] ?? null) === self::PARTNER_NEXTCLOUD;
+    }
+
+    /**
+     * Whether a key carries the twice-monthly reporting obligation: the
+     * `metered` kind, and not a partner contract. The one rule every
+     * reporting path reads, so a partner key can never start a clock, show a
+     * countdown or reach the reporting soft-lock.
+     *
+     * @param array|null $claims The verified or peeked JWT payload.
+     */
+    public static function isMeteredLicence(?array $claims): bool {
+        if ($claims === null || self::isPartnerContract($claims)) {
+            return false;
+        }
+        return self::isMetered(is_string($claims['kind'] ?? null) ? $claims['kind'] : null);
+    }
+
+    /**
+     * The `kind` the status envelope reports. A partner contract is never
+     * metered, so a partner key that says `metered` by mistake reads as
+     * `airgapped`: SeatReportService and `occ teamhub:seat-report` decide on
+     * this field, and must not report for it.
+     *
+     * @param array $claims The verified or peeked JWT payload.
+     */
+    public static function effectiveKind(array $claims): ?string {
+        $kind = is_string($claims['kind'] ?? null) ? $claims['kind'] : null;
+        if ($kind === self::KIND_METERED && self::isPartnerContract($claims)) {
+            return 'airgapped';
+        }
+        return $kind;
+    }
+
+    /**
+     * The contract's user count on a partner key, for display only.
+     *
+     * The portal signs a partner key with `seats: 999999` and the contract
+     * figure in `licensed_users`. An app release older than this one does not
+     * know the `partner` claim, and with the real figure in `seats` it would
+     * warn above it and lock above 120% of it; with 999999 every release
+     * leaves the customer alone. A key with no `licensed_users` falls back to
+     * a real `seats` value, and to null (no figure shown) when that is the
+     * unlimited one.
+     *
+     * @param array $claims The verified or peeked JWT payload.
+     */
+    public static function contractSeatsFor(array $claims): ?int {
+        $licensed = $claims['licensed_users'] ?? null;
+        if (is_int($licensed) && $licensed > 0) {
+            return $licensed;
+        }
+        $seats = $claims['seats'] ?? null;
+        if (is_int($seats) && $seats > 0 && $seats < self::UNLIMITED_SEATS) {
+            return $seats;
+        }
+        return null;
+    }
+
+    /**
+     * Whether the stored key is a partner contract for this instance, for
+     * TelemetryService::isEnabled() (v4.22.40).
+     *
+     * TelemetryService cannot depend on this service (the constructor cycle
+     * its isEnabled() docblock records), so this is static and takes what it
+     * needs. Unlike that method's peek, it **checks the signature and the
+     * instance binding**: switching telemetry off for good on an unsigned or
+     * copied key would let anyone silence it. The expiry is deliberately not
+     * checked (verified against the key's own `exp`), because a partner key
+     * keeps telemetry off after it lapses, for as long as it is installed.
+     */
+    public static function hasPartnerContractKey(
+        string $rawJwt, string $instanceUuid, string $publicKeyPem = self::PUBLIC_KEY_PEM,
+    ): bool {
+        if ($rawJwt === '' || $instanceUuid === '') {
+            return false;
+        }
+        $peeked  = Jwt::peek($rawJwt);
+        $payload = is_array($peeked['payload'] ?? null) ? $peeked['payload'] : null;
+        if (!self::isPartnerContract($payload) || !is_int($payload['exp'] ?? null)) {
+            return false;
+        }
+        try {
+            $claims = Jwt::verifyRs256($rawJwt, $publicKeyPem, $payload['exp']);
+        } catch (\Throwable) {
+            return false;
+        }
+        return self::isPartnerContract($claims) && ($claims['uuid'] ?? null) === $instanceUuid;
+    }
+
+    /**
      * Where a licence sits on the reporting ladder (v4.13.30).
      *
-     *   not-required — a banded licence. Never reports, never nagged.
+     *   not-required — a banded licence or a partner contract. Never
+     *                  reports, never nagged.
      *   ok           — reported within REPORT_WARN_DAYS.
      *   due          — a banner, and the admin notification.
      *   overdue      — the banner names the date the instance will lock.
@@ -451,7 +587,7 @@ class LicenseService {
      *         The state, and days since $clockFrom.
      */
     public static function reportStateFor(?array $claims, ?int $clockFrom, int $now): array {
-        if ($claims === null || !self::isMetered(is_string($claims['kind'] ?? null) ? $claims['kind'] : null)) {
+        if (!self::isMeteredLicence($claims)) {
             return ['not-required', 0];
         }
         // Nothing to measure yet: a licence pasted five minutes ago has not
@@ -478,7 +614,7 @@ class LicenseService {
     /**
      * The reporting half of the status envelope, ready to spread into all
      * three paths (valid, expired-peek, empty) the way
-     * `computeSeatEnforcement()` already is.
+     * `seatEnforcementFor()` already is.
      *
      * @param array|null $claims The verified or peeked payload, null when none.
      */
@@ -486,7 +622,7 @@ class LicenseService {
         // Kind first, before any config read: a banded licence pays nothing
         // for a mechanism it is not subject to, and must not be shown a
         // countdown it can never reach.
-        if ($claims === null || !self::isMetered(is_string($claims['kind'] ?? null) ? $claims['kind'] : null)) {
+        if (!self::isMeteredLicence($claims)) {
             return [
                 'reportState'       => 'not-required',
                 'reportOverdueDays' => 0,
@@ -707,7 +843,7 @@ class LicenseService {
             self::CFG_SEAT_REPORT_SINCE,
         ];
 
-        if (!self::isMetered(is_string($claims['kind'] ?? null) ? $claims['kind'] : null)) {
+        if (!self::isMeteredLicence($claims)) {
             foreach ($keys as $key) {
                 $this->config->deleteAppValue(Application::APP_ID, $key);
             }
@@ -840,11 +976,21 @@ class LicenseService {
      * Returned as a fragment ready to spread into the status array so all
      * three envelope paths (valid, grace-peek, empty) can share it.
      *
+     * A partner contract (isPartnerContract()) is never compared at all: its
+     * user count is the contract's, as Nextcloud sells it, and the app does
+     * not check it. No cap is returned either, so no warning can be built
+     * from it.
+     *
+     * Static and pure so the rule is testable without a container.
+     *
      * @return array{seatEnforcement: 'none'|'over-warn'|'over-lock', seatCap: int|null, seatLockAt: int|null}
      */
-    private function computeSeatEnforcement(int $used, ?int $seats): array {
+    public static function seatEnforcementFor(int $used, ?int $seats, bool $partnerContract = false): array {
+        if ($partnerContract) {
+            return ['seatEnforcement' => 'none', 'seatCap' => null, 'seatLockAt' => null];
+        }
         // No cap to compare against, or unlimited tier — nothing to enforce.
-        if ($seats === null || $seats <= 0 || $seats >= 999999) {
+        if ($seats === null || $seats <= 0 || $seats >= self::UNLIMITED_SEATS) {
             return ['seatEnforcement' => 'none', 'seatCap' => $seats, 'seatLockAt' => null];
         }
         $lockAt = (int)ceil($seats * 1.2);
@@ -883,6 +1029,7 @@ class LicenseService {
             'seatEnforcement'      => 'none',
             'seatCap'              => null,
             'seatLockAt'           => null,
+            'partnerContract'      => false,
             ...$this->reportFragment(null, time()),
         ];
     }

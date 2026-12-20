@@ -135,6 +135,13 @@ class TeamAdoptionService {
     /** A circle Circles' SCIM integration made from a directory group. */
     public const KIND_SCIM = 'scim';
 
+    /**
+     * v4.22.42 — a `source = 16` circle carrying `CFG_APP`, before the sweep
+     * has asked Collectives whether it is a collective's (`collectives`) or
+     * some other app's (`app`). Never stored: {@see applyRules()} resolves it.
+     */
+    public const SOURCE_CLAIMED = 'claimed';
+
     /** How old a circle must be before the sweep looks at it. */
     public const MIN_AGE_SECONDS = 120;
 
@@ -180,11 +187,17 @@ class TeamAdoptionService {
     public const SETTING_TEMPLATE = 'teamAdoptionTemplate';
     public const SETTING_PROFILE  = 'teamAdoptionProfile';
 
-    /** Config bits that make a circle something other than a team. */
+    /**
+     * Config bits that make a circle something other than a team.
+     *
+     * v4.22.42 — `CFG_APP` left this list (DESIGN §2.333). A circle another
+     * app claims is a team made outside TeamHub like any other; whether it
+     * is offered is the administrator's rule for its source (`collectives`
+     * or `app`, both `ignore` by default, which is what this bit did here).
+     */
     private const NOT_A_TEAM_BITS = CirclesConfig::CFG_SINGLE
         | CirclesConfig::CFG_PERSONAL
-        | CirclesConfig::CFG_SYSTEM
-        | CirclesConfig::CFG_APP;
+        | CirclesConfig::CFG_SYSTEM;
 
     public function __construct(
         private TeamAdoptionMapper          $adoptions,
@@ -203,6 +216,11 @@ class TeamAdoptionService {
         private ITimeFactory                $timeFactory,
         private IL10N                       $l,
         private LoggerInterface             $logger,
+        // v4.22.42 — the rule per source (a DI leaf over IConfig), and the
+        // one question only Collectives can answer: is this claimed circle a
+        // collective's? (DESIGN §2.333)
+        private TeamAdoptionRules           $rules,
+        private CollectivesService          $collectives,
     ) {
     }
 
@@ -219,7 +237,9 @@ class TeamAdoptionService {
      * or as "refuse everything".
      */
     public function mode(): string {
-        return self::normaliseMode($this->config->getAppValue(Application::APP_ID, self::SETTING_MODE, self::MODE_REVIEW));
+        // v4.22.42 — the rule for teams made by a person, which is what the
+        // single setting always meant. May now be `ignore`.
+        return $this->rules->mode(TeamAdoptionRules::SOURCE_PEOPLE);
     }
 
     /**
@@ -236,10 +256,9 @@ class TeamAdoptionService {
      * administrator's choice when it is still a template the grid offers,
      * otherwise `collaboration`.
      */
-    public function defaultTemplate(): string {
-        return $this->decisions->resolveTemplate(
-            trim($this->config->getAppValue(Application::APP_ID, self::SETTING_TEMPLATE, '')),
-        );
+    public function defaultTemplate(string $source = TeamAdoptionRules::SOURCE_PEOPLE): string {
+        // v4.22.42 — one pair per source.
+        return $this->decisions->resolveTemplate($this->rules->template($source));
     }
 
     /**
@@ -248,8 +267,8 @@ class TeamAdoptionService {
      * `internal`, otherwise — if somebody deleted even that — whatever the
      * template sets, which may be nothing.
      */
-    public function defaultProfile(): string {
-        $chosen = trim($this->config->getAppValue(Application::APP_ID, self::SETTING_PROFILE, ''));
+    public function defaultProfile(string $source = TeamAdoptionRules::SOURCE_PEOPLE): string {
+        $chosen = $this->rules->profile($source);
         foreach ([$chosen, TeamAdoptionDecisionService::DEFAULT_PROFILE] as $candidate) {
             if ($candidate !== '' && $this->policy->profileExists($candidate)) {
                 return $candidate;
@@ -298,14 +317,19 @@ class TeamAdoptionService {
             $gone       = !$this->decisions->circleExists((string)$row['teamId']);
             $registered = !$gone && $this->isRegistered((string)$row['teamId']);
             if (!$gone && !$registered) {
+                // v4.22.42 — its source was switched to `ignore` after it was
+                // found. The settings save withdraws these at once; this is
+                // the backstop when that call failed.
+                if ($this->isIgnoredSource((string)$row['source'])) {
+                    $this->withdrawRow($row, $this->ignoredReason((string)$row['source']));
+                    $withdrawn++;
+                }
                 continue;
             }
             $reason = $gone
                 ? $this->l->t('This team no longer exists in Nextcloud.')
                 : $this->l->t('The team was added to TeamHub another way.');
-            $this->closeRequest($row, (string)$row['ownerUid'], $reason);
-            $this->decisions->withdraw($row, '', $reason);
-            $this->withdrawNotices((string)$row['teamId']);
+            $this->withdrawRow($row, $reason);
             $withdrawn++;
         }
 
@@ -331,7 +355,17 @@ class TeamAdoptionService {
         $teamId = $candidate['teamId'];
         $owner  = $candidate['owner'];
         $isScim = ($candidate['kind'] ?? self::KIND_USER) === self::KIND_SCIM;
-        $mode   = $this->mode();
+        // v4.22.42 — the rule of the candidate's source (DESIGN §2.333).
+        $source = (string)($candidate['source'] ?? ($isScim ? TeamAdoptionRules::SOURCE_SCIM : TeamAdoptionRules::SOURCE_PEOPLE));
+        if (!TeamAdoptionRules::isSource($source)) {
+            return false;
+        }
+        $candidate['source'] = $source;
+        $mode   = $this->rules->mode($source);
+        if ($mode === TeamAdoptionRules::MODE_IGNORE) {
+            // applyRules() already dropped it; stated, not assumed.
+            return false;
+        }
 
         // ── The two automatic modes (v4.11.34) ─────────────────
         //
@@ -354,7 +388,7 @@ class TeamAdoptionService {
         // circle's owner is the `app:circles` identity at LEVEL_OWNER, so
         // there is nobody to stand in for and nobody to notify.
         if ($isScim) {
-            $id = $this->adoptions->insert($teamId, $candidate['name'], '', TeamAdoptionMapper::ROUTE_GRID, $now);
+            $id = $this->adoptions->insert($teamId, $candidate['name'], '', TeamAdoptionMapper::ROUTE_GRID, $now, $source);
             if ($id === null) {
                 return false;
             }
@@ -368,7 +402,7 @@ class TeamAdoptionService {
             $route = $this->decisions->holdingTeam() !== null
                 ? TeamAdoptionMapper::ROUTE_DESK
                 : TeamAdoptionMapper::ROUTE_ADMIN;
-            $id = $this->adoptions->insert($teamId, $candidate['name'], $owner, $route, $now);
+            $id = $this->adoptions->insert($teamId, $candidate['name'], $owner, $route, $now, $source);
             if ($id === null) {
                 return false;
             }
@@ -392,7 +426,7 @@ class TeamAdoptionService {
         }
 
         // Rule 3: the grid only.
-        $id = $this->adoptions->insert($teamId, $candidate['name'], $owner, TeamAdoptionMapper::ROUTE_GRID, $now);
+        $id = $this->adoptions->insert($teamId, $candidate['name'], $owner, TeamAdoptionMapper::ROUTE_GRID, $now, $source);
         if ($id === null) {
             return false;
         }
@@ -415,8 +449,9 @@ class TeamAdoptionService {
     private function decideByItself(array $candidate, int $now, bool $accept): bool {
         $teamId = $candidate['teamId'];
         $owner  = $candidate['owner'];
+        $source = (string)($candidate['source'] ?? TeamAdoptionRules::SOURCE_PEOPLE);
 
-        $id = $this->adoptions->insert($teamId, $candidate['name'], $owner, TeamAdoptionMapper::ROUTE_AUTO, $now);
+        $id = $this->adoptions->insert($teamId, $candidate['name'], $owner, TeamAdoptionMapper::ROUTE_AUTO, $now, $source);
         if ($id === null) {
             return false;
         }
@@ -431,8 +466,8 @@ class TeamAdoptionService {
         // acceptance, and the row shows what was applied.
         if ($accept) {
             $this->adoptions->update($id, [
-                'template_key' => $this->defaultTemplate(),
-                'profile_key'  => $this->defaultProfile(),
+                'template_key' => $this->defaultTemplate($source),
+                'profile_key'  => $this->defaultProfile($source),
             ]);
             $row = $this->adoptions->find($id) ?? $row;
         }
@@ -489,6 +524,9 @@ class TeamAdoptionService {
         // reader, so computing it here was a query nobody looked at.
         return [
             'mode'            => $this->mode(),
+            // v4.22.42 — the answer per source, so the empty state can tell
+            // whether anything can ever wait here (DESIGN §2.333).
+            'rules'           => array_map(static fn (array $r): string => $r['mode'], $this->rules->all()),
             'pending'         => array_map(fn (array $r): array => $this->describe($r, $uid), $this->adoptions->findPending()),
             'templates'       => $templates,
             'profiles'        => $profiles,
@@ -745,6 +783,8 @@ class TeamAdoptionService {
             'provisionStatus' => (string)$row['provisionStatus'],
             'provisionNote'   => (string)$row['provisionNote'],
             'detectedAt'      => (int)$row['detectedAt'],
+            // v4.22.42 — where the sweep found it; '' on an older row.
+            'source'          => (string)($row['source'] ?? ''),
             // Somebody on the desk has claimed the request: only they, or an
             // administrator, can answer it from here.
             'claimedBy'       => $assignee,
@@ -790,11 +830,9 @@ class TeamAdoptionService {
             // and provision a *second* folder, Talk room, calendar and board
             // for it.
             //
-            // No alias list, like every other `isLocalInstance()` caller in
-            // the app: Circles stores a circle this instance owns with
-            // `instance = ''` and a remote one with the remote's name, so the
-            // empty-string test is the whole question here. (Verified on the
-            // test instance: every circle on it carries `''`.)
+            // v4.22.43 — this column alone does not settle it: Circles leaves
+            // it empty on a remote circle too. withoutRemote() asks the
+            // owner's member row, for every kind of candidate.
             if (!CirclesMemberType::isLocalInstance((string)($row['instance'] ?? ''))) {
                 return null;
             }
@@ -834,6 +872,16 @@ class TeamAdoptionService {
             // owner at all — Circles makes `app:circles` its owner at
             // LEVEL_OWNER — so route() treats it differently.
             'kind'   => $source === self::SOURCE_APP_CIRCLES ? self::KIND_SCIM : self::KIND_USER,
+            // v4.22.42 — the rule's source (DESIGN §2.333). A claimed circle
+            // is resolved to `collectives` or `app` by applyRules(), which
+            // needs Collectives and so cannot happen in this static method.
+            'source' => match (true) {
+                $source === self::SOURCE_APP_CIRCLES             => TeamAdoptionRules::SOURCE_SCIM,
+                ($config & CirclesConfig::CFG_APP) !== 0         => self::SOURCE_CLAIMED,
+                default                                          => TeamAdoptionRules::SOURCE_PEOPLE,
+            },
+            // For the per-source cut-off; 0 when Circles gave no date.
+            'createdAt' => $created !== false ? $created : 0,
         ];
     }
 
@@ -858,6 +906,10 @@ class TeamAdoptionService {
         }
         $res->closeCursor();
 
+        if ($out !== []) {
+            $out = self::withoutRemote($out, $this->ownerInstancesOf(array_column($out, 'teamId')));
+        }
+        $out = $this->applyRules($out);
         if ($out === []) {
             return [];
         }
@@ -867,6 +919,145 @@ class TeamAdoptionService {
         }
         unset($candidate);
         return $out;
+    }
+
+    /**
+     * Drop every team another server owns (v4.22.43). Only the owning server
+     * may adopt it: on a federated estate this server holds a copy of the
+     * circle, and that copy carries the other server's `CFG_APP` too, so a
+     * remote **TeamHub** team read as *Claimed by another app* here.
+     *
+     * The owner's member row is the answer, not `circles_circle.instance`:
+     * Circles derives a circle's instance from its owner
+     * (`Circle::getInstance()`) and leaves the column empty. Found on
+     * claudius 2026-12-19: *Adviseur ICT*, owned on another server, has
+     * `instance = ''` on the circle and the remote name on the owner.
+     *
+     * @param list<array<string,mixed>> $candidates from candidateFromRow()
+     * @param array<string,string>      $ownerInstances team id => the owner's instance
+     * @return list<array<string,mixed>>
+     */
+    public static function withoutRemote(array $candidates, array $ownerInstances): array {
+        return array_values(array_filter(
+            $candidates,
+            static fn (array $candidate): bool => CirclesMemberType::isLocalInstance(
+                (string)($ownerInstances[(string)$candidate['teamId']] ?? ''),
+            ),
+        ));
+    }
+
+    /**
+     * The administrator's rule per source, applied to the sweep's candidates
+     * (v4.22.42, DESIGN §2.333): a claimed circle is resolved to
+     * `collectives` or `app`; a source on `ignore` is dropped (no row, nobody
+     * told); and a circle made before its source was last switched on is
+     * dropped too (*only new ones*).
+     *
+     * Collectives is asked only while one of the two claim sources is not
+     * `ignore`: with both left alone there is nothing to tell apart. A
+     * circle Collectives could not be asked about is skipped and asked again
+     * on the next sweep, rather than guessed into `app`.
+     *
+     * @param list<array<string,mixed>> $candidates from candidateFromRow()
+     * @return list<array<string,mixed>>
+     */
+    public function applyRules(array $candidates): array {
+        $claimsAsked = $this->rules->mode(TeamAdoptionRules::SOURCE_COLLECTIVES) !== TeamAdoptionRules::MODE_IGNORE
+            || $this->rules->mode(TeamAdoptionRules::SOURCE_APP) !== TeamAdoptionRules::MODE_IGNORE;
+
+        $out = [];
+        foreach ($candidates as $candidate) {
+            if (($candidate['source'] ?? '') === self::SOURCE_CLAIMED) {
+                if (!$claimsAsked) {
+                    continue;
+                }
+                try {
+                    $candidate['source'] = $this->collectives->collectiveIdForCircle((string)$candidate['teamId']) !== null
+                        ? TeamAdoptionRules::SOURCE_COLLECTIVES
+                        : TeamAdoptionRules::SOURCE_APP;
+                } catch (\Throwable $e) {
+                    $this->logger->warning('[TeamHub][TeamAdoption] could not ask Collectives about a claimed circle; asking again next sweep', [
+                        'teamId' => $candidate['teamId'], 'error' => $e->getMessage(), 'app' => Application::APP_ID,
+                    ]);
+                    continue;
+                }
+            }
+            $source = (string)($candidate['source'] ?? '');
+            if (!TeamAdoptionRules::isSource($source) || $this->rules->mode($source) === TeamAdoptionRules::MODE_IGNORE) {
+                continue;
+            }
+            $since   = $this->rules->since($source);
+            $created = (int)($candidate['createdAt'] ?? 0);
+            if ($since > 0 && $created > 0 && $created < $since) {
+                continue;
+            }
+            $out[] = $candidate;
+        }
+        return $out;
+    }
+
+    /**
+     * Withdraw every waiting team of the given sources (v4.22.42): the
+     * administrator just switched them to `ignore`. The rows are closed as
+     * `withdrawn` and kept as the record (Justin, 2026-12-18), which also
+     * keeps the sweep from offering those circles again.
+     *
+     * @param list<string> $sources
+     * @return int how many were withdrawn
+     */
+    public function withdrawSources(array $sources): int {
+        $sources = array_values(array_filter($sources, [TeamAdoptionRules::class, 'isSource']));
+        if ($sources === []) {
+            return 0;
+        }
+        $withdrawn = 0;
+        foreach ($this->adoptions->findPending() as $row) {
+            $source = (string)$row['source'];
+            if (!in_array($source, $sources, true)) {
+                continue;
+            }
+            try {
+                $this->withdrawRow($row, $this->ignoredReason($source));
+                $withdrawn++;
+            } catch (\Throwable $e) {
+                $this->logger->warning('[TeamHub][TeamAdoption] a waiting team could not be withdrawn; the sweep will retry', [
+                    'teamId' => $row['teamId'], 'error' => $e->getMessage(), 'app' => Application::APP_ID,
+                ]);
+            }
+        }
+        return $withdrawn;
+    }
+
+    private function isIgnoredSource(string $source): bool {
+        return TeamAdoptionRules::isSource($source)
+            && $this->rules->mode($source) === TeamAdoptionRules::MODE_IGNORE;
+    }
+
+    /** Close a pending row's request, the row itself and the notices. */
+    private function withdrawRow(array $row, string $reason): void {
+        $this->closeRequest($row, (string)$row['ownerUid'], $reason);
+        $this->decisions->withdraw($row, '', $reason);
+        $this->withdrawNotices((string)$row['teamId']);
+    }
+
+    /**
+     * Stored on the row and shown to the owner: why their team stopped
+     * waiting, without naming anybody.
+     */
+    private function ignoredReason(string $source): string {
+        return $this->l->t('This instance no longer offers teams of this kind ({source}).', [
+            'source' => $this->sourceLabel($source),
+        ]);
+    }
+
+    /** The settings page's name for a source, in the instance language. */
+    private function sourceLabel(string $source): string {
+        return match ($source) {
+            TeamAdoptionRules::SOURCE_SCIM        => $this->l->t('From a directory (SCIM)'),
+            TeamAdoptionRules::SOURCE_COLLECTIVES => $this->l->t('Claimed by Collectives'),
+            TeamAdoptionRules::SOURCE_APP         => $this->l->t('Claimed by another app'),
+            default                               => $this->l->t('Made by a person'),
+        };
     }
 
     /**
@@ -891,6 +1082,30 @@ class TeamAdoptionService {
             $res->closeCursor();
         }
         return $owners;
+    }
+
+    /**
+     * The instance of each circle's owner (level 9), of any member type: a
+     * SCIM circle's owner is the Circles app, not a person. v4.22.43.
+     *
+     * @param list<string> $teamIds
+     * @return array<string,string>
+     */
+    private function ownerInstancesOf(array $teamIds): array {
+        $instances = [];
+        foreach (array_chunk($teamIds, 500) as $chunk) {
+            $qb = $this->db->getQueryBuilder();
+            $qb->select('circle_id', 'instance')
+                ->from('circles_member')
+                ->where($qb->expr()->in('circle_id', $qb->createNamedParameter($chunk, IQueryBuilder::PARAM_STR_ARRAY)))
+                ->andWhere($qb->expr()->eq('level', $qb->createNamedParameter(9, IQueryBuilder::PARAM_INT)));
+            $res = $qb->executeQuery();
+            while ($row = $res->fetch()) {
+                $instances[(string)$row['circle_id']] = (string)($row['instance'] ?? '');
+            }
+            $res->closeCursor();
+        }
+        return $instances;
     }
 
     private function isRegistered(string $teamId): bool {

@@ -37,14 +37,21 @@ class CalendarEventReader {
     /**
      * Occurrences of this calendar's events that overlap [$from, $to].
      *
+     * v4.22.22 - `$calendarType` says which numbering the id is in: CalDAV
+     * numbers its own calendars (0), subscriptions (1) and federated
+     * calendars (2) separately, so id 1 can be three calendars. Read as type
+     * 0 unless told otherwise; before this every type with the id was read.
+     *
      * @return array<int,array<string,mixed>>
      */
-    public function eventsInWindow(int $calendarId, int $from, int $to, int $budget, int $onlyObjectId = 0): array {
+    public function eventsInWindow(int $calendarId, int $from, int $to, int $budget, int $onlyObjectId = 0, int $calendarType = 0): array {
         $qb = $this->db->getQueryBuilder();
         $qb->select('co.id', 'co.uri', 'co.calendardata')
             ->from('calendarobjects', 'co')
             ->where($qb->expr()->eq('co.calendarid',
                 $qb->createNamedParameter($calendarId, IQueryBuilder::PARAM_INT)))
+            ->andWhere($qb->expr()->eq('co.calendartype',
+                $qb->createNamedParameter($calendarType, IQueryBuilder::PARAM_INT)))
             ->andWhere($qb->expr()->eq('co.componenttype',
                 $qb->createNamedParameter('VEVENT')))
             ->andWhere($qb->expr()->notLike('co.uri',
@@ -161,6 +168,10 @@ class CalendarEventReader {
                 $this->logger->debug('[TeamHub][CalendarEventReader] Recurrence expansion failed', [
                     'objectId' => $row['id'], 'error' => $e->getMessage(), 'app' => Application::APP_ID,
                 ]);
+            }
+            // An expansion with no occurrence in the window has no VEVENT left.
+            if (!isset($vcalendar->VEVENT)) {
+                return [];
             }
         }
 

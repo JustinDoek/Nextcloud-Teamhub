@@ -27,7 +27,7 @@
 			:aria-controls="listId"
 			:placeholder="placeholder"
 			autocomplete="off"
-			@input="onInput"
+			@update:model-value="onInput"
 			@focus="onInput"
 			@keydown.down.prevent="move(1)"
 			@keydown.up.prevent="move(-1)"
@@ -192,10 +192,24 @@ export default {
 			this.results = []
 			this.open = false
 			this.cursor = -1
+			this.keepFocus()
 		},
 
 		remove(user) {
 			this.$emit('update:modelValue', this.selected.filter(u => this.keyOf(u) !== this.keyOf(user)))
+			this.keepFocus()
+		},
+
+		/**
+		 * The control that was used is gone after a pick in a single-select
+		 * cell (the field) and after a removal (the chip), which dropped the
+		 * focus to the top of the page (v4.22.33). It goes to the field when
+		 * there is one, else to the chip's remove button.
+		 */
+		async keepFocus() {
+			await this.$nextTick()
+			const target = this.$el.querySelector('input') || this.$el.querySelector('.buc__chips button')
+			target?.focus()
 		},
 
 		close() {

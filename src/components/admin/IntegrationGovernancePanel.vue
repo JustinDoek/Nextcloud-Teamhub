@@ -8,7 +8,7 @@
 
 		<NcNoteCard v-else-if="error" type="error">
 			{{ error }}
-			<template #action>
+			<template #actions>
 				<NcButton variant="secondary" @click="load">
 					{{ t('teamhub', 'Try again') }}
 				</NcButton>
@@ -33,14 +33,6 @@
 			</NcEmptyContent>
 
 			<template v-else>
-				<!-- ── The four governance levels, stated once ───────────
-				     An administrator reading this page is making the second
-				     of four decisions, and the page has to say which one or
-				     "enabled" reads as "in use". -->
-				<p class="th-integ__lead">
-					{{ t('teamhub', 'Enabling an integration makes it available to the team template editor. It does not add it to any template and changes no existing team.') }}
-				</p>
-
 				<ul class="th-integ__list">
 					<li
 						v-for="item in integrations"
@@ -139,20 +131,10 @@
 				</ul>
 			</template>
 
-			<!-- ── Where an enabled integration ended up ────────────
-			     v4.13.24 — the inclusion matrix that stood here is now inside the
-			     template editor, Policy → Team templates → Edit. A template is
-			     the thing an administrator sets up — its apps, its modules, its
-			     default policy — and which integrations its teams take part in
-			     belongs with those, not on a second tab holding one picker per
-			     template.
-
-			     What stays here is the read-only "In templates: …" line on each
-			     row above, which answers the question this page should answer:
-			     this integration is enabled, so where did it end up? -->
-			<p class="th-integ__lead">
-				{{ t('teamhub', 'To decide which teams take part in an integration, include it in a team template under Policy → Team templates.') }}
-			</p>
+			<!-- The read-only "In templates: …" line on each row answers
+			     where an enabled integration ended up. Which teams take
+			     part is decided in the template editor (v4.13.24); the
+			     section's (i) says so. -->
 		</template>
 
 		<!-- ── Impact preview before a disable ───────────────────────────
@@ -209,10 +191,11 @@
 
 					<!-- The four facts that make the decision reversible. An
 					     administrator who does not know them treats a disable
-					     as destructive and never uses it. -->
-					<NcNoteCard type="info">
+					     as destructive and never uses it. Body text, not a
+					     note card (v4.22.29): a dialog's own text is no banner. -->
+					<p class="th-integ__preview-note">
 						{{ t('teamhub', 'Template inclusions, each team\'s shown and hidden choices, the ordering and the other app\'s own data are all kept. Enabling the integration again restores it exactly.') }}
-					</NcNoteCard>
+					</p>
 				</template>
 			</template>
 			<template #actions>
@@ -575,13 +558,6 @@ export default {
 	color: var(--color-text-success);
 }
 
-.th-integ__lead {
-	margin: 0 0 var(--th-space-md);
-	max-width: 70ch;
-	color: var(--color-text-maxcontrast);
-	font-size: var(--th-font-meta);
-}
-
 .th-integ__list {
 	list-style: none;
 	margin: 0;
@@ -731,6 +707,10 @@ export default {
 
 .th-integ__preview-lead {
 	margin: 0 0 var(--th-space-md);
+}
+
+.th-integ__preview-note {
+	margin: var(--th-space-md) 0 0;
 }
 
 .th-integ__preview {

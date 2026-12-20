@@ -6,10 +6,18 @@ namespace OCA\TeamHub\Listener;
 use OCA\TeamHub\AppInfo\Application;
 use OCA\TeamHub\Db\TeamAppResourceMapper;
 use OCA\TeamHub\Service\AuditService;
+use OCA\TeamHub\Service\CalendarService;
+use OCA\TeamHub\Service\DeckService;
+use OCA\TeamHub\Service\PersonalWeekService;
+use OCA\TeamHub\Service\TalkService;
 use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventListener;
+use OCP\Files\IHomeStorage;
+use OCP\Files\IRootFolder;
 use OCP\IDBConnection;
+use OCP\IUserManager;
 use OCP\User\Events\BeforeUserDeletedEvent;
+use Psr\Container\ContainerInterface;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -22,25 +30,29 @@ use Psr\Log\LoggerInterface;
  *   4. On failure or no eligible admin: set risk_status = 'transfer_failed', audit resource.transfer_failed.
  *
  * Transfer logic per app:
- *   - files:    UPDATE oc_share SET uid_owner = newUid WHERE id = shareId
- *   - talk:     update talk_attendees actor_id for OWNER row (participant_type = 1)
- *   - calendar: UPDATE oc_calendars SET principaluri = 'principals/users/{newUid}' WHERE id = calendarId
- *   - deck:     UPDATE oc_deck_boards SET owner = newUid WHERE id = boardId
+ *   - files:    Nextcloud's OwnershipTransferService (4.22.13), as occ files:transfer-ownership --path
+ *   - talk:     TalkService::makeRoomOwner(), Talk's ParticipantService (4.22.4)
+ *   - calendar: CalendarService::transferCalendarOwner(), CalDavBackend::moveCalendar() (4.22.7)
+ *   - deck:     DeckService::transferBoardOwner(), Deck's BoardService (4.22.4)
  *
- * Note: These are direct DB writes, not NC API calls. This is intentional — the NC
- * IShareManager / Deck API require a full user session which is unavailable in an
- * event listener. Direct DB writes are consistent with the pattern used elsewhere in
- * TeamHub for cross-app data operations. Flag this in code review if NC adds
- * proper transfer APIs in a future version.
+ * Every app goes through its own services: Talk and Deck since 4.22.4, the
+ * calendar since 4.22.7, Files since 4.22.13. None of the calls needs a user
+ * session, which was the reason given for writing the tables. The Files
+ * UPDATE only renamed the owner on the team share: the folder stayed in the
+ * departing account's home and went when Nextcloud deleted that home, so the
+ * team lost it anyway (DESIGN §2.322). The Talk UPDATE in particular
+ * could not work when the new owner was already in the room (Talk's unique
+ * key on room, actor type and actor id); see TalkService::makeRoomOwner().
  *
- * LISTENER-ORDERING HAZARD (apps.md W-8):
- * NC does not guarantee the order in which UserDeletedListener implementations
- * run. If Files / Deck / Talk register their own listeners with a higher priority,
- * they may DELETE the departing user's data before this listener gets a chance to
- * REASSIGN it. Symptom: shares disappear on user deletion despite there being an
- * eligible team admin to inherit them. If that regression appears in the wild,
- * pin execution order with a listener priority via #[ListensTo] on the AppInfo
- * registration (e.g. priority: 100 to run earlier).
+ * LISTENER ORDER (apps.md W-8, pinned in 4.22.7):
+ * this listener is registered with priority 100 (Application::register), so it
+ * runs before the other apps' BeforeUserDeletedEvent listeners, which have the
+ * default 0. That order is not cosmetic. DAV's UserEventsListener lists the
+ * departing user's own calendars on BeforeUserDeletedEvent and deletes them by
+ * id on UserDeletedEvent. If DAV lists first, a team calendar this listener
+ * has just handed over is still on DAV's list and is deleted for the whole
+ * team afterwards, now from the new owner's account. Running first takes it
+ * off the list.
  *
  * @template-implements IEventListener<BeforeUserDeletedEvent>
  */
@@ -49,8 +61,15 @@ class UserDeletedListener implements IEventListener {
     public function __construct(
         private readonly TeamAppResourceMapper $resourceMapper,
         private readonly AuditService          $auditService,
+        private readonly TalkService           $talkService,
+        private readonly DeckService           $deckService,
+        private readonly CalendarService       $calendarService,
         private readonly IDBConnection         $db,
+        private readonly IUserManager          $userManager,
+        private readonly IRootFolder           $rootFolder,
+        private readonly ContainerInterface    $container,
         private readonly LoggerInterface       $logger,
+        private readonly PersonalWeekService   $week,
     ) {}
 
     public function handle(Event $event): void {
@@ -63,6 +82,15 @@ class UserDeletedListener implements IEventListener {
         $this->logger->debug('[TeamHub][UserDeletedListener] user being deleted', [
             'uid' => $uid, 'app' => Application::APP_ID,
         ]);
+
+        // v4.22.59 — the hours somebody works go with their account.
+        try {
+            $this->week->forget($uid);
+        } catch (\Throwable $e) {
+            $this->logger->warning('[TeamHub][UserDeletedListener] week not removed', [
+                'error' => $e->getMessage(), 'app' => Application::APP_ID,
+            ]);
+        }
 
         try {
             $rows = $this->resourceMapper->findByOwnerUid($uid);
@@ -169,6 +197,7 @@ class UserDeletedListener implements IEventListener {
             $qb->select('cm.user_id')
                 ->from('circles_member', 'cm')
                 ->where($qb->expr()->eq('cm.circle_id', $qb->createNamedParameter($teamId)))
+                ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'cm.instance'))
                 ->andWhere($qb->expr()->eq('cm.user_type', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
                 ->andWhere($qb->expr()->gte('cm.level', $qb->createNamedParameter(8, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
                 ->andWhere($qb->expr()->neq('cm.user_id', $qb->createNamedParameter($excludeUid)));
@@ -241,23 +270,39 @@ class UserDeletedListener implements IEventListener {
     }
 
     /**
-     * Files: update uid_owner on the circle share row.
-     * file_source = resourceId (integer).
+     * Files: move the team folder to the new owner with Nextcloud's own
+     * ownership transfer (4.22.13, DESIGN §2.322), what
+     * `occ files:transfer-ownership --path` does. The folder lands in the new
+     * owner's Files inside "Transferred from <name> on <date>", keeps its file
+     * id (probed on claudius, NC 35), and its shares, the team share among
+     * them, move with it. With server-side encryption on, Nextcloud refuses a
+     * new owner who has never logged in; that is reported as a failed transfer.
+     *
+     * Only a folder in the departing account's own home is moved: anything
+     * else (a group folder, a folder shared to them) is not theirs to hand on.
+     * resourceId = file id.
      */
     private function transferFilesOwner(string $resourceId, string $fromUid, string $toUid): bool {
         try {
-            $now = time();
-            $qb  = $this->db->getQueryBuilder();
-            $qb->update('share')
-                ->set('uid_owner',    $qb->createNamedParameter($toUid))
-                ->set('uid_initiator',$qb->createNamedParameter($toUid))
-                ->set('stime',        $qb->createNamedParameter($now, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-                ->where($qb->expr()->eq('share_type', $qb->createNamedParameter(7, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->andWhere($qb->expr()->eq('file_source', $qb->createNamedParameter((int)$resourceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->andWhere($qb->expr()->eq('uid_owner',   $qb->createNamedParameter($fromUid)));
+            $from = $this->userManager->get($fromUid);
+            $to   = $this->userManager->get($toUid);
+            if ($from === null || $to === null) {
+                throw new \RuntimeException('account not found');
+            }
+            $userFolder = $this->rootFolder->getUserFolder($fromUid);
+            $node = $userFolder->getFirstNodeById((int)$resourceId);
+            if ($node === null
+                || !$node->getStorage()->instanceOfStorage(IHomeStorage::class)
+                || $node->getOwner()?->getUID() !== $fromUid) {
+                throw new \RuntimeException('the folder is not in the departing account\'s own files');
+            }
+            $path = ltrim((string)$userFolder->getRelativePath($node->getPath()), '/');
+            if ($path === '') {
+                throw new \RuntimeException('refusing to transfer a whole home folder');
+            }
 
-            $affected = $qb->executeStatement();
-            return $affected > 0;
+            $this->container->get(\OCA\Files\Service\OwnershipTransferService::class)->transfer($from, $to, $path);
+            return true;
         } catch (\Throwable $e) {
             $this->logger->warning('[TeamHub][UserDeletedListener] transferFilesOwner failed', [
                 'resourceId' => $resourceId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
@@ -267,22 +312,13 @@ class UserDeletedListener implements IEventListener {
     }
 
     /**
-     * Talk: update actor_id on the OWNER attendee row (participant_type = 1).
-     * resourceId = room token.
+     * Talk: make the new owner an OWNER of the room, through Talk
+     * (TalkService::makeRoomOwner, 4.22.4). resourceId = room token.
      */
     private function transferTalkOwner(string $token, string $fromUid, string $toUid): bool {
         try {
-            $qb = $this->db->getQueryBuilder();
-            $qb->update('talk_attendees', 'a')
-                ->innerJoin('a', 'talk_rooms', 'r', $qb->expr()->eq('a.room_id', 'r.id'))
-                ->set('a.actor_id', $qb->createNamedParameter($toUid))
-                ->where($qb->expr()->eq('r.token',            $qb->createNamedParameter($token)))
-                ->andWhere($qb->expr()->eq('a.actor_type',    $qb->createNamedParameter('users')))
-                ->andWhere($qb->expr()->eq('a.actor_id',      $qb->createNamedParameter($fromUid)))
-                ->andWhere($qb->expr()->eq('a.participant_type', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
-
-            $affected = $qb->executeStatement();
-            return $affected > 0;
+            $this->talkService->makeRoomOwner($token, $toUid);
+            return true;
         } catch (\Throwable $e) {
             $this->logger->warning('[TeamHub][UserDeletedListener] transferTalkOwner failed', [
                 'token' => $token, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
@@ -292,19 +328,13 @@ class UserDeletedListener implements IEventListener {
     }
 
     /**
-     * Calendar: update principaluri in oc_calendars.
-     * resourceId = calendar id (integer).
+     * Calendar: move it to the new owner through CalDAV
+     * (CalendarService::transferCalendarOwner, 4.22.7). resourceId = calendar id.
      */
     private function transferCalendarOwner(string $resourceId, string $toUid): bool {
         try {
-            $newPrincipal = 'principals/users/' . $toUid;
-            $qb           = $this->db->getQueryBuilder();
-            $qb->update('calendars')
-                ->set('principaluri', $qb->createNamedParameter($newPrincipal))
-                ->where($qb->expr()->eq('id', $qb->createNamedParameter((int)$resourceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
-
-            $affected = $qb->executeStatement();
-            return $affected > 0;
+            $this->calendarService->transferCalendarOwner((int)$resourceId, $toUid);
+            return true;
         } catch (\Throwable $e) {
             $this->logger->warning('[TeamHub][UserDeletedListener] transferCalendarOwner failed', [
                 'resourceId' => $resourceId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
@@ -314,18 +344,13 @@ class UserDeletedListener implements IEventListener {
     }
 
     /**
-     * Deck: update owner column in oc_deck_boards.
-     * resourceId = board id (integer).
+     * Deck: hand the board over through Deck's BoardService
+     * (DeckService::transferBoardOwner, 4.22.4). resourceId = board id.
      */
     private function transferDeckOwner(string $resourceId, string $toUid): bool {
         try {
-            $qb = $this->db->getQueryBuilder();
-            $qb->update('deck_boards')
-                ->set('owner', $qb->createNamedParameter($toUid))
-                ->where($qb->expr()->eq('id', $qb->createNamedParameter((int)$resourceId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
-
-            $affected = $qb->executeStatement();
-            return $affected > 0;
+            $this->deckService->transferBoardOwner((int)$resourceId, $toUid);
+            return true;
         } catch (\Throwable $e) {
             $this->logger->warning('[TeamHub][UserDeletedListener] transferDeckOwner failed', [
                 'resourceId' => $resourceId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,

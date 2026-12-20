@@ -13,30 +13,37 @@
 
             <!-- Search input -->
             <NcTextField
+                ref="searchField"
                 v-model="query"
                 :label="t('teamhub', 'Search users or groups')"
                 :placeholder="searchPlaceholder"
-                @input="onSearch" />
+                @update:model-value="onSearch" />
 
             <!-- Search results: loading / results / empty — mutually exclusive -->
             <div class="invite-modal__search-results">
                 <div v-if="searching" class="invite-modal__searching">
                     <NcLoadingIcon :size="ICON_BODY" />
                 </div>
-                <ul v-else-if="visibleResults.length" class="invite-modal__results">
+                <ul v-else-if="visibleResults.length" ref="resultList" class="invite-modal__results">
                     <li
-                        v-for="item in visibleResults"
-                        :key="item.type + ':' + item.id"
-                        class="invite-modal__result"
-                        @click="addItem(item)">
-                        <!-- v4.10.7 — the shared person row: avatar, name and
-                             the subline that says which colleague this is. -->
-                        <PersonRow
-                            :id="item.id"
-                            :display-name="item.label"
-                            :type="item.type"
-                            :subline="item.subline" />
-                        <Plus :size="ICON_BODY" class="invite-modal__result-add" />
+                        v-for="(item, index) in visibleResults"
+                        :key="item.type + ':' + item.id">
+                        <!-- v4.22.30 — a button, so a result can be picked with
+                             the keyboard (WCAG 2.1.1). Raw <button>: the
+                             multi-line card-row carve-out in /ui-standards. -->
+                        <button
+                            type="button"
+                            class="th-picker-row"
+                            @click="addItem(item, index)">
+                            <!-- v4.10.7 — the shared person row: avatar, name and
+                                 the subline that says which colleague this is. -->
+                            <PersonRow
+                                :id="item.id"
+                                :display-name="item.label"
+                                :type="item.type"
+                                :subline="item.subline" />
+                            <Plus :size="ICON_BODY" class="invite-modal__result-add" />
+                        </button>
                     </li>
                 </ul>
                 <!-- Only when the *search* found nobody. A list emptied by
@@ -178,7 +185,11 @@ export default {
         onSearch() {
             clearTimeout(this.searchTimer)
             this.searchResults = []
-            if (this.query.length < 2) return
+            if (this.query.length < 2) {
+                // The timer that would have switched it off was just cancelled.
+                this.searching = false
+                return
+            }
             this.searching = true
             this.searchTimer = setTimeout(async () => {
                 try {
@@ -201,11 +212,23 @@ export default {
         /**
          * Stage one person. The query and the result list both stay, so the
          * next name in the same list is one more click away.
+         *
+         * The picked row leaves the list and takes the focus with it, so the
+         * focus moves to the row that took its place, or to the search field
+         * when that was the last one.
          */
-        addItem(item) {
+        async addItem(item, index) {
             const key = item.type + ':' + item.id
             if (!this.staged.find(u => u.type + ':' + u.id === key)) {
                 this.staged.push(item)
+            }
+            await this.$nextTick()
+            const rows = this.$refs.resultList?.querySelectorAll('button') ?? []
+            const next = rows[Math.min(index, rows.length - 1)]
+            if (next) {
+                next.focus()
+            } else {
+                this.$refs.searchField?.focus()
             }
         },
         removeStaged(item) {
@@ -315,19 +338,6 @@ export default {
     overflow: hidden;
     max-height: 220px;
     overflow-y: auto;
-}
-
-.invite-modal__result {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 12px;
-    cursor: pointer;
-    transition: background var(--animation-quick);
-}
-
-.invite-modal__result:hover {
-    background: var(--color-background-hover);
 }
 
 .invite-modal__result-add {

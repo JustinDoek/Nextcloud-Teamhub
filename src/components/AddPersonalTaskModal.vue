@@ -80,16 +80,18 @@
 
             <div class="addtask-modal__row">
                 <div class="addtask-modal__field">
-                    <label class="addtask-modal__label">{{ t('teamhub', 'Due date (optional)') }}</label>
+                    <label class="addtask-modal__label" for="th-task-due-date">{{ t('teamhub', 'Due date (optional)') }}</label>
                     <input
+                        id="th-task-due-date"
                         v-model="form.dueDate"
                         type="date"
                         class="addtask-modal__input"
                         :min="todayDate" />
                 </div>
                 <div class="addtask-modal__field">
-                    <label class="addtask-modal__label">{{ t('teamhub', 'Due time') }}</label>
+                    <label class="addtask-modal__label" for="th-task-due-time">{{ t('teamhub', 'Due time') }}</label>
                     <input
+                        id="th-task-due-time"
                         v-model="form.dueTime"
                         type="time"
                         class="addtask-modal__input"

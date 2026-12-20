@@ -44,7 +44,7 @@ class TeamAdoptionMapper {
     private const COLUMNS = [
         'id', 'team_id', 'team_name', 'owner_uid', 'status', 'route', 'workflow_id',
         'template_key', 'profile_key', 'decided_by', 'decided_at', 'reason',
-        'provision_status', 'provision_note', 'detected_at',
+        'provision_status', 'provision_note', 'detected_at', 'source',
     ];
 
     public function __construct(
@@ -167,8 +167,11 @@ class TeamAdoptionMapper {
     /**
      * Record a newly found team. Returns the row id, or null when the team
      * already has a row (the unique index is the lock against two sweeps).
+     *
+     * v4.22.42 — `$source` is where the sweep found it
+     * (`TeamAdoptionRules::SOURCE_*`, DESIGN §2.333).
      */
-    public function insert(string $teamId, string $teamName, string $ownerUid, string $route, int $now): ?int {
+    public function insert(string $teamId, string $teamName, string $ownerUid, string $route, int $now, string $source = ''): ?int {
         if ($teamId === '' || $this->findByTeam($teamId) !== null) {
             return null;
         }
@@ -182,6 +185,9 @@ class TeamAdoptionMapper {
                     'status'      => $qb->createNamedParameter(self::STATUS_PENDING),
                     'route'       => $qb->createNamedParameter($route),
                     'detected_at' => $qb->createNamedParameter($now, IQueryBuilder::PARAM_INT),
+                    'source'      => $source === ''
+                        ? $qb->createNamedParameter(null, IQueryBuilder::PARAM_NULL)
+                        : $qb->createNamedParameter($source),
                 ])
                 ->executeStatement();
         } catch (\OCP\DB\Exception $e) {
@@ -282,6 +288,8 @@ class TeamAdoptionMapper {
             'provisionStatus' => (string)($row['provision_status'] ?? self::PROVISION_NONE),
             'provisionNote'   => (string)($row['provision_note'] ?? ''),
             'detectedAt'      => (int)($row['detected_at'] ?? 0),
+            // '' on a row written before v4.22.42: its source was not recorded.
+            'source'          => (string)($row['source'] ?? ''),
         ];
     }
 }

@@ -60,6 +60,11 @@
                 <div class="admin-setup__head">
                     <div class="admin-setup__heading">
                         <h3 id="admin-setup-title" class="admin-setup__title">{{ t('teamhub', 'Setup checklist') }}</h3>
+                        <InfoHint
+                            controls="admin-setup-about"
+                            :open="hintOpen('setup')"
+                            :label="t('teamhub', 'Explanation: {topic}', { topic: t('teamhub', 'Setup checklist') })"
+                            @toggle="toggleHint('setup')" />
                         <NcChip
                             no-close
                             :variant="setupAttentionCount > 0 ? 'warning' : 'success'"
@@ -77,9 +82,11 @@
                         {{ t('teamhub', 'Dismiss') }}
                     </NcButton>
                 </div>
-                <p class="admin-setup__intro">
-                    {{ t('teamhub', 'Current state of the settings that most affect how TeamHub behaves on this server. These rows read live configuration, so they always reflect what is set right now.') }}
-                </p>
+                <HintText
+                    v-if="hintOpen('setup')"
+                    id="admin-setup-about"
+                    class="admin-setup__about"
+                    :texts="[t('teamhub', 'Current state of the settings that most affect how TeamHub behaves on this server. These rows read live configuration, so they always reflect what is set right now.')]" />
 
                 <ul class="admin-setup__rows">
                     <li
@@ -159,11 +166,12 @@
                  rest of this tab is for and what the tab is now named after.
                  Its own component so the switch and its PUT stay together;
                  see admin/TeamsFrontendSwitch.vue. -->
-            <NcSettingsSection
+            <AdminSection
+                hint-id="admin-teams-frontend-about"
                 :name="t('teamhub', 'Where teams are managed')"
-                :description="t('teamhub', 'Whether Nextcloud’s own Teams app offers a second way into the same teams, beside TeamHub.')">
+                :texts="[t('teamhub', 'Whether Nextcloud’s own Teams app offers a second way into the same teams, beside TeamHub.')]">
                 <TeamsFrontendSwitch />
-            </NcSettingsSection>
+            </AdminSection>
 
             <!-- ── Team creation (v4.11.33) ───────────────────────────────
                  Three sections until now — Team creation wizard, Team
@@ -172,7 +180,7 @@
                  just a label and an input field.* So one section, and the
                  three controls line up in a grid with their explanations
                  behind an (i). -->
-            <NcSettingsSection :name="t('teamhub', 'Team creation')">
+            <AdminSection :name="t('teamhub', 'Team creation')">
                 <div class="admin-grid">
                     <!-- Who may create a team: the highest-consequence
                          default in the app, so it comes first. -->
@@ -207,16 +215,19 @@
                                 :label="t('teamhub', 'Team create permissions')"
                                 :placeholder="t('teamhub', 'Search for group, leave empty for all')"
                                 label-outside
-                                @input="onGroupSearch" />
+                                @update:model-value="onGroupSearch" />
                             <ul v-if="groupResults.length" class="admin-group-results">
                                 <li
                                     v-for="g in groupResults"
-                                    :key="g.id"
-                                    class="admin-group-result"
-                                    @mousedown.prevent="addGroup(g)">
-                                    <AccountGroup :size="ICON_BODY" />
-                                    <span class="admin-group-result__name">{{ g.displayName }}</span>
-                                    <span class="admin-group-result__id">{{ g.id }}</span>
+                                    :key="g.id">
+                                    <button
+                                        type="button"
+                                        class="th-picker-row"
+                                        @click="focusPickerField($event); addGroup(g)">
+                                        <AccountGroup :size="ICON_BODY" />
+                                        <span class="admin-group-result__name">{{ g.displayName }}</span>
+                                        <span class="admin-group-result__id">{{ g.id }}</span>
+                                    </button>
                                 </li>
                             </ul>
                             <p v-else-if="groupSearching" class="admin-group-hint">
@@ -341,7 +352,7 @@
                         {{ t('teamhub', 'Shown on the TeamHub start page, to every user on this server. Markdown works here, the same way it does in a team message. Leave empty to show the standard line, which this field shows as its placeholder.') }}
                     </p>
                 </div>
-            </NcSettingsSection>
+            </AdminSection>
 
             <!-- ── Teams from Nextcloud groups (v4.11.32, grid v4.11.33) ──
                  DESIGN §2.166. Sits directly under Team creation because it
@@ -362,9 +373,10 @@
                  both answer *where may a team come from*, and reading them
                  together is the point. The queue they feed stays on
                  Import/Export, which is where teams are brought in. -->
-            <NcSettingsSection
+            <AdminSection
+                hint-id="admin-outside-teams-about"
                 :name="t('teamhub', 'Teams made outside TeamHub')"
-                :description="t('teamhub', 'Teams made in Contacts, on the Teams page or by a provisioning tool are not in TeamHub until this instance accepts them, with a template and a policy. Choose below what happens to one; anything waiting for a decision is on the Import/Export tab.')">
+                :texts="[t('teamhub', 'Teams made in Contacts, on the Teams page or by a provisioning tool are not in TeamHub until this instance accepts them, with a template and a policy. Choose below what happens to one; anything waiting for a decision is on the Import/Export tab.')]">
 
                 <!-- v4.11.34 — the customer's rule, not ours (Justin,
                      2026-10-06: *i have decided for customers how we
@@ -373,79 +385,100 @@
                      four routing rules of 2026-09-26, which adopted every
                      such team by itself on any instance with no team
                      creator group. See DESIGN §2.168. -->
+                <!-- v4.22.42 — one rule per source (DESIGN §2.333, Justin,
+                     2026-12-18). A source is what TeamHub can read from the
+                     circle, not who made it: Circles stores no app name. Each
+                     source has the three §2.168 answers plus Leave it alone,
+                     and a source set to accept has its own template and
+                     policy pair (the §2.169 rule, per row). -->
                 <div class="admin-grid">
-                    <label class="admin-grid__label" for="admin-adoption-mode">
+                    <span class="admin-grid__label">
                         {{ t('teamhub', 'When a team is made outside TeamHub') }}
                         <InfoHint
                             controls="admin-adoption-mode-hint"
                             :open="hintOpen('adoptionMode')"
                             :label="t('teamhub', 'About teams made outside TeamHub')"
                             @toggle="toggleHint('adoptionMode')" />
-                    </label>
+                    </span>
                     <div class="admin-grid__control">
-                        <NcSelect
-                            input-id="admin-adoption-mode"
-                            :model-value="teamAdoptionModeOption"
-                            :options="teamAdoptionModeOptions"
-                            :reduce="o => o.id"
-                            :clearable="false"
-                            label-outside
-                            :aria-label-combobox="t('teamhub', 'When a team is made outside TeamHub')"
-                            @update:model-value="onTeamAdoptionModeChange" />
+                        <p class="admin-adoption__lead">
+                            {{ t('teamhub', 'Choose an answer for each kind of team.') }}
+                        </p>
                     </div>
-                    <p v-if="hintOpen('adoptionMode')" id="admin-adoption-mode-hint" class="admin-grid__hint">
-                        {{ t('teamhub', 'With Ask before accepting it, the team goes to whoever this instance has for the job: the request queue of the team that holds the Nextcloud services, otherwise a task in the Nextcloud administrators’ My Work, otherwise this list alone. The other two answers need nobody. TeamHub decides within a few minutes of the team being made and tells its owner. Either way the team itself is left alone in Nextcloud until it is accepted.') }}
-                    </p>
+                    <div v-if="hintOpen('adoptionMode')" id="admin-adoption-mode-hint" class="admin-grid__hint">
+                        <p class="admin-adoption__hint-paragraph">
+                            {{ t('teamhub', 'With Ask before accepting it, the team goes to whoever this instance has for the job: the request queue of the team that holds the Nextcloud services, otherwise a task in the Nextcloud administrators’ My Work, otherwise this list alone. The other two answers need nobody. TeamHub decides within a few minutes of the team being made and tells its owner. Either way the team itself is left alone in Nextcloud until it is accepted.') }}
+                        </p>
+                        <p class="admin-adoption__hint-paragraph">
+                            {{ t('teamhub', 'With Leave it alone the team is not offered and its owner is not told. A kind of team switched on from Leave it alone offers only teams made from then on. Switching a kind to Leave it alone withdraws its teams that are still waiting.') }}
+                        </p>
+                        <p class="admin-adoption__hint-paragraph">
+                            {{ t('teamhub', 'A team claimed by Collectives or another app stays that app’s. Removing such a team from TeamHub later leaves it in Nextcloud.') }}
+                        </p>
+                    </div>
+
+                    <template v-for="source in adoptionSources" :key="source.id">
+                        <label class="admin-grid__label" :for="'admin-adoption-mode-' + source.id">
+                            {{ source.label }}
+                        </label>
+                        <div class="admin-grid__control">
+                            <NcSelect
+                                :input-id="'admin-adoption-mode-' + source.id"
+                                :model-value="adoptionModeOptionFor(source.id)"
+                                :options="teamAdoptionModeOptions"
+                                :reduce="o => o.id"
+                                :clearable="false"
+                                label-outside
+                                :aria-label-combobox="t('teamhub', 'What happens to a team of this kind: {source}', { source: source.label })"
+                                @update:model-value="value => onAdoptionRuleChange(source.id, 'mode', value)" />
+                        </div>
+
+                        <template v-if="form.teamAdoptionRules[source.id].mode === 'accept'">
+                            <label class="admin-grid__label admin-adoption__sub" :for="'admin-adoption-template-' + source.id">
+                                {{ t('teamhub', 'Template for an accepted team') }}
+                            </label>
+                            <div class="admin-grid__control">
+                                <NcSelect
+                                    :input-id="'admin-adoption-template-' + source.id"
+                                    :model-value="adoptionTemplateOptionFor(source.id)"
+                                    :options="adoptionTemplateOptions"
+                                    :reduce="o => o.id"
+                                    :clearable="false"
+                                    label-outside
+                                    :aria-label-combobox="t('teamhub', 'Template for an accepted team: {source}', { source: source.label })"
+                                    @update:model-value="value => onAdoptionRuleChange(source.id, 'template', value)" />
+                            </div>
+
+                            <label class="admin-grid__label admin-adoption__sub" :for="'admin-adoption-profile-' + source.id">
+                                {{ t('teamhub', 'Policy profile for an accepted team') }}
+                            </label>
+                            <div class="admin-grid__control">
+                                <NcSelect
+                                    :input-id="'admin-adoption-profile-' + source.id"
+                                    :model-value="adoptionProfileOptionFor(source.id)"
+                                    :options="adoptionProfileOptions"
+                                    :reduce="o => o.id"
+                                    :clearable="false"
+                                    label-outside
+                                    :aria-label-combobox="t('teamhub', 'Policy profile for an accepted team: {source}', { source: source.label })"
+                                    @update:model-value="value => onAdoptionRuleChange(source.id, 'profile', value)" />
+                            </div>
+                        </template>
+                    </template>
                 </div>
 
-                <NcNoteCard v-if="form.teamAdoptionMode === 'accept'" type="info">
-                    {{ t('teamhub', 'Nothing waits for a decision. Every team made elsewhere is added with the template and policy below, and its owner is told. The Import/Export tab keeps the record of what was added.') }}
+                <NcNoteCard v-if="adoptionAnyMode('accept')" type="info">
+                    {{ t('teamhub', 'Teams of a kind set to Accept it automatically are added with the template and policy chosen for that kind, and their owner is told. The Import/Export tab keeps the record of what was added.') }}
                 </NcNoteCard>
-
-                <!-- v4.11.35 — what an automatic acceptance applies
-                     (Justin, 2026-10-06). Only in accept mode: in review
-                     the grid asks per team, and in decline nothing is
-                     ever accepted. Without this the pair was implicit,
-                     and on a SCIM team it resolved to no policy at all. -->
-                <div v-if="form.teamAdoptionMode === 'accept'" class="admin-grid">
-                    <label class="admin-grid__label" for="admin-adoption-template">
-                        {{ t('teamhub', 'Template for an accepted team') }}
-                    </label>
-                    <div class="admin-grid__control">
-                        <NcSelect
-                            input-id="admin-adoption-template"
-                            :model-value="adoptionTemplateOption"
-                            :options="adoptionTemplateOptions"
-                            :reduce="o => o.id"
-                            :clearable="false"
-                            label-outside
-                            :aria-label-combobox="t('teamhub', 'Template for an accepted team')"
-                            @update:model-value="onAdoptionTemplateChange" />
-                    </div>
-
-                    <label class="admin-grid__label" for="admin-adoption-profile">
-                        {{ t('teamhub', 'Policy profile for an accepted team') }}
-                    </label>
-                    <div class="admin-grid__control">
-                        <NcSelect
-                            input-id="admin-adoption-profile"
-                            :model-value="adoptionProfileOption"
-                            :options="adoptionProfileOptions"
-                            :reduce="o => o.id"
-                            :clearable="false"
-                            label-outside
-                            :aria-label-combobox="t('teamhub', 'Policy profile for an accepted team')"
-                            @update:model-value="onAdoptionProfileChange" />
-                    </div>
-                </div>
-                <NcNoteCard v-else-if="form.teamAdoptionMode === 'decline'" type="warning">
-                    {{ t('teamhub', 'Nothing waits for a decision. Every team made elsewhere stays a plain Nextcloud team, its owner is told it was not added, and it is never offered again. The Import/Export tab keeps the record of what was refused.') }}
+                <NcNoteCard v-if="adoptionAnyMode('decline')" type="warning">
+                    {{ t('teamhub', 'Teams of a kind set to Never accept it stay plain Nextcloud teams, their owner is told they were not added, and they are never offered again.') }}
                 </NcNoteCard>
-            </NcSettingsSection>
+            </AdminSection>
 
-            <NcSettingsSection
+            <AdminSection
+                hint-id="admin-group-teams-about"
                 :name="t('teamhub', 'Teams from Nextcloud groups')"
-                :description="t('teamhub', 'Give a Nextcloud group its own team, and the team’s members then follow the group. TeamHub reads Nextcloud groups only, so connect your directory to Nextcloud first: LDAP or Active Directory through the LDAP app, or an identity provider through OpenID Connect with group provisioning switched on.')">
+                :texts="[t('teamhub', 'Give a Nextcloud group its own team, and the team’s members then follow the group. TeamHub reads Nextcloud groups only, so connect your directory to Nextcloud first: LDAP or Active Directory through the LDAP app, or an identity provider through OpenID Connect with group provisioning switched on.')]">
 
                 <div class="admin-grid">
                     <label class="admin-grid__label" for="admin-idp-mode">
@@ -502,15 +535,18 @@
                                     :label="t('teamhub', 'Account that creates the teams')"
                                     :placeholder="t('teamhub', 'Search for an account')"
                                     label-outside
-                                    @input="onIdpUserSearch" />
+                                    @update:model-value="onIdpUserSearch" />
                                 <ul v-if="idpUserResults.length" class="admin-owner-results">
                                     <li
                                         v-for="u in idpUserResults"
-                                        :key="u.id"
-                                        class="admin-group-result"
-                                        @mousedown.prevent="pickIdpServiceAccount(u)">
-                                        <span class="admin-group-result__name">{{ u.displayName }}</span>
-                                        <span class="admin-group-result__id">{{ u.id }}</span>
+                                        :key="u.id">
+                                        <button
+                                            type="button"
+                                            class="th-picker-row"
+                                            @click="focusPickerField($event); pickIdpServiceAccount(u)">
+                                            <span class="admin-group-result__name">{{ u.displayName }}</span>
+                                            <span class="admin-group-result__id">{{ u.id }}</span>
+                                        </button>
                                     </li>
                                 </ul>
                             </div>
@@ -657,7 +693,7 @@
                         </p>
                     </template>
                 </div>
-            </NcSettingsSection>
+            </AdminSection>
 
             <!-- v4.10.23 — the "group that processes team requests" section
                  was here. Requesting a new team is one of the six Nextcloud
@@ -671,9 +707,10 @@
                  team and whom they may then invite is one decision, read top
                  to bottom. Laid out as a compact grid — five booleans do not
                  need five full-width rows. -->
-            <NcSettingsSection
+            <AdminSection
+                hint-id="admin-invite-types-about"
                 :name="t('teamhub', 'Allowed invite types')"
-                :description="t('teamhub', 'Choose which types of accounts team admins can invite to a team.')">
+                :texts="[t('teamhub', 'Choose which types of accounts team admins can invite to a team.')]">
                 <!-- v4.6.2 — autosave on change. Written as :model-value +
                      an explicit handler rather than v-model, matching the
                      module switches on the Integrations tab: it makes the
@@ -688,65 +725,53 @@
                         {{ t('teamhub', 'Local users') }}
                         <template #description>{{ t('teamhub', 'Always enabled, local Nextcloud accounts') }}</template>
                     </NcCheckboxRadioSwitch>
-                    <NcCheckboxRadioSwitch
-                        :model-value="inviteGroup"
-                        type="checkbox"
-                        @update:model-value="inviteGroup = $event; save()">
-                        {{ t('teamhub', 'Groups') }}
-                        <template #description>{{ t('teamhub', 'Add all members of a Nextcloud group at once') }}</template>
-                    </NcCheckboxRadioSwitch>
-                    <NcCheckboxRadioSwitch
-                        :model-value="inviteCircle"
-                        type="checkbox"
-                        @update:model-value="inviteCircle = $event; save()">
-                        {{ t('teamhub', 'Teams') }}
-                        <template #description>{{ t('teamhub', 'Add another team as a sub-team member: all its members gain access') }}</template>
-                    </NcCheckboxRadioSwitch>
-                    <NcCheckboxRadioSwitch
-                        :model-value="inviteEmail"
-                        type="checkbox"
-                        @update:model-value="inviteEmail = $event; save()">
-                        {{ t('teamhub', 'Email addresses') }}
-                        <template #description>{{ t('teamhub', 'Invite external people by email (requires Circles federation)') }}</template>
-                    </NcCheckboxRadioSwitch>
-                    <NcCheckboxRadioSwitch
-                        :model-value="inviteFederated"
-                        type="checkbox"
-                        @update:model-value="inviteFederated = $event; save()">
-                        {{ t('teamhub', 'Federated users') }}
-                        <template #description>{{ t('teamhub', 'Invite users from other Nextcloud instances (requires Circles federation)') }}</template>
-                    </NcCheckboxRadioSwitch>
-                    <!-- v4.14.9 — teams this server does not own. Beside the
-                         federated-invite switch because it is the other half
-                         of the same question: that one lets a team here take
-                         a member from elsewhere, this one lets a member here
-                         see a team from elsewhere. DESIGN §2.253.
-                         v4.20.0 — one sentence under the box, the clean-up
-                         behind the (i). The (i) sits beside the checkbox, not
-                         in its label: a button inside a <label> would tick the
-                         box when pressed and nests two controls in one. -->
-                    <div class="admin-invite-types__item">
-                        <div class="admin-invite-types__row">
-                            <NcCheckboxRadioSwitch
-                                :model-value="form.federatedTeamsEnabled"
-                                type="checkbox"
-                                @update:model-value="form.federatedTeamsEnabled = $event; save()">
-                                {{ t('teamhub', 'Teams from other servers') }}
-                                <template #description>{{ t('teamhub', 'Show teams owned by another Nextcloud server to the people here who belong to them.') }}</template>
-                            </NcCheckboxRadioSwitch>
-                            <InfoHint
-                                class="admin-invite-types__info"
-                                controls="admin-fedteams-hint"
-                                :open="hintOpen('federatedTeams')"
-                                :label="t('teamhub', 'About teams from other servers')"
-                                @toggle="toggleHint('federatedTeams')" />
-                        </div>
-                        <p v-if="hintOpen('federatedTeams')" id="admin-fedteams-hint" class="admin-invite-types__hint">
-                            {{ t('teamhub', 'TeamHub also checks daily whether such a team still exists on its own server, and removes the local copy once that server says it is gone. A server that cannot be reached is left alone.') }}
-                        </p>
-                    </div>
+                    <ExplainedTitle hint-id="admin-invite-group-about" :topic="t('teamhub', 'Groups')" :texts="[t('teamhub', 'Add all members of a Nextcloud group at once')]">
+                        <NcCheckboxRadioSwitch
+                            :model-value="inviteGroup"
+                            type="checkbox"
+                            @update:model-value="inviteGroup = $event; save()">
+                            {{ t('teamhub', 'Groups') }}
+                        </NcCheckboxRadioSwitch>
+                    </ExplainedTitle>
+                    <ExplainedTitle hint-id="admin-invite-team-about" :topic="t('teamhub', 'Teams')" :texts="[t('teamhub', 'Add another team as a sub-team member: all its members gain access')]">
+                        <NcCheckboxRadioSwitch
+                            :model-value="inviteCircle"
+                            type="checkbox"
+                            @update:model-value="inviteCircle = $event; save()">
+                            {{ t('teamhub', 'Teams') }}
+                        </NcCheckboxRadioSwitch>
+                    </ExplainedTitle>
+                    <ExplainedTitle hint-id="admin-invite-email-about" :topic="t('teamhub', 'Email addresses')" :texts="[t('teamhub', 'Invite external people by email (requires Circles federation)')]">
+                        <NcCheckboxRadioSwitch
+                            :model-value="inviteEmail"
+                            type="checkbox"
+                            @update:model-value="inviteEmail = $event; save()">
+                            {{ t('teamhub', 'Email addresses') }}
+                        </NcCheckboxRadioSwitch>
+                    </ExplainedTitle>
+                    <ExplainedTitle hint-id="admin-invite-federated-about" :topic="t('teamhub', 'Federated users')" :texts="[t('teamhub', 'Invite users from other Nextcloud instances (requires Circles federation)')]">
+                        <NcCheckboxRadioSwitch
+                            :model-value="inviteFederated"
+                            type="checkbox"
+                            @update:model-value="inviteFederated = $event; save()">
+                            {{ t('teamhub', 'Federated users') }}
+                        </NcCheckboxRadioSwitch>
+                    </ExplainedTitle>
                 </div>
-            </NcSettingsSection>
+            </AdminSection>
+
+            <!-- ── Federation (v4.22.45, DESIGN §2.334) ────────────────────
+                 Below the invite types: whom a team may invite, then what
+                 reaches people on another server. See
+                 admin/FederationSettingsPanel.vue. -->
+            <AdminSection
+                hint-id="admin-federation-about"
+                :name="t('teamhub', 'Federation')"
+                :texts="[t('teamhub', 'Work in teams with people on other Nextcloud servers. Both servers need the same switches on.')]">
+                <FederationSettingsPanel
+                    :teams-enabled="form.federatedTeamsEnabled"
+                    @update:teams-enabled="form.federatedTeamsEnabled = $event; save()" />
+            </AdminSection>
 
         </div>
 
@@ -784,9 +809,10 @@
                  (Justin, 2026-09-29): accepting a team made elsewhere is
                  bringing teams in, which is what this tab is for. -->
             <div id="team-adoption">
-                <NcSettingsSection
+                <AdminSection
+                    hint-id="admin-waiting-about"
                     :name="t('teamhub', 'Waiting to join TeamHub')"
-                    :description="t('teamhub', 'Teams made elsewhere in Nextcloud, and Nextcloud groups that have no team yet. Both are decided here; the rules that put them in this list are on the Getting started tab.')">
+                    :texts="[t('teamhub', 'Teams made elsewhere in Nextcloud, and Nextcloud groups that have no team yet. Both are decided here; the rules that put them in this list are on the Getting started tab.')]">
 
                     <!-- v4.11.36 — the rule goes down as a prop rather than
                          the grid refetching it. Keying on the mode remounted
@@ -801,16 +827,18 @@
                     <TeamAdoptionGrid
                         v-if="activeTab === 'importexport'"
                         directory
-                        :mode="form.teamAdoptionMode"
+                        @open-audit-log="openHashTarget('#audit-log')"
+                        :rules="adoptionRuleModes"
                         :directory-template="form.idpTeamsTemplate"
                         :directory-profile="form.idpTeamsProfile" />
-                </NcSettingsSection>
+                </AdminSection>
             </div>
 
 
-            <NcSettingsSection
+            <AdminSection
+                hint-id="admin-import-about"
                 :name="t('teamhub', 'Bulk team import')"
-                :description="t('teamhub', 'Create many teams at once from a CSV file, each with its own owner and team admins.')">
+                :texts="[t('teamhub', 'Create many teams at once from a CSV file. Every team is set up exactly as the New Team wizard would (apps, modules and privacy settings all follow the template and policy you name in each row), and each team gets the owner and team admins you name, which the wizard cannot do.')]">
                 <!-- v4.21.9 — import is licensed too (Justin, 2026-12-04,
                      docs/licensing-model-2026-12.md): it can be run during the
                      trial. An import already running finishes; only starting
@@ -819,7 +847,7 @@
                 <NcNoteCard v-else-if="!licenseActive" type="info">
                     {{ licenseRequiredNotice(t('teamhub', 'Bulk team import')) }}
                 </NcNoteCard>
-            </NcSettingsSection>
+            </AdminSection>
 
             <!-- v4.6.14 — export sits below import deliberately: the two share
                  one CSV contract, and the column reference the importer renders
@@ -832,9 +860,13 @@
                  than a hidden section: this is the admin who buys the license,
                  and telling them the feature exists is the point (SKILLS.md's
                  hide-it rule is about roles, not licenses). -->
-            <NcSettingsSection
+            <AdminSection
+                hint-id="admin-export-about"
                 :name="t('teamhub', 'Bulk team export')"
-                :description="t('teamhub', 'Write teams out to a CSV file in the importer’s own format, either all of them or a selection.')">
+                :texts="[
+                    t('teamhub', 'Write teams out to a CSV file in the same format the importer reads. Account names, groups, the template, its policy and the expiration date all come along. Apps and modules are not written. A re-imported team is provisioned from its template, exactly as the New Team wizard would.'),
+                    t('teamhub', 'Importing this file back into the same server creates nothing: every team in it already exists, and the importer skips a name it already knows. Use it to move teams to another server, to build new teams by editing the rows first, or as a record of how things are set up today.'),
+                ]">
                 <TeamExportPanel v-if="licenseActive && activeTab === 'importexport'" />
                 <!-- v4.13.58 — one shape for "this needs a license", on every
                      tab that says it (Justin, 2026-10-31). Was a hand-rolled
@@ -848,16 +880,20 @@
                 <NcNoteCard v-else-if="!licenseActive" type="info">
                     {{ licenseRequiredNotice(t('teamhub', 'Bulk team export')) }}
                 </NcNoteCard>
-            </NcSettingsSection>
+            </AdminSection>
 
             <!-- v4.21.13 — the Microsoft 365 import (docs/m365-backup-sync.md
                  § 5.4). The import itself runs from a script against
                  /api/v1/admin/sync/runs; this is the one setting it has. Off
                  by default. Licensed like the import beside it, so the same
                  banner when no licence is active. -->
-            <NcSettingsSection
+            <AdminSection
+                hint-id="admin-m365-about"
                 :name="t('teamhub', 'Microsoft 365 import')"
-                :description="t('teamhub', 'Keep teams in step with Microsoft 365 from export files that a script uploads.')">
+                :texts="[
+                    t('teamhub', 'Keep teams in step with Microsoft 365 from export files that a script uploads.'),
+                    t('teamhub', 'Members of imported teams are changed in Microsoft 365 only. TeamHub hides adding, removing and changing roles on those teams.'),
+                ]">
                 <NcCheckboxRadioSwitch
                     v-if="licenseActive"
                     :model-value="form.m365ManagesTeams"
@@ -865,13 +901,13 @@
                     @update:model-value="form.m365ManagesTeams = $event; save()">
                     {{ t('teamhub', 'Microsoft 365 manages imported teams') }}
                     <template #description>
-                        {{ t('teamhub', 'Members of imported teams are changed in Microsoft 365 only. TeamHub hides adding, removing and changing roles on those teams, and a channel missing from an import removes its sub-team.') }}
+                        {{ t('teamhub', 'A channel missing from an import removes its sub-team.') }}
                     </template>
                 </NcCheckboxRadioSwitch>
                 <NcNoteCard v-else type="info">
                     {{ licenseRequiredNotice(t('teamhub', 'Microsoft 365 import')) }}
                 </NcNoteCard>
-            </NcSettingsSection>
+            </AdminSection>
         </div>
         <!-- ── Tab: Integrations ─────────────────────────────────────────── -->
         <div
@@ -905,8 +941,8 @@
                  prose: the row an administrator came to flip was three lines
                  down from the one above it. Same component and same grammar as
                  the Team creation tab, which did this in v4.11.33. -->
-            <NcSettingsSection :name="t('teamhub', 'Modules')">
-                <div class="admin-compact-rows">
+            <AdminSection :name="t('teamhub', 'Modules')">
+                <div class="admin-compact-rows admin-compact-rows--switches">
                     <div class="admin-compact-row">
                         <div class="admin-compact-row__text">
                             <span class="admin-compact-row__name">
@@ -1124,9 +1160,9 @@
                         </span>
                     </div>
                 </div>
-            </NcSettingsSection>
+            </AdminSection>
 
-            <NcSettingsSection :name="t('teamhub', 'Integration settings')">
+            <AdminSection :name="t('teamhub', 'Integration settings')">
                 <!-- v4.13.5 — OpenProject goes first, and it is a block
                      rather than a compact row because it is a form, not a
                      setting: a host, a client and a secret, plus the
@@ -1144,15 +1180,13 @@
                      (Justin, 2026-10-18). An administrator setting this up
                      has no reason to know that app exists, and explaining
                      TeamHub by reference to something they have never
-                     installed is confusing, not helpful. The fallback
-                     transport is unchanged in code; it is simply not a
-                     thing the interface talks about. Every sentence here
+                     installed is confusing, not helpful. Since v4.22.39
+                     there is no fallback to it either. Every sentence here
                      is one line — the long-form explanation belongs in the
                      documentation, not on a settings page. -->
                 <div class="admin-op-conn">
                     <div class="admin-op-conn__head">
                         <span class="admin-compact-row__name">{{ t('teamhub', 'OpenProject connection') }}</span>
-                        <span class="admin-compact-row__desc">{{ t('teamhub', 'Connect TeamHub to your OpenProject server.') }}</span>
                     </div>
 
                     <NcNoteCard v-if="!openProjectModuleAvailable" type="info">
@@ -1250,17 +1284,19 @@
                             <!-- Only meaningful for an external provider:
                                  with Nextcloud as the issuer the token is
                                  minted for OpenProject directly. -->
-                            <NcCheckboxRadioSwitch
+                            <ExplainedTitle
                                 v-if="opConn.ssoProvider !== 'nextcloud_hub'"
-                                :model-value="opConn.tokenExchange"
-                                type="switch"
-                                :disabled="opConnSaving"
-                                @update:model-value="opConn.tokenExchange = $event">
-                                {{ t('teamhub', 'Exchange the login token for one addressed to OpenProject') }}
-                            </NcCheckboxRadioSwitch>
-                            <span v-if="opConn.ssoProvider !== 'nextcloud_hub' && !opConn.tokenExchange" class="admin-compact-row__desc">
-                                {{ t('teamhub', 'Without the exchange, the login token is sent as it is. If OpenProject refuses it, turn this on.') }}
-                            </span>
+                                hint-id="admin-op-exchange-about"
+                                :topic="t('teamhub', 'Exchange the login token for one addressed to OpenProject')"
+                                :texts="[t('teamhub', 'Without the exchange, the login token is sent as it is. If OpenProject refuses it, turn this on.')]">
+                                <NcCheckboxRadioSwitch
+                                    :model-value="opConn.tokenExchange"
+                                    type="switch"
+                                    :disabled="opConnSaving"
+                                    @update:model-value="opConn.tokenExchange = $event">
+                                    {{ t('teamhub', 'Exchange the login token for one addressed to OpenProject') }}
+                                </NcCheckboxRadioSwitch>
+                            </ExplainedTitle>
                         </template>
 
                         <div class="admin-op-conn__actions">
@@ -1283,8 +1319,9 @@
                 <div class="admin-compact-rows">
                     <div class="admin-compact-row">
                         <div class="admin-compact-row__text">
-                            <span class="admin-compact-row__name">{{ t('teamhub', 'IntraVox integration') }}</span>
-                            <span class="admin-compact-row__desc">{{ t('teamhub', 'When IntraVox is enabled for a team, TeamHub creates a page at this path inside IntraVox. Use the format language/folder (e.g. en/teamhub or nl/teamhub). The folder must already exist in IntraVox.') }}</span>
+                            <ExplainedTitle hint-id="admin-intravox-about" :topic="t('teamhub', 'IntraVox integration')" :texts="[t('teamhub', 'When IntraVox is enabled for a team, TeamHub creates a page at this path inside IntraVox. Use the format language/folder (e.g. en/teamhub or nl/teamhub). The folder must already exist in IntraVox.')]">
+                                <span class="admin-compact-row__name">{{ t('teamhub', 'IntraVox integration') }}</span>
+                            </ExplainedTitle>
                             <span class="admin-compact-row__desc">
                                 {{ t('teamhub', 'Team pages will be created at: IntraVox / {path} / team-name', { path: form.intravoxParentPath || 'en/teamhub' }) }}
                             </span>
@@ -1302,8 +1339,9 @@
 
                     <div class="admin-compact-row">
                         <div class="admin-compact-row__text">
-                            <span class="admin-compact-row__name">{{ t('teamhub', 'RoomVox integration') }}</span>
-                            <span class="admin-compact-row__desc">{{ t('teamhub', 'Paste a RoomVox API token (rvx_...) here to let TeamHub book meeting rooms when a user picks one in the meeting wizard. Create the token in RoomVox under Settings → API Tokens; it needs the “book” scope. The token is stored encrypted in app configuration and never returned to the browser.') }}</span>
+                            <ExplainedTitle hint-id="admin-roomvox-about" :topic="t('teamhub', 'RoomVox integration')" :texts="[t('teamhub', 'Paste a RoomVox API token (rvx_...) here to let TeamHub book meeting rooms when a user picks one in the meeting wizard. Create the token in RoomVox under Settings → API Tokens; it needs the “book” scope. The token is stored encrypted in app configuration and never returned to the browser.')]">
+                                <span class="admin-compact-row__name">{{ t('teamhub', 'RoomVox integration') }}</span>
+                            </ExplainedTitle>
                             <span class="admin-compact-row__desc">
                                 {{ form.roomvoxTokenConfigured
                                     ? t('teamhub', 'A token is currently configured. Leave the field empty to keep it, paste a new value to replace it, or type __CLEAR__ to remove it.')
@@ -1323,7 +1361,7 @@
                             @blur="onRoomvoxTokenBlur" />
                     </div>
                 </div>
-            </NcSettingsSection>
+            </AdminSection>
 
             <!-- ── Integrations: availability, enablement, templates ─────
                  v4.13.23 — this was a read-only list of what had registered.
@@ -1337,21 +1375,27 @@
                  The section's own description deliberately no longer mentions
                  the REST API: registration is in-process from the owning app's
                  boot(), and a provider class can no longer arrive over HTTP. -->
-            <NcSettingsSection
+            <AdminSection
+                hint-id="admin-integrations-about"
                 :name="t('teamhub', 'Integrations')"
-                :description="t('teamhub', 'Integrations other installed apps register with TeamHub. Enable the ones this server may use, then include them in the team templates that should have them.')">
+                :texts="[
+                    t('teamhub', 'Integrations other installed apps register with TeamHub. Enable the ones this server may use, then include them in the team templates that should have them.'),
+                    t('teamhub', 'Enabling an integration makes it available to the team template editor. It does not add it to any template and changes no existing team.'),
+                    t('teamhub', 'To decide which teams take part in an integration, include it in a team template under Policy → Team templates.'),
+                ]">
                 <IntegrationGovernancePanel />
-            </NcSettingsSection>
+            </AdminSection>
 
             <!-- v4.20.41 — the per-provider switch for the Shared with team
                  card (DESIGN §2.281): apps that list team resources through
                  Nextcloud's Teams API, not TeamHub packages, so its own
                  section rather than rows in the panel above. -->
-            <NcSettingsSection
+            <AdminSection
+                hint-id="admin-shared-about"
                 :name="t('teamhub', 'Shared with team')"
-                :description="t('teamhub', 'Apps that list team resources through Nextcloud\'s Teams API appear in the Shared with team card on every team home. Switch one off to stop its resources appearing in TeamHub. Nextcloud\'s own Teams page is not affected.')">
+                :texts="[t('teamhub', 'Apps that list team resources through Nextcloud\'s Teams API appear in the Shared with team card on every team home. Switch one off to stop its resources appearing in TeamHub. Nextcloud\'s own Teams page is not affected.')]">
                 <SharedResourceProvidersPanel />
-            </NcSettingsSection>
+            </AdminSection>
 
             <!-- v4.20.48: apps that manage Team folders of their own (DESIGN
                  §2.283). Brings its own section, because it is drawn only when
@@ -1366,9 +1410,10 @@
             role="tabpanel"
             class="teamhub-admin-panel">
 
-            <NcSettingsSection
+            <AdminSection
+                hint-id="admin-summary-about"
                 :name="t('teamhub', 'Instance summary')"
-                :description="t('teamhub', 'Aggregate counts for this Nextcloud instance. Unique team members counts every distinct person who has access to at least one team (directly, via a group, or via a sub-team), and is the metric per-seat licensing keys off.')">
+                :texts="[t('teamhub', 'Aggregate counts for this Nextcloud instance. Unique team members counts every distinct person who has access to at least one team (directly, via a group, or via a sub-team), and is the metric per-seat licensing keys off.')]">
 
                 <div v-if="telemetryLoading" class="admin-loading">
                     <NcLoadingIcon :size="ICON_LARGE" />
@@ -1383,12 +1428,13 @@
                         <div class="admin-stat-card__label">{{ t('teamhub', 'Unique team members') }}</div>
                     </div>
                 </div>
-            </NcSettingsSection>
+            </AdminSection>
 
             <!-- ── Find teams for a user (moved from Compliance in v4.3.0) ── -->
-            <NcSettingsSection
+            <AdminSection
+                hint-id="admin-find-user-about"
                 :name="t('teamhub', 'Find teams for a user')"
-                :description="t('teamhub', 'Search for a Nextcloud user to see every team they belong to and their role in each. Useful when a colleague changes jobs and you need to remove them from (or add them to) the right teams. Direct memberships can be removed from here; memberships inherited through a group or sub-team must be removed from that source.')">
+                :texts="[t('teamhub', 'Search for a Nextcloud user to see every team they belong to and their role in each. Useful when a colleague changes jobs and you need to remove them from (or add them to) the right teams. Direct memberships can be removed from here; memberships inherited through a group or sub-team must be removed from that source.')]">
 
                 <!-- User search -->
                 <div class="audit-user-lookup">
@@ -1397,7 +1443,7 @@
                         :label="t('teamhub', 'Search user')"
                         :placeholder="t('teamhub', 'Type a username or display name…')"
                         class="audit-user-lookup__search"
-                        @input="onAuditUserQueryInput"
+                        @update:model-value="onAuditUserQueryInput"
                         @keydown.enter.prevent="runAuditUserSearchNow">
                         <template #icon>
                             <MagnifyIcon :size="ICON_BODY" />
@@ -1410,9 +1456,13 @@
                         <li
                             v-for="u in audit_userResults"
                             :key="u.id"
-                            class="admin-owner-result"
-                            @mousedown.prevent="selectAuditUser(u)">
-                            <PersonRow :id="u.id" :display-name="u.displayName" :subline="u.subline" />
+                            class="admin-owner-result">
+                            <button
+                                type="button"
+                                class="th-picker-row"
+                                @click="focusPickerField($event); selectAuditUser(u)">
+                                <PersonRow :id="u.id" :display-name="u.displayName" :subline="u.subline" />
+                            </button>
                         </li>
                     </ul>
                     <p v-else-if="audit_userSearching" class="admin-section-hint">
@@ -1585,7 +1635,7 @@
                               { user: audit_selectedUser ? audit_selectedUser.displayName : '', n: audit_selectedTeamIds.length }) }}
                     </p>
                 </NcDialog>
-            </NcSettingsSection>
+            </AdminSection>
 
             <!-- ── Telemetry contents (restored 4.3.1; reordered + license-gated 4.3.4)
                  Human-readable overview of every field the daily anonymous
@@ -1599,9 +1649,10 @@
                  what would be sent when nothing IS being sent. On unlicensed
                  (or soft-locked) instances the full grouped field list
                  renders under the banner. -->
-            <NcSettingsSection
+            <AdminSection
+                hint-id="admin-telemetry-about"
                 :name="t('teamhub', 'Telemetry contents')"
-                :description="t('teamhub', 'The fields listed here are everything TeamHub would include in an anonymous daily usage report. An active license (paid or trial) disables all telemetry. Nothing on this list leaves the instance while your license is active. Unlicensed and soft-locked instances contribute this aggregate for capacity planning; no user IDs, no message bodies, no custom-link URLs (only bare hostnames).')">
+                :texts="[t('teamhub', 'The fields listed here are everything TeamHub would include in an anonymous daily usage report. An active license (paid or trial) disables all telemetry. Nothing on this list leaves the instance while your license is active. Unlicensed and soft-locked instances contribute this aggregate for capacity planning; no user IDs, no message bodies, no custom-link URLs (only bare hostnames).')]">
 
                 <div v-if="telemetryLoading" class="admin-loading">
                     <NcLoadingIcon :size="ICON_LARGE" />
@@ -1647,7 +1698,7 @@
                         </div>
                     </template>
                 </template>
-            </NcSettingsSection>
+            </AdminSection>
         </div>
 
         <!-- ── Tab: Maintenance ──────────────────────────────────────────── -->
@@ -1658,12 +1709,13 @@
             class="teamhub-admin-panel">
 
             <!-- Title + description outside NcSettingsSection so the grid below is full-width -->
-            <div class="admin-section-head">
+            <ExplainedTitle
+                class="admin-section-head"
+                hint-id="admin-all-teams-about"
+                :topic="t('teamhub', 'All teams')"
+                :texts="[t('teamhub', 'All user-created teams on this Nextcloud instance. You can assign a new owner or delete any team.')]">
                 <h2 class="admin-section-head__title">{{ t('teamhub', 'All teams') }}</h2>
-                <p class="admin-section-head__desc">
-                    {{ t('teamhub', 'All user-created teams on this Nextcloud instance. You can assign a new owner or delete any team.') }}
-                </p>
-            </div>
+            </ExplainedTitle>
 
             <!-- ── Toolbar ─────────────────────────────────────────────── -->
             <div class="maint-toolbar">
@@ -1672,7 +1724,7 @@
                     :label="t('teamhub', 'Search teams')"
                     :placeholder="t('teamhub', 'Search by name…')"
                     class="maint-search"
-                    @input="onTeamsSearchInput" />
+                    @update:model-value="onTeamsSearchInput" />
 
                 <NcCheckboxRadioSwitch
                     :model-value="teamsOrphansOnly"
@@ -1992,15 +2044,19 @@
                                     v-model="ownerQuery"
                                     :label="t('teamhub', 'Search user')"
                                     :placeholder="t('teamhub', 'Type a username…')"
-                                    @input="onOwnerSearch" />
+                                    @update:model-value="onOwnerSearch" />
                                 <ul v-if="ownerResults.length" class="admin-owner-results">
                                     <!-- v4.10.7 — the shared person row. -->
                                     <li
                                         v-for="u in ownerResults"
                                         :key="u.id"
-                                        class="admin-owner-result"
-                                        @mousedown.prevent="confirmAssignOwner(team, u)">
-                                        <PersonRow :id="u.id" :display-name="u.displayName" :subline="u.subline" />
+                                        class="admin-owner-result">
+                                        <button
+                                            type="button"
+                                            class="th-picker-row"
+                                            @click="focusPickerField($event); confirmAssignOwner(team, u)">
+                                            <PersonRow :id="u.id" :display-name="u.displayName" :subline="u.subline" />
+                                        </button>
                                     </li>
                                 </ul>
                                 <p v-else-if="ownerSearching" class="admin-section-hint">
@@ -2161,12 +2217,13 @@
 
             <!-- ── Membership integrity ─────────────────────────────────── -->
             <div class="maint-divider"></div>
-            <div class="admin-section-head">
+            <ExplainedTitle
+                class="admin-section-head"
+                hint-id="admin-membership-about"
+                :topic="t('teamhub', 'Membership cache integrity')"
+                :texts="[t('teamhub', 'Checks that each team\'s membership cache (circles_membership) is populated. A stale/empty cache means users added via groups or other teams won\'t appear in share pickers for Files, Calendar, Deck, etc. Run Repair to rebuild the cache.')]">
                 <h2 class="admin-section-head__title">{{ t('teamhub', 'Membership cache integrity') }}</h2>
-                <p class="admin-section-head__desc">
-                    {{ t('teamhub', 'Checks that each team\'s membership cache (circles_membership) is populated. A stale/empty cache means users added via groups or other teams won\'t appear in share pickers for Files, Calendar, Deck, etc. Run Repair to rebuild the cache.') }}
-                </p>
-            </div>
+            </ExplainedTitle>
 
             <div class="maint-integrity-actions">
                 <NcButton
@@ -2391,12 +2448,13 @@
 
             <!-- ── Config bitmask integrity ─────────────────────────────── -->
             <div class="maint-divider maint-divider--separated"></div>
-            <div class="admin-section-head">
+            <ExplainedTitle
+                class="admin-section-head"
+                hint-id="admin-config-bits-about"
+                :topic="t('teamhub', 'Team config bitmask integrity')"
+                :texts="[t('teamhub', 'Scans every user-created team for system bits that should never appear on a user team (CFG_SINGLE, CFG_PERSONAL, CFG_SYSTEM, CFG_NO_OWNER, CFG_HIDDEN, CFG_BACKEND). Nextcloud Circles refuses any config update on a team carrying one of these, so apps can no longer change it. Use Repair to reset a team\'s config to clean defaults.')]">
                 <h2 class="admin-section-head__title">{{ t('teamhub', 'Team config bitmask integrity') }}</h2>
-                <p class="admin-section-head__desc">
-                    {{ t('teamhub', 'Scans every user-created team for system bits that should never appear on a user team (CFG_SINGLE, CFG_PERSONAL, CFG_SYSTEM, CFG_NO_OWNER, CFG_HIDDEN, CFG_BACKEND). Nextcloud Circles refuses any config update on a team carrying one of these, so apps can no longer change it. Use Repair to reset a team\'s config to clean defaults.') }}
-                </p>
-            </div>
+            </ExplainedTitle>
 
             <div class="maint-integrity-actions">
                 <NcButton
@@ -2505,12 +2563,13 @@
             </div>
 
             <!-- ── Ghost member cleanup ──────────────────────────────────── -->
-            <div class="admin-section-head admin-section-head--separated">
+            <ExplainedTitle
+                class="admin-section-head admin-section-head--separated"
+                hint-id="admin-deleted-users-about"
+                :topic="t('teamhub', 'Deleted users in teams')"
+                :texts="[t('teamhub', 'These users have been deleted from Nextcloud but are still listed as members in one or more teams. Removing them cleans up the team membership without affecting any other data.')]">
                 <h2 class="admin-section-head__title">{{ t('teamhub', 'Deleted users in teams') }}</h2>
-                <p class="admin-section-head__desc">
-                    {{ t('teamhub', 'These users have been deleted from Nextcloud but are still listed as members in one or more teams. Removing them cleans up the team membership without affecting any other data.') }}
-                </p>
-            </div>
+            </ExplainedTitle>
 
             <div class="maint-toolbar">
                 <NcTextField
@@ -2518,7 +2577,7 @@
                     :label="t('teamhub', 'Search by user ID')"
                     :placeholder="t('teamhub', 'Filter by user ID…')"
                     class="maint-search"
-                    @input="onGhostSearchInput" />
+                    @update:model-value="onGhostSearchInput" />
                 <NcButton
                     variant="secondary"
                     :disabled="ghostLoading"
@@ -2660,13 +2719,13 @@
             role="tabpanel"
             class="teamhub-admin-panel">
 
-            <NcSettingsSection
+            <AdminSection
                 v-if="!licenseActive"
                 :name="t('teamhub', 'My Work')">
                 <NcNoteCard type="info">
                     {{ licenseRequiredNotice(t('teamhub', 'My Work')) }}
                 </NcNoteCard>
-            </NcSettingsSection>
+            </AdminSection>
 
             <MyWorkAdminSettings v-else-if="activeTab === 'mywork'" />
         </div>
@@ -2712,20 +2771,25 @@
                  this section has nothing to do with the template or profile
                  being edited: left in place it would hang off the bottom of
                  the form as if it belonged to it. -->
-            <NcSettingsSection
+            <AdminSection
                 v-if="activeTab === 'policy' && !policyEditing"
+                hint-id="admin-subline-about"
                 :name="t('teamhub', 'Telling people apart')"
-                :description="t('teamhub', 'The line under a person\'s name in every search result. The first two fields that are filled in are shown, in this order.')">
+                :texts="[t('teamhub', 'The line under a person\'s name in every search result. The first two fields that are filled in are shown, in this order.')]">
                 <div class="admin-invite-types">
-                    <NcCheckboxRadioSwitch
+                    <ExplainedTitle
                         v-for="field in sublineFieldsAvailable"
                         :key="field"
-                        :model-value="sublineFields.includes(field)"
-                        type="checkbox"
-                        @update:model-value="toggleSublineField(field, $event)">
-                        {{ sublineFieldLabel(field) }}
-                        <template #description>{{ sublineFieldHint(field) }}</template>
-                    </NcCheckboxRadioSwitch>
+                        :hint-id="'admin-subline-' + field + '-about'"
+                        :topic="sublineFieldLabel(field)"
+                        :texts="[sublineFieldHint(field)]">
+                        <NcCheckboxRadioSwitch
+                            :model-value="sublineFields.includes(field)"
+                            type="checkbox"
+                            @update:model-value="toggleSublineField(field, $event)">
+                            {{ sublineFieldLabel(field) }}
+                        </NcCheckboxRadioSwitch>
+                    </ExplainedTitle>
                 </div>
                 <p v-if="sublineFields.length === 0" class="admin-section-hint">
                     {{ t('teamhub', 'No field is selected: search results show the name only.') }}
@@ -2741,7 +2805,12 @@
                      its absence as licence to show private fields. The rule is
                      documented in that class's own note. -->
 
-            </NcSettingsSection>
+            </AdminSection>
+
+            <!-- v4.22.68 — licensed, like Today, whose numbers it carries. -->
+            <MorningBriefingPolicy
+                v-if="activeTab === 'policy' && !policyEditing && licenseActive && morningBriefingMode"
+                v-model="morningBriefingMode" />
         </div>
 
         <!-- ─────────────────────────────────────────────────────────────────
@@ -2758,19 +2827,18 @@
 
             <!-- License-required state: single banner replaces every section
                  on this tab when no active/trial/grace license is installed. -->
-            <NcSettingsSection
+            <AdminSection
                 v-if="!complianceUnlocked"
                 :name="t('teamhub', 'Compliance')">
                 <NcNoteCard type="info">
                     {{ licenseRequiredNotice(t('teamhub', 'The Compliance tab')) }}
                 </NcNoteCard>
-            </NcSettingsSection>
+            </AdminSection>
 
             <template v-else>
             <!-- ── Compliance checks (v4.3.0) — compact pills + i-button ───── -->
-            <NcSettingsSection
-                :name="t('teamhub', 'Compliance checks')"
-                :description="t('teamhub', 'At-a-glance compliance state for this TeamHub installation. Click the info icon on a row for details.')">
+            <AdminSection
+                :name="t('teamhub', 'Compliance checks')">
 
                 <!-- v4.4.14 — export the compliance rows to a printable /
                      Save-as-PDF report. Client-side: the report is a
@@ -3230,7 +3298,7 @@
                         </div>
                     </div>
                 </div>
-            </NcSettingsSection>
+            </AdminSection>
 
             <!-- ── Where team data goes (v4.13.16, DESIGN §2.194) ──────────── -->
             <!-- The supplier register an ISO 27001 A.5.19 review opens with.
@@ -3240,9 +3308,10 @@
                  that goes stale. Off-server integrations sort first, because
                  they are the only rows that are a supplier question rather
                  than an access question. -->
-            <NcSettingsSection
+            <AdminSection
+                hint-id="admin-register-about"
                 :name="t('teamhub', 'Where team data goes')"
-                :description="t('teamhub', 'Every integration this instance uses, how many teams use it, and whether it sends team data to another system. Modules are TeamHub\'s own code and storage and are not listed.')">
+                :texts="[t('teamhub', 'Every integration this instance uses, how many teams use it, and whether it sends team data to another system. Modules are TeamHub\'s own code and storage and are not listed.')]">
 
                 <div v-if="integrationRegister.loading" class="section-loading">
                     <NcLoadingIcon :size="ICON_LARGE" />
@@ -3323,7 +3392,7 @@
                         </span>
                     </li>
                 </ul>
-            </NcSettingsSection>
+            </AdminSection>
 
             <!-- ── Audit log (existing) ────────────────────────────────────── -->
             <!-- v4.11.39 — the anchor the grid's "Open the audit log" link
@@ -3333,18 +3402,13 @@
                  handles in mounted(), so a link to the panel id lands on
                  the default tab. -->
             <div id="audit-log">
-            <NcSettingsSection
+            <AdminSection
+                hint-id="admin-audit-about"
                 :name="t('teamhub', 'Audit log')"
-                :description="t('teamhub', 'Activity log for governance and compliance: membership, file and share events per team, and everything TeamHub records about the installation itself. Narrow it by team, event type or date.')">
-
-            <!-- Always-visible info banner: explains hourly cadence -->
-            <div class="audit-banner audit-banner--info">
-                <div class="audit-banner__head">
-                    <InformationOutline :size="ICON_BODY" />
-                    <strong>{{ t('teamhub', 'Audit log updates hourly') }}</strong>
-                </div>
-                <span>{{ t('teamhub', 'External activity (member, file, and share events) is mirrored from Nextcloud once per hour by a background job. New events may take up to an hour to appear here. TeamHub-internal actions (team creation, join requests) are recorded immediately.') }}</span>
-            </div>
+                :texts="[
+                    t('teamhub', 'Activity log for governance and compliance: membership, file and share events per team, and everything TeamHub records about the installation itself. Narrow it by team, event type or date.'),
+                    t('teamhub', 'External activity (member, file, and share events) is mirrored from Nextcloud once per hour by a background job. New events may take up to an hour to appear here. TeamHub-internal actions (team creation, join requests) are recorded immediately.'),
+                ]">
 
             <!-- Activity-app-missing banner -->
             <div v-if="auditActivityMissing" class="audit-banner audit-banner--warn">
@@ -3354,12 +3418,13 @@
 
             <!-- Retention setting -->
             <div class="audit-retention">
-                <label class="audit-retention__label">
-                    {{ t('teamhub', 'Retention period') }}
-                    <span class="admin-section-hint">
-                        {{ t('teamhub', 'Audit rows older than this are automatically purged. Allowed range: {min}-{max} days.', { min: auditRetention.min, max: auditRetention.max }) }}
-                    </span>
-                </label>
+                <ExplainedTitle
+                    class="audit-retention__head"
+                    hint-id="admin-retention-about"
+                    :topic="t('teamhub', 'Retention period')"
+                    :texts="[t('teamhub', 'Audit rows older than this are automatically purged. Allowed range: {min}-{max} days.', { min: auditRetention.min, max: auditRetention.max })]">
+                    <span class="audit-retention__label">{{ t('teamhub', 'Retention period') }}</span>
+                </ExplainedTitle>
                 <!-- v4.6.2 — autosaves on a debounce; the Save button is gone.
                      canSaveRetention already gates on "parses, in range, and
                      different from what is stored", so an out-of-range or
@@ -3378,10 +3443,16 @@
                         :label="t('teamhub', 'Days')"
                         :label-visible="false"
                         :disabled="auditRetentionSaving"
-                        @input="auditRetentionInput = $event.target.value; onAuditRetentionInput()" />
+                        :error="retentionOutOfRange"
+                        @update:model-value="onAuditRetentionInput" />
                     <span class="audit-retention__suffix">{{ t('teamhub', 'days') }}</span>
                     <NcLoadingIcon v-if="auditRetentionSaving" :size="ICON_BODY" />
                 </div>
+                <!-- A value outside the range is never saved, so the page
+                     says so: the range itself is behind the (i). -->
+                <p v-if="retentionOutOfRange" class="audit-retention__err" role="alert">
+                    {{ t('teamhub', 'Not saved. Allowed range: {min}-{max} days.', { min: auditRetention.min, max: auditRetention.max }) }}
+                </p>
             </div>
 
             <!-- Team picker + filters -->
@@ -3479,39 +3550,48 @@
                 <div v-else-if="auditEvents.length === 0" class="audit-empty">
                     <p>{{ t('teamhub', 'No events recorded for the selected filters.') }}</p>
                 </div>
-                <table v-else class="audit-table">
-                    <thead>
-                        <tr>
-                            <th>{{ t('teamhub', 'When') }}</th>
-                            <!-- Only when the rows can come from more than one
-                                 team: inside one team it would repeat the
-                                 dropdown on every line. -->
-                            <th v-if="!auditSelectedTeamId">{{ t('teamhub', 'Team') }}</th>
-                            <th>{{ t('teamhub', 'Event') }}</th>
-                            <th>{{ t('teamhub', 'Actor') }}</th>
-                            <th>{{ t('teamhub', 'Target') }}</th>
-                            <th>{{ t('teamhub', 'Details') }}</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr v-for="ev in auditEvents" :key="ev.id">
-                            <td class="audit-table__when">{{ formatAuditTimestamp(ev.created_at) }}</td>
-                            <td v-if="!auditSelectedTeamId" class="audit-table__team">
-                                {{ auditRowTeamLabel(ev) }}
-                            </td>
-                            <td class="audit-table__event">{{ ev.event_type }}</td>
-                            <td>{{ ev.actor_uid || 'Not set' }}</td>
-                            <td class="audit-table__target">
-                                <span v-if="ev.target_type">{{ ev.target_type }}: </span>
-                                {{ ev.target_id || 'Not set' }}
-                            </td>
-                            <td class="audit-table__details">
-                                <code v-if="ev.metadata">{{ summariseAuditMetadata(ev.metadata) }}</code>
-                                <span v-else>—</span>
-                            </td>
-                        </tr>
-                    </tbody>
-                </table>
+                <!-- Scrolls sideways by itself: event names and times do not
+                     wrap, and without a box the whole settings page scrolled.
+                     Focusable, so the arrow keys work too. -->
+                <div v-else
+                    class="audit-table__scroll"
+                    role="region"
+                    tabindex="0"
+                    :aria-label="t('teamhub', 'Audit log')">
+                    <table class="audit-table">
+                        <thead>
+                            <tr>
+                                <th>{{ t('teamhub', 'When') }}</th>
+                                <!-- Only when the rows can come from more than one
+                                     team: inside one team it would repeat the
+                                     dropdown on every line. -->
+                                <th v-if="!auditSelectedTeamId">{{ t('teamhub', 'Team') }}</th>
+                                <th>{{ t('teamhub', 'Event') }}</th>
+                                <th>{{ t('teamhub', 'Actor') }}</th>
+                                <th>{{ t('teamhub', 'Target') }}</th>
+                                <th>{{ t('teamhub', 'Details') }}</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr v-for="ev in auditEvents" :key="ev.id">
+                                <td class="audit-table__when">{{ formatAuditTimestamp(ev.created_at) }}</td>
+                                <td v-if="!auditSelectedTeamId" class="audit-table__team">
+                                    {{ auditRowTeamLabel(ev) }}
+                                </td>
+                                <td class="audit-table__event">{{ ev.event_type }}</td>
+                                <td>{{ ev.actor_uid || 'Not set' }}</td>
+                                <td class="audit-table__target">
+                                    <span v-if="ev.target_type">{{ ev.target_type }}: </span>
+                                    {{ ev.target_id || 'Not set' }}
+                                </td>
+                                <td class="audit-table__details">
+                                    <code v-if="ev.metadata">{{ summariseAuditMetadata(ev.metadata) }}</code>
+                                    <span v-else>—</span>
+                                </td>
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
 
                 <!-- Pagination -->
                 <div v-if="auditEvents.length > 0" class="maint-pagination">
@@ -3536,7 +3616,7 @@
                     </NcButton>
                 </div>
             </div>
-            </NcSettingsSection>
+            </AdminSection>
             </div>
             </template>
         </div>
@@ -3544,12 +3624,13 @@
         <!-- ──────────────────────────────────────────────────────────────────
              Archive tab
              ───────────────────────────────────────────────────────────────── -->
-        <NcSettingsSection
+        <AdminSection
             v-show="activeTab === 'archive'"
             id="tab-panel-archive"
             role="tabpanel"
+            hint-id="admin-archive-about"
             :name="t('teamhub', 'Archive')"
-            :description="t('teamhub', 'Configure how teams are archived when deleted and view teams pending deletion.')">
+            :texts="[t('teamhub', 'Configure how teams are archived when deleted and view teams pending deletion.')]">
 
             <!-- Archive settings card -->
             <div class="archive-admin">
@@ -3558,19 +3639,22 @@
 
                 <!-- Archive-before-delete master toggle -->
                 <div class="archive-admin__field">
-                    <NcCheckboxRadioSwitch
-                        v-model="archiveSettings.archiveBeforeDelete"
-                        type="checkbox">
-                        {{ t('teamhub', 'Archive teams before deletion') }}
-                    </NcCheckboxRadioSwitch>
-                    <p class="archive-admin__help">
-                        {{ t('teamhub', 'When enabled, deleting a team produces an archive ZIP first, then applies the deletion mode below. When disabled, teams are deleted directly without producing an archive.') }}
-                    </p>
+                    <ExplainedTitle hint-id="admin-archive-before-about" :topic="t('teamhub', 'Archive teams before deletion')" :texts="[t('teamhub', 'When enabled, deleting a team produces an archive ZIP first, then applies the deletion mode below. When disabled, teams are deleted directly without producing an archive.')]">
+                        <NcCheckboxRadioSwitch
+                            v-model="archiveSettings.archiveBeforeDelete"
+                            type="checkbox">
+                            {{ t('teamhub', 'Archive teams before deletion') }}
+                        </NcCheckboxRadioSwitch>
+                    </ExplainedTitle>
                 </div>
 
                 <!-- Deletion mode -->
-                <fieldset class="archive-admin__fieldset">
-                    <legend class="archive-admin__legend">{{ t('teamhub', 'Deletion mode') }}</legend>
+                <!-- A group with a label, not a fieldset: a button in a legend
+                     becomes part of the group's name. -->
+                <div class="archive-admin__fieldset" role="radiogroup" aria-labelledby="admin-archive-mode-label">
+                    <ExplainedTitle hint-id="admin-archive-mode-about" :topic="t('teamhub', 'Deletion mode')" :texts="[t('teamhub', 'Soft delete hides the team immediately and permanently deletes it after the grace period. Administrators can restore the team before the deadline.')]">
+                        <span id="admin-archive-mode-label" class="archive-admin__legend">{{ t('teamhub', 'Deletion mode') }}</span>
+                    </ExplainedTitle>
                     <NcCheckboxRadioSwitch
                         v-model="archiveSettings.archiveMode"
                         value="soft30"
@@ -3592,16 +3676,15 @@
                         type="radio">
                         {{ t('teamhub', 'Hard delete (no grace period)') }}
                     </NcCheckboxRadioSwitch>
-                    <p class="archive-admin__help">
-                        {{ t('teamhub', 'Soft delete hides the team immediately and permanently deletes it after the grace period. Administrators can restore the team before the deadline.') }}
-                    </p>
-                </fieldset>
+                </div>
 
                 <!-- Archive storage location — single field -->
                 <div class="archive-admin__field" :class="{ 'archive-admin__field--disabled': !archiveSettings.archiveBeforeDelete }">
-                    <label class="archive-admin__label" for="archive-location">
-                        {{ t('teamhub', 'Archive location (Team Folder)') }}
-                    </label>
+                    <ExplainedTitle hint-id="admin-archive-location-about" :topic="t('teamhub', 'Archive location (Team Folder)')" :texts="[archiveLocationHint]">
+                        <label class="archive-admin__label" for="archive-location">
+                            {{ t('teamhub', 'Archive location (Team Folder)') }}
+                        </label>
+                    </ExplainedTitle>
                     <NcTextField
                         id="archive-location"
                         v-model="archiveSettings.archiveLocation"
@@ -3609,16 +3692,15 @@
                         :disabled="!archiveSettings.archiveBeforeDelete"
                         :placeholder="t('teamhub', 'Leave empty to use each team owner\'s Files')"
                         label-outside />
-                    <p class="archive-admin__help">
-                        {{ t('teamhub', 'Paste the internal link of a Team Folder (e.g. /f/150770 from the URL bar). Leave empty to save archives in each team owner\'s Files under "TeamHub Archives".') }}
-                    </p>
                 </div>
 
                 <!-- Max archive size -->
                 <div class="archive-admin__field" :class="{ 'archive-admin__field--disabled': !archiveSettings.archiveBeforeDelete }">
-                    <label class="archive-admin__label" for="archive-max-mb">
-                        {{ t('teamhub', 'Maximum archive size (MB)') }}
-                    </label>
+                    <ExplainedTitle hint-id="admin-archive-size-about" :topic="t('teamhub', 'Maximum archive size (MB)')" :texts="[t('teamhub', 'If the estimated archive size exceeds this limit, the archiving is refused. Default: 5120 MB (5 GB).')]">
+                        <label class="archive-admin__label" for="archive-max-mb">
+                            {{ t('teamhub', 'Maximum archive size (MB)') }}
+                        </label>
+                    </ExplainedTitle>
                     <NcTextField
                         id="archive-max-mb"
                         v-model.number="archiveSettings.archiveMaxMb"
@@ -3628,22 +3710,18 @@
                         :disabled="!archiveSettings.archiveBeforeDelete"
                         class="archive-admin__input archive-admin__input--short"
                         label-outside />
-                    <p class="archive-admin__help">
-                        {{ t('teamhub', 'If the estimated archive size exceeds this limit, the archiving is refused. Default: 5120 MB (5 GB).') }}
-                    </p>
                 </div>
 
                 <!-- Pseudonymize -->
                 <div class="archive-admin__field" :class="{ 'archive-admin__field--disabled': !archiveSettings.archiveBeforeDelete }">
-                    <NcCheckboxRadioSwitch
-                        v-model="archiveSettings.anonymizeData"
-                        type="checkbox"
-                        :disabled="!archiveSettings.archiveBeforeDelete">
-                        {{ t('teamhub', 'Pseudonymize personal identifiers') }}
-                    </NcCheckboxRadioSwitch>
-                    <p class="archive-admin__help">
-                        {{ t('teamhub', 'Replaces user identifiers (UIDs) in the archive with stable aliases. Message and comment text is preserved as-is. Names mentioned within content are not removed. The archive remains personal data under GDPR but with reduced linkability.') }}
-                    </p>
+                    <ExplainedTitle hint-id="admin-archive-pseudonym-about" :topic="t('teamhub', 'Pseudonymize personal identifiers')" :texts="[t('teamhub', 'Replaces user identifiers (UIDs) in the archive with stable aliases. Message and comment text is preserved as-is. Names mentioned within content are not removed. The archive remains personal data under GDPR but with reduced linkability.')]">
+                        <NcCheckboxRadioSwitch
+                            v-model="archiveSettings.anonymizeData"
+                            type="checkbox"
+                            :disabled="!archiveSettings.archiveBeforeDelete">
+                            {{ t('teamhub', 'Pseudonymize personal identifiers') }}
+                        </NcCheckboxRadioSwitch>
+                    </ExplainedTitle>
                 </div>
 
                 <!-- v4.0.3 — auto-save on change (see watch.archiveSettings).
@@ -3780,7 +3858,7 @@
 
             </div>
 
-        </NcSettingsSection>
+        </AdminSection>
 
         <!-- ──────────────────────────────────────────────────────────────────
              License tab (v3.100.0, Track F)
@@ -3951,7 +4029,18 @@
                         <dt>{{ t('teamhub', 'Type') }}</dt>
                         <dd>{{ licenseKindLabel }}</dd>
                     </template>
-                    <template v-if="license.status.seats">
+                    <!-- v4.22.40 — a key sold through Nextcloud GmbH
+                         (partnerContract) shows only the contract's user
+                         count: no count of members beside it, nothing "over",
+                         because the app does not check it. Nothing here names
+                         the partner (DESIGN §2.332). -->
+                    <template v-if="license.status.partnerContract">
+                        <template v-if="license.status.seats">
+                            <dt>{{ t('teamhub', 'Seats') }}</dt>
+                            <dd>{{ license.status.seats }}</dd>
+                        </template>
+                    </template>
+                    <template v-else-if="license.status.seats">
                         <dt>{{ t('teamhub', 'Seats') }}</dt>
                         <dd>
                             {{ license.status.seatsUsed }}
@@ -3995,12 +4084,9 @@
                      gives: an administrator (and their DPO) can see what left
                      the box rather than read a promise about it. -->
                 <div v-if="license.status.reportState !== 'not-required'" class="license-report">
-                    <div class="license-report__label">
-                        {{ t('teamhub', 'Member reporting') }}
-                    </div>
-                    <p class="license-report__hint">
-                        {{ t('teamhub', 'This licence has no seat cap. The number of unique team members is reported twice a month, on the 1st and the 16th, and is what you are billed for. Only that count, this instance’s UUID and the licence id are sent: no names, no team names, no content.') }}
-                    </p>
+                    <ExplainedTitle class="license-box__head" hint-id="admin-license-report-about" :topic="t('teamhub', 'Member reporting')" :texts="[t('teamhub', 'This licence has no seat cap. The number of unique team members is reported twice a month, on the 1st and the 16th, and is what you are billed for. Only that count, this instance’s UUID and the licence id are sent: no names, no team names, no content.')]">
+                        <span class="license-report__label">{{ t('teamhub', 'Member reporting') }}</span>
+                    </ExplainedTitle>
                     <dl class="license-detail">
                         <dt>{{ t('teamhub', 'Last report') }}</dt>
                         <dd>
@@ -4051,9 +4137,9 @@
                 <!-- Instance UUID (always shown so admins can copy it into
                      a purchase form or email). -->
                 <div class="license-uuid">
-                    <div class="license-uuid__label">
-                        {{ t('teamhub', 'Instance UUID') }}
-                    </div>
+                    <ExplainedTitle class="license-box__head" hint-id="admin-license-uuid-about" :topic="t('teamhub', 'Instance UUID')" :texts="[t('teamhub', 'Send this UUID with your license request. Licenses are bound to a single instance UUID.')]">
+                        <span class="license-uuid__label">{{ t('teamhub', 'Instance UUID') }}</span>
+                    </ExplainedTitle>
                     <div class="license-uuid__value">
                         <code>{{ license.status.instanceUuid }}</code>
                         <NcButton
@@ -4068,9 +4154,6 @@
                             {{ t('teamhub', 'Copied') }}
                         </span>
                     </div>
-                    <p class="license-uuid__hint">
-                        {{ t('teamhub', 'Send this UUID with your license request. Licenses are bound to a single instance UUID.') }}
-                    </p>
                 </div>
 
                 <!-- Paste-or-replace key -->
@@ -4206,11 +4289,24 @@
         <!-- ── Delete orphan confirmation dialog ─────────────────────── -->
         <NcDialog
             v-if="confirmDeleteDialog && confirmDeleteTeam"
-            :name="t('teamhub', 'Delete team')"
+            :name="confirmDeleteTeam.claimed_by ? t('teamhub', 'Remove from TeamHub') : t('teamhub', 'Delete team')"
             :open="confirmDeleteDialog"
             @update:open="cancelDeleteOrphan">
             <template #default>
-                <p class="admin-dialog__paragraph">
+                <!-- v4.22.42 (DESIGN §2.333) — a team another app claims is
+                     removed from TeamHub and stays in Nextcloud; the dialog
+                     names where the rest is deleted. -->
+                <template v-if="confirmDeleteTeam.claimed_by">
+                    <p class="admin-dialog__paragraph">
+                        {{ t('teamhub', 'Remove "{name}" from TeamHub? What TeamHub added to it is deleted. This cannot be undone.', { name: confirmDeleteTeam.name || confirmDeleteTeam.id }) }}
+                    </p>
+                    <p class="admin-dialog__paragraph">
+                        {{ confirmDeleteTeam.claimed_by === 'collectives'
+                            ? t('teamhub', 'This team stays in Nextcloud because Collectives manages it. To remove it completely, delete the collective in Collectives.')
+                            : t('teamhub', 'This team stays in Nextcloud because another app manages it. To remove it completely, delete it in the app that manages it.') }}
+                    </p>
+                </template>
+                <p v-else class="admin-dialog__paragraph">
                     {{ t('teamhub', 'Delete "{name}" and all its data? This cannot be undone.', { name: confirmDeleteTeam.name || confirmDeleteTeam.id }) }}
                 </p>
             </template>
@@ -4226,7 +4322,7 @@
                         <NcLoadingIcon v-if="deletingTeam === confirmDeleteTeam.id" :size="ICON_BODY" />
                         <DeleteIcon v-else :size="ICON_BODY" />
                     </template>
-                    {{ t('teamhub', 'Delete') }}
+                    {{ confirmDeleteTeam.claimed_by ? t('teamhub', 'Remove from TeamHub') : t('teamhub', 'Delete') }}
                 </NcButton>
             </template>
         </NcDialog>
@@ -4590,7 +4686,7 @@ import axios from '@nextcloud/axios'
 import { todayIso, shiftToday, formatDate as fmtDate, formatDateTime as fmtDateTime } from '../lib/localDate.js'
 import { generateUrl } from '@nextcloud/router'
 import { showError, showSuccess } from '@nextcloud/dialogs'
-import { NcSettingsSection, NcButton, NcLoadingIcon, NcChip, NcNoteCard, NcTextField, NcTextArea, NcCheckboxRadioSwitch, NcDialog, NcActions, NcActionText, NcSelect, NcEmptyContent } from '@nextcloud/vue'
+import { NcButton, NcLoadingIcon, NcChip, NcNoteCard, NcTextField, NcTextArea, NcCheckboxRadioSwitch, NcDialog, NcActions, NcActionText, NcSelect, NcEmptyContent } from '@nextcloud/vue'
 import ContentSave from 'vue-material-design-icons/ContentSave.vue'
 import AccountGroup from 'vue-material-design-icons/AccountGroup.vue'
 import AccountPlusIcon from 'vue-material-design-icons/AccountPlus.vue'
@@ -4644,6 +4740,7 @@ import FileDocumentOutlineIcon from 'vue-material-design-icons/FileDocumentOutli
 import PresenceTypesManager     from './PresenceTypesManager.vue'
 import PresenceLocationsManager from './PresenceLocationsManager.vue'
 import PresenceHolidaysManager  from './PresenceHolidaysManager.vue'
+import FederationSettingsPanel from './admin/FederationSettingsPanel.vue'
 import TeamsFrontendSwitch    from './admin/TeamsFrontendSwitch.vue'
 import ShiftTypesManager       from './ShiftTypesManager.vue'
 import MyWorkAdminSettings     from './mywork/MyWorkAdminSettings.vue'
@@ -4667,6 +4764,10 @@ import IntegrationGovernancePanel from './admin/IntegrationGovernancePanel.vue'
 import SharedResourceProvidersPanel from './admin/SharedResourceProvidersPanel.vue'
 import ManagedFolderAppsPanel from './admin/ManagedFolderAppsPanel.vue'
 import InfoHint                from './admin/InfoHint.vue'
+import AdminSection from './admin/AdminSection.vue'
+import MorningBriefingPolicy from './admin/MorningBriefingPolicy.vue'
+import ExplainedTitle from './ExplainedTitle.vue'
+import HintText from './HintText.vue'
 import LicenseQuoteDialog      from './admin/LicenseQuoteDialog.vue'
 import LicenseTrialDialog      from './admin/LicenseTrialDialog.vue'
 import ReceiptTextOutlineIcon  from 'vue-material-design-icons/ReceiptTextOutline.vue'
@@ -4685,6 +4786,7 @@ import { isoControlLabel, buildControlCoverage } from '../constants/isoControls.
 // backend sends the field *key*; the label is translated here, because
 // `check:l10n` scans src/ only and a name defined in PHP is outside its reach.
 import { FIELD, appLabel, fieldLabel, profileDisplayName, templateDisplayName } from '../constants/policy.js'
+import { focusPickerField } from '../lib/pickerFocus.js'
 
 /**
  * What a team built from a directory group gets when the administrator has
@@ -4695,11 +4797,15 @@ import { FIELD, appLabel, fieldLabel, profileDisplayName, templateDisplayName } 
  */
 const IDP_DEFAULT_TEMPLATE = 'collaboration'
 const IDP_DEFAULT_PROFILE  = 'internal'
+// v4.22.42 — the sources of a team made outside TeamHub, in display order
+// (TeamAdoptionRules::SOURCES). The two claim sources default to 'ignore'.
+const ADOPTION_SOURCES = ['people', 'scim', 'collectives', 'app']
+const ADOPTION_CLAIM_SOURCES = ['collectives', 'app']
 
 export default {
     name: 'AdminSettings',
     components: {
-         NcSelect, NcSettingsSection, NcButton, NcLoadingIcon, NcChip, NcNoteCard, NcEmptyContent,
+         AdminSection, MorningBriefingPolicy, ExplainedTitle, HintText, NcSelect, NcButton, NcLoadingIcon, NcChip, NcNoteCard, NcEmptyContent,
         NcTextField, NcTextArea, NcCheckboxRadioSwitch, NcDialog,
         NcActions, NcActionText,
         ContentSave, AccountGroup, AccountPlusIcon, SwapHorizontalIcon, MessageTextIcon, PuzzleIcon,
@@ -4710,6 +4816,7 @@ export default {
         AlertOctagonIcon, FileDocumentOutlineIcon,
         PresenceTypesManager, PresenceLocationsManager, PresenceHolidaysManager,
         ShiftTypesManager,
+        FederationSettingsPanel,
         TeamsFrontendSwitch,
         ClipboardCheckIcon, MyWorkAdminSettings,
         LifebuoyIcon,
@@ -4742,6 +4849,11 @@ export default {
             // open this file's own section beside the panel is hidden.
             // PolicyAdminPanel reports it; nothing here sets it.
             policyEditing: false,
+
+            // v4.22.68 — '' until load() knows it. Not in `form`: the page's
+            // save() must not send it (see MorningBriefingPolicy).
+            morningBriefingMode: '',
+
 
             // v3.100.0 — Track F licensing tab state. All under one
             // object so unrelated tabs don't collide with 'saving'/'saved'.
@@ -4814,10 +4926,16 @@ export default {
                 // v4.11.34 — what happens to a team made outside TeamHub:
                 // 'accept', 'review' (the default) or 'decline'. The picker
                 // is on Import/Export, beside the grid it governs.
-                teamAdoptionMode: 'review',
-                // v4.11.35 — and what an automatically accepted team gets.
-                teamAdoptionTemplate: 'collaboration',
-                teamAdoptionProfile: 'internal',
+                // v4.22.42 — now one rule per source (DESIGN §2.333): the
+                // answer, and the pair an automatic acceptance applies.
+                // People and SCIM start on today's single rule, the two
+                // claim sources on 'ignore'; load() fills in the server's.
+                teamAdoptionRules: {
+                    people: { mode: 'review', template: 'collaboration', profile: 'internal' },
+                    scim: { mode: 'review', template: 'collaboration', profile: 'internal' },
+                    collectives: { mode: 'ignore', template: 'collaboration', profile: 'internal' },
+                    app: { mode: 'ignore', template: 'collaboration', profile: 'internal' },
+                },
                 // v4.6.13 — days before a team's expiration date that the
                 // warning reaches My Work. Server clamps to [min, max].
                 expiryWarningDays: 7,
@@ -5225,11 +5343,32 @@ export default {
                 { id: 'accept',  label: this.t('teamhub', 'Accept it automatically') },
                 { id: 'review',  label: this.t('teamhub', 'Ask before accepting it') },
                 { id: 'decline', label: this.t('teamhub', 'Never accept it') },
+                // v4.22.42 — not offered, nobody told (DESIGN §2.333).
+                { id: 'ignore',  label: this.t('teamhub', 'Leave it alone') },
             ]
         },
-        teamAdoptionModeOption() {
-            return this.teamAdoptionModeOptions.find(o => o.id === this.form.teamAdoptionMode)
-                || this.teamAdoptionModeOptions[1]
+
+        /**
+         * v4.22.42 — the four sources, named for what TeamHub can tell from
+         * the circle (Circles records no app name). Server labels in
+         * TeamAdoptionService::sourceLabel() use the same strings.
+         */
+        adoptionSources() {
+            return [
+                { id: 'people',      label: this.t('teamhub', 'Made by a person') },
+                { id: 'scim',        label: this.t('teamhub', 'From a directory (SCIM)') },
+                { id: 'collectives', label: this.t('teamhub', 'Claimed by Collectives') },
+                { id: 'app',         label: this.t('teamhub', 'Claimed by another app') },
+            ]
+        },
+
+        /** The answer per source, for the grid's empty state. */
+        adoptionRuleModes() {
+            const out = {}
+            for (const source of ADOPTION_SOURCES) {
+                out[source] = this.form.teamAdoptionRules[source].mode
+            }
+            return out
         },
 
         /**
@@ -5247,17 +5386,11 @@ export default {
                     label: templateDisplayName(row.templateKey, row.label, row.isSeeded),
                 }))
         },
-        adoptionTemplateOption() {
-            return this.pickOption(this.adoptionTemplateOptions, this.form.teamAdoptionTemplate, IDP_DEFAULT_TEMPLATE)
-        },
         adoptionProfileOptions() {
             return this.policyProfilesLoaded.map(row => ({
                 id: row.profileKey,
                 label: profileDisplayName(row.profileKey, row.label, row.isSeeded),
             }))
-        },
-        adoptionProfileOption() {
-            return this.pickOption(this.adoptionProfileOptions, this.form.teamAdoptionProfile, IDP_DEFAULT_PROFILE)
         },
         idpBackendLdap() {
             return (this.form.idpTeamsBackends || []).includes('LDAP')
@@ -6016,10 +6149,16 @@ export default {
          *
          * False until the status envelope has loaded, so nothing flashes in
          * front of a licensed administrator.
+         *
+         * v4.22.40 — never shown while a key sold through Nextcloud GmbH is
+         * installed, expired or not (`partnerContract`, DESIGN §2.332): that
+         * customer renews with whoever sold them the subscription, and a quote
+         * or trial request to us would cut across that sale.
          */
         salesActionsVisible() {
             const s = this.license.status
             if (!s) return false
+            if (s.hasKey && s.partnerContract) return false
             return !(s.hasKey && ['none', 'grace'].includes(s.enforcementLevel))
         },
         /** v4.14.12 — *Contact us*: info@, with the UUID so we know the server. */
@@ -6185,6 +6324,17 @@ export default {
             }
         },
 
+        /** In script because the text has double quotes, which end an attribute. */
+        archiveLocationHint() {
+            return this.t('teamhub', 'Paste the internal link of a Team Folder (e.g. /f/150770 from the URL bar). Leave empty to save archives in each team owner\'s Files under "TeamHub Archives".')
+        },
+
+        /** Typed, and outside the allowed range. An empty field is still being typed in. */
+        retentionOutOfRange() {
+            const n = parseInt(this.auditRetentionInput, 10)
+            return !isNaN(n) && (n < this.auditRetention.min || n > this.auditRetention.max)
+        },
+
         canSaveRetention() {
             const n = parseInt(this.auditRetentionInput, 10)
             if (isNaN(n)) return false
@@ -6312,26 +6462,13 @@ export default {
         this.loadServiceDesk()
         // v4.13.16 — and the Teams-app row.
         this.loadTeamsFrontend()
-        // v4.10.50 — a link to the adoption grid (a notification, a request
-        // in My Work) lands on its tab and scrolls to it.
-        if (window.location.hash === '#team-adoption') {
-            this.activeTab = 'importexport'
-            this.$nextTick(() => {
-                document.getElementById('team-adoption')?.scrollIntoView({ block: 'start' })
-            })
-        }
-        // v4.11.39 — and the other direction: the grid's link to where the
-        // decisions are kept. Assigning activeTab here is what makes the
-        // tab's watcher load the log, exactly as above; a hash alone never
-        // switches tabs on this page.
-        if (window.location.hash === '#audit-log') {
-            this.activeTab = 'audit'
-            this.$nextTick(() => {
-                document.getElementById('audit-log')?.scrollIntoView({ block: 'start' })
-            })
-        }
+        // v4.22.44 — on load and on every later change: a link to this page
+        // followed from this page changes only the hash, and nothing mounts.
+        this.onHashChange()
+        window.addEventListener('hashchange', this.onHashChange)
     },
     beforeUnmount() {
+        window.removeEventListener('hashchange', this.onHashChange)
         // v4.4.13 — a pending IntraVox autosave must not fire after the
         // settings page is torn down.
         clearTimeout(this._intravoxSaveTimer)
@@ -6341,6 +6478,27 @@ export default {
         clearTimeout(this._auditRetentionSaveTimer)
     },
     methods: {
+        focusPickerField,
+
+        onHashChange() {
+            this.openHashTarget(window.location.hash)
+        },
+
+        /**
+         * Open the tab a link names and scroll to its section: the adoption
+         * grid (v4.10.50, from a notification or My Work) and the audit log
+         * (v4.11.39, from the grid). Assigning activeTab is what makes the
+         * tab's watcher load its data. Any other hash is left alone.
+         */
+        openHashTarget(hash) {
+            const tab = { '#team-adoption': 'importexport', '#audit-log': 'audit' }[hash]
+            if (!tab) return
+            this.activeTab = tab
+            this.$nextTick(() => {
+                document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' })
+            })
+        },
+
         /** v4.10.51 — the checklist's status icon per state. */
         setupStatusIcon(state) {
             if (state === 'ok') return 'CheckIcon'
@@ -6380,6 +6538,7 @@ export default {
                 this.form.openProjectModuleEnabled = !!data.openProjectModuleEnabled
                 this.form.serviceTeamsModuleEnabled = !!data.serviceTeamsModuleEnabled
                 this.form.serviceTeamsEmailEnabled = !!data.serviceTeamsEmailEnabled
+                this.morningBriefingMode = data.morningBriefingMode || ''
                 // v4.12.5 — see the note beside the matching params.set() in
                 // save(). `!!` and not `?? true`: the server already applies
                 // the default-on when the key is unset, so a `false` arriving
@@ -6413,12 +6572,23 @@ export default {
                 // v4.11.34 — teams made outside TeamHub. The server clamps an
                 // unrecognised value to 'review', so this only fills in a
                 // response that is missing the key altogether.
-                this.form.teamAdoptionMode       = data.teamAdoptionMode || 'review'
-                this.form.teamAdoptionTemplate   = data.teamAdoptionTemplate || IDP_DEFAULT_TEMPLATE
-                this.form.teamAdoptionProfile    = data.teamAdoptionProfile || IDP_DEFAULT_PROFILE
+                // v4.22.42 — one rule per source. The server resolves the
+                // defaults (people and SCIM fall back to the single rule),
+                // so this only fills in a response missing a source.
+                const adoptionRules = data.teamAdoptionRules || {}
+                const nextRules = {}
+                for (const source of ADOPTION_SOURCES) {
+                    const rule = adoptionRules[source] || {}
+                    nextRules[source] = {
+                        mode: rule.mode || (ADOPTION_CLAIM_SOURCES.includes(source) ? 'ignore' : 'review'),
+                        template: rule.template || IDP_DEFAULT_TEMPLATE,
+                        profile: rule.profile || IDP_DEFAULT_PROFILE,
+                    }
+                }
+                this.form.teamAdoptionRules = nextRules
                 // The lists feed both sections, so either one wanting them
                 // is reason enough to fetch (v4.11.35).
-                if (this.form.idpTeamsMode !== 'off' || this.form.teamAdoptionMode === 'accept') {
+                if (this.form.idpTeamsMode !== 'off' || this.adoptionAnyMode('accept')) {
                     this.loadPolicyLists()
                 }
                 // Reset the token write field on each load — never echo
@@ -6742,24 +6912,40 @@ export default {
                 || options[0]
         },
 
-        onTeamAdoptionModeChange(value) {
-            this.form.teamAdoptionMode = typeof value === 'string' ? value : (value?.id || 'review')
+        // ── Teams made outside TeamHub, one rule per source (v4.22.42) ──
+
+        adoptionModeOptionFor(source) {
+            const mode = this.form.teamAdoptionRules[source]?.mode
+            return this.teamAdoptionModeOptions.find(o => o.id === mode)
+                || this.teamAdoptionModeOptions[ADOPTION_CLAIM_SOURCES.includes(source) ? 3 : 1]
+        },
+
+        adoptionTemplateOptionFor(source) {
+            return this.pickOption(this.adoptionTemplateOptions, this.form.teamAdoptionRules[source]?.template, IDP_DEFAULT_TEMPLATE)
+        },
+
+        adoptionProfileOptionFor(source) {
+            return this.pickOption(this.adoptionProfileOptions, this.form.teamAdoptionRules[source]?.profile, IDP_DEFAULT_PROFILE)
+        },
+
+        /** Is any source set to this answer? */
+        adoptionAnyMode(mode) {
+            return ADOPTION_SOURCES.some(source => this.form.teamAdoptionRules[source]?.mode === mode)
+        },
+
+        onAdoptionRuleChange(source, field, value) {
+            const fallback = { mode: 'review', template: IDP_DEFAULT_TEMPLATE, profile: IDP_DEFAULT_PROFILE }[field]
+            const picked = typeof value === 'string' ? value : (value?.id || fallback)
+            this.form.teamAdoptionRules = {
+                ...this.form.teamAdoptionRules,
+                [source]: { ...this.form.teamAdoptionRules[source], [field]: picked },
+            }
             this.save()
-            // The pair below only exists in accept mode, and its lists come
-            // from the policy endpoints (v4.11.35).
-            if (this.form.teamAdoptionMode === 'accept') {
+            // The pair only exists for a source set to accept, and its lists
+            // come from the policy endpoints (v4.11.35).
+            if (field === 'mode' && picked === 'accept') {
                 this.loadPolicyLists()
             }
-        },
-
-        onAdoptionTemplateChange(value) {
-            this.form.teamAdoptionTemplate = typeof value === 'string' ? value : (value?.id || IDP_DEFAULT_TEMPLATE)
-            this.save()
-        },
-
-        onAdoptionProfileChange(value) {
-            this.form.teamAdoptionProfile = typeof value === 'string' ? value : (value?.id || IDP_DEFAULT_PROFILE)
-            this.save()
         },
 
         onIdpProfileChange(value) {
@@ -7046,9 +7232,10 @@ export default {
             params.set('idpTeamsServiceAccount', this.form.idpTeamsServiceAccount)
             params.set('idpTeamsOnGroupGone',    this.form.idpTeamsOnGroupGone)
             // v4.11.34 — teams made outside TeamHub.
-            params.set('teamAdoptionMode',       this.form.teamAdoptionMode)
-            params.set('teamAdoptionTemplate',   this.form.teamAdoptionTemplate)
-            params.set('teamAdoptionProfile',    this.form.teamAdoptionProfile)
+            // v4.22.42 — one rule per source, as one JSON object. The single
+            // keys above are no longer written; the server reads them as the
+            // fallback for people and SCIM until a rule is saved.
+            params.set('teamAdoptionRules',      JSON.stringify(this.form.teamAdoptionRules))
             // Only send the token if the user actually typed something —
             // an empty buffer means "keep the stored value unchanged" per
             // backend contract (see TeamService::saveAdminSettings).
@@ -7448,7 +7635,7 @@ export default {
                     generateUrl(`/apps/teamhub/api/v1/admin/maintenance/orphaned-teams/${team.id}`)
                 )
                 this.cancelDeleteOrphan()
-                showSuccess(this.t('teamhub', 'Team deleted'))
+                showSuccess(team.claimed_by ? this.t('teamhub', 'Team removed from TeamHub') : this.t('teamhub', 'Team deleted'))
                 // Reload current page — it may now have fewer items
                 await this.loadTeams()
             } catch (e) {
@@ -7589,6 +7776,7 @@ export default {
             if (this.ownerQuery.length < 1) {
                 this.ownerResults  = []
                 this.ownerSearched = false
+                this.ownerSearching = false
                 return
             }
             this.ownerSearching = true
@@ -7660,7 +7848,7 @@ export default {
         },
 
         onAuditUserQueryInput() {
-            // v-model has already updated audit_userQuery; just (re)schedule the
+            // @update:model-value runs after v-model, so audit_userQuery is current; just (re)schedule the
             // debounced search. Mirrors maintenance-tab onOwnerSearch.
             clearTimeout(this.audit_userSearchTimer)
             if (!this.audit_userQuery || this.audit_userQuery.length < 1) {
@@ -8772,7 +8960,7 @@ export default {
                 value:       pc && pcState !== 'unknown' && pcState !== 'none'
                     ? `${pc.conformant} of ${pc.classified} teams match their profile`
                     : (pcState === 'none' ? 'No team carries a policy profile' : ''),
-                description: 'Teams carrying a policy profile, compared against the settings that profile defines. Eight of the nine governed settings can also be changed in Contacts or the Teams app, which dispatch no event doing so — this check therefore detects and reports a difference, it does not prevent one, and it cannot attribute it to an actor. Unclassified teams are not compared and are not counted.',
+                description: 'Teams carrying a policy profile, compared against the settings that profile defines. Most governed settings can also be changed in Contacts or the Teams app, which dispatch no event doing so — this check therefore detects and reports a difference, it does not prevent one, and it cannot attribute it to an actor. Unclassified teams are not compared and are not counted.',
                 controls:    ['A.5.12', 'A.5.13', 'A.8.16'],
             })
 
@@ -9189,14 +9377,10 @@ export default {
     padding-inline: calc(var(--default-clickable-area) + var(--th-space-xl)) var(--th-space-lg);
 }
 
-/* NcSettingsSection carries its own 28px inline margin, which put a section on
-   one tab 28px further in than a hand-built header on another. With the
-   clearance on the wrapper the margin is double padding and a visible
-   misalignment between tabs, so the sections give it up and keep their block
-   margin. (0,3,0) here against the component's own (0,2,0) — no `!important`. */
-.teamhub-admin :deep(.settings-section) {
-    margin-inline: 0;
-    width: min(900px, 100%);
+/* Nextcloud's server.css sets nowrap on every table: a wide one made the whole
+   settings page scroll sideways. A cell that must not wrap says so itself. */
+.teamhub-admin :deep(table) {
+    white-space: normal;
 }
 
 /* ── Tab bar ─────────────────────────────────────────────────────────────────
@@ -9343,19 +9527,6 @@ export default {
     overflow-y: auto;
 }
 
-.admin-group-result {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 12px;
-    cursor: pointer;
-    transition: background var(--animation-quick);
-}
-
-.admin-group-result:hover {
-    background: var(--color-background-hover);
-}
-
 .admin-group-result__name {
     font-size: var(--th-font-body);
     font-weight: 500;
@@ -9389,25 +9560,6 @@ export default {
     grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
     gap: 4px 24px;
     margin-top: 4px;
-}
-/* v4.20.0 — a checkbox with an (i) beside it and its hint below, as one grid
-   cell. The (i) is centred on the checkbox's first line, which is one
-   clickable area tall. */
-.admin-invite-types__row {
-    display: flex;
-    align-items: flex-start;
-}
-.admin-invite-types__info {
-    flex: 0 0 auto;
-    margin-block-start: calc((var(--default-clickable-area) - var(--th-icon-body)) / 2);
-}
-.admin-invite-types__hint {
-    margin: 0;
-    padding: var(--th-space-sm) var(--th-space-md);
-    border-radius: var(--th-radius-card);
-    background: var(--color-background-hover);
-    font-size: var(--th-font-meta);
-    color: var(--color-main-text);
 }
 
 /* ── Compact setting rows (v4.4.13) ──────────────────────────────────────
@@ -9458,6 +9610,32 @@ export default {
     flex: 1 1 auto;
     min-width: 0;
 }
+/* The list of switches (v4.22.67). Two shared columns, so every switch starts
+   on the same line: each row sizing its own control put an *Enabled* and a
+   *Disabled* apart, and the set-in option beside its module. The name is
+   centred on its switch. */
+@media (min-width: 701px) {
+    .admin-compact-rows--switches {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        column-gap: var(--th-space-xl);
+    }
+    .admin-compact-rows--switches .admin-compact-group,
+    .admin-compact-rows--switches .admin-compact-row {
+        display: grid;
+        grid-column: 1 / -1;
+        grid-template-columns: subgrid;
+        align-items: center;
+    }
+    /* A word where the others have a switch, with a switch's room around it. */
+    .admin-compact-rows--switches .admin-compact-row__derived {
+        padding-inline: var(--th-space-sm);
+    }
+    /* The room at its end would be added to the switch column of every row. */
+    .admin-compact-rows--switches .admin-compact-group > .admin-compact-row--option {
+        padding-inline-end: 0;
+    }
+}
 /* v4.4.14 — the explicit --th-font-body (14 px) and --th-font-meta (12 px)
    were retired here. NcSettingsSection descriptions elsewhere on the admin
    settings page inherit the ~15 px base font, so setting a smaller size
@@ -9506,6 +9684,12 @@ export default {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
     gap: 12px;
+}
+/* NcSelect's own minimum is 260px, wider than this box: it lay over the next field. */
+.admin-op-conn__grid :deep(.v-select.select) {
+    inline-size: 100%;
+    min-inline-size: 0;
+    margin: 0;
 }
 .admin-op-conn__redirect {
     display: flex;
@@ -9812,7 +9996,7 @@ export default {
     margin-bottom: 16px;
 }
 
-/* With something beside the title (the License tab's (i)). */
+/* With a list, not a text, behind the (i) (the License tab). */
 .admin-section-head--inline {
     display: flex;
     align-items: center;
@@ -9822,20 +10006,8 @@ export default {
 .admin-section-head__title {
     font-size: var(--th-font-heading-lg);
     font-weight: var(--th-font-weight-bold);
-    margin: 0 0 4px;
-    color: var(--color-main-text);
-}
-
-/* No bottom margin in the inline row: the gap is horizontal there, and the
-   4px below the title would push it off the (i)'s centre line. */
-.admin-section-head--inline .admin-section-head__title {
-    margin-block-end: 0;
-}
-
-.admin-section-head__desc {
-    font-size: var(--th-font-meta);
-    color: var(--color-text-maxcontrast);
     margin: 0;
+    color: var(--color-main-text);
 }
 
 /* ── Toolbar ─────────────────────────────────────────────────────── */
@@ -10347,18 +10519,11 @@ a.maint-op-link__name:focus-visible {
 }
 
 .admin-owner-result {
-    padding: 8px 12px;
-    cursor: pointer;
-    font-size: var(--th-font-meta);
     border-bottom: 1px solid var(--color-border-dark);
 }
 
 .admin-owner-result:last-child {
     border-bottom: none;
-}
-
-.admin-owner-result:hover {
-    background: var(--color-background-hover);
 }
 
 .admin-owner-result__uid {
@@ -10439,6 +10604,11 @@ a.maint-op-link__name:focus-visible {
     min-width: 0;
 }
 
+/* NcSelect's own minimum is 260px: beside a long label the column is narrower. */
+.admin-grid__control :deep(.v-select.select) {
+    min-inline-size: 0;
+}
+
 .admin-grid__hint {
     grid-column: 1 / -1;
     margin: 0;
@@ -10447,6 +10617,28 @@ a.maint-op-link__name:focus-visible {
     background: var(--color-background-hover);
     font-size: var(--th-font-meta);
     color: var(--color-main-text);
+}
+
+/* v4.22.42 — teams made outside TeamHub, one row per source. The lead
+   sentence sits where a control would, so it takes the label's nudge. */
+.admin-adoption__lead {
+    margin: 0;
+    padding-block-start: var(--th-space-xs);
+    color: var(--color-text-maxcontrast);
+}
+
+.admin-adoption__hint-paragraph {
+    margin: 0;
+}
+
+.admin-adoption__hint-paragraph + .admin-adoption__hint-paragraph {
+    margin-block-start: var(--th-space-sm);
+}
+
+/* The pair under a source set to accept belongs to that source. */
+.admin-adoption__sub {
+    padding-inline-start: var(--th-space-lg);
+    color: var(--color-text-maxcontrast);
 }
 
 /* On a narrow panel the two columns stop being two columns. */
@@ -10598,17 +10790,6 @@ a.maint-op-link__name:focus-visible {
     color: var(--color-warning-text);
 }
 
-.audit-banner--info {
-    background: var(--color-info);
-    color: var(--color-info-text);
-}
-
-.audit-banner__head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-}
-
 .audit-retention {
     border: 1px solid var(--color-border);
     border-radius: var(--th-radius-card);
@@ -10617,10 +10798,18 @@ a.maint-op-link__name:focus-visible {
     background: var(--color-main-background);
 }
 
+.audit-retention__head {
+    margin-block-end: var(--th-space-sm);
+}
+
 .audit-retention__label {
-    font-weight: 600;
-    display: block;
-    margin-bottom: 8px;
+    font-weight: var(--th-font-weight-semibold);
+}
+
+.audit-retention__err {
+    margin: var(--th-space-xs) 0 0;
+    font-size: var(--th-font-meta);
+    color: var(--color-text-error);
 }
 
 .audit-retention__controls {
@@ -10694,6 +10883,15 @@ a.maint-op-link__name:focus-visible {
     margin-top: 8px;
 }
 
+.audit-table__scroll {
+    overflow-x: auto;
+}
+
+.audit-table__scroll:focus-visible {
+    outline: 2px solid var(--color-primary-element);
+    outline-offset: 2px;
+}
+
 .audit-table {
     width: 100%;
     border-collapse: collapse;
@@ -10735,6 +10933,7 @@ a.maint-op-link__name:focus-visible {
 }
 
 .audit-table__event {
+    white-space: nowrap;
     font-family: monospace;
     font-size: var(--th-font-meta);
     color: var(--color-main-text);
@@ -10750,6 +10949,7 @@ a.maint-op-link__name:focus-visible {
 }
 
 .audit-table__details {
+    min-width: calc(48 * var(--default-grid-baseline));
     max-width: 360px;
 }
 
@@ -10793,7 +10993,6 @@ a.maint-op-link__name:focus-visible {
     font-size: var(--th-font-meta);
     font-weight: 600;
     color: var(--color-text-maxcontrast);
-    margin-bottom: 8px;
 }
 
 .archive-admin__field {
@@ -10819,13 +11018,6 @@ a.maint-op-link__name:focus-visible {
 
 .archive-admin__input--short {
     max-width: 140px;
-}
-
-.archive-admin__help {
-    font-size: var(--th-font-meta);
-    color: var(--color-text-maxcontrast);
-    margin-top: 4px;
-    line-height: 1.4;
 }
 
 .archive-admin__actions {
@@ -10892,6 +11084,7 @@ a.maint-op-link__name:focus-visible {
 
 .archive-admin__row-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 8px;
 }
 
@@ -11007,10 +11200,8 @@ a.maint-op-link__name:focus-visible {
     color: var(--color-main-text);
 }
 
-.admin-setup__intro {
-    margin: var(--th-space-xs) 0 var(--th-space-md);
-    font-size: var(--th-font-meta);
-    color: var(--color-text-maxcontrast);
+.admin-setup__about {
+    margin-block: var(--th-space-xs) var(--th-space-md);
     max-width: 68ch;
 }
 
@@ -11592,8 +11783,11 @@ a.maint-op-link__name:focus-visible {
 .license-report__label {
     display: block;
     font-weight: 600;
-    margin-bottom: 8px;
     font-size: var(--th-font-meta);
+}
+.license-key-row__label,
+.license-box__head {
+    margin-block-end: var(--th-space-sm);
 }
 .license-uuid__value {
     display: flex;
@@ -11608,12 +11802,6 @@ a.maint-op-link__name:focus-visible {
     font-family: monospace;
     font-size: var(--th-font-meta);
     word-break: break-all;
-}
-.license-uuid__hint,
-.license-report__hint {
-    margin: 8px 0 0;
-    font-size: var(--th-font-meta);
-    color: var(--color-text-maxcontrast);
 }
 .license-copied {
     color: var(--color-text-success);

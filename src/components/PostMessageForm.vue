@@ -2,22 +2,25 @@
     <div class="post-form">
         <!-- Message type selector — hidden when the form is embedded in
              ComposeDecisionModal (forceDecision prop locks it to 'decision'). -->
-        <div v-if="!forceDecision" class="post-form__type">
-            <label class="post-form__type-option" :class="{ active: messageType === 'normal' }">
-                <input v-model="messageType" type="radio" value="normal">
-                <MessageOutline :size="ICON_BODY" />
-                {{ t('teamhub', 'Message') }}
-            </label>
-            <label class="post-form__type-option" :class="{ active: messageType === 'poll' }">
-                <input v-model="messageType" type="radio" value="poll">
-                <PollIcon :size="ICON_BODY" />
-                {{ t('teamhub', 'Poll') }}
-            </label>
-            <label class="post-form__type-option" :class="{ active: messageType === 'question' }">
-                <input v-model="messageType" type="radio" value="question">
-                <HelpCircleOutline :size="ICON_BODY" />
-                {{ t('teamhub', 'Question') }}
-            </label>
+        <!-- v4.22.16: NcRadioGroup with NcRadioGroupButton (design guide
+             § Checkboxes and radio buttons). The hand-rolled labels hid their
+             radios with display: none, which took the choice out of the tab
+             order: keyboard users could not change the message type. -->
+        <NcRadioGroup
+            v-if="!forceDecision"
+            v-model="messageType"
+            class="post-form__type"
+            :label="t('teamhub', 'Message type')"
+            hide-label>
+            <NcRadioGroupButton value="normal" :label="t('teamhub', 'Message')">
+                <template #icon><MessageOutline :size="ICON_BODY" /></template>
+            </NcRadioGroupButton>
+            <NcRadioGroupButton value="poll" :label="t('teamhub', 'Poll')">
+                <template #icon><PollIcon :size="ICON_BODY" /></template>
+            </NcRadioGroupButton>
+            <NcRadioGroupButton value="question" :label="t('teamhub', 'Question')">
+                <template #icon><HelpCircleOutline :size="ICON_BODY" /></template>
+            </NcRadioGroupButton>
             <!-- v4.5.42 — Decision is no longer a message type you pick here.
                  It had its own workflow (open → discuss in comments → finalize)
                  that the compose modal's (finalize immediately) did not share,
@@ -25,7 +28,7 @@
                  button you happened to press. Proposals now start in one place,
                  the Decisions tab / widget `+`, which is also where the three
                  share modes live. `forceDecision` still drives that modal. -->
-        </div>
+        </NcRadioGroup>
 
         <!-- v4.5.44 — the subject and body sit in a row so a caller can put
              something alongside them. ComposeDecisionModal fills `aside` with
@@ -245,48 +248,42 @@
                  `supersedes_id` column and the API still accept it; no UI
                  reaches them, which is why this banner could never render. -->
 
-            <!-- v4.5.46 — Impact / Level / Category as one two-row grid.
-                 They were three stacked blocks, each with its own label line
-                 and a row of chips: about 180px of modal for three values that
-                 fit on one line. Header row names them, selector row picks
-                 them, equal columns keep the two aligned. -->
-            <div class="decision-meta" :class="{ 'decision-meta--no-level': !decisionsLevelEnabled }">
-                <div class="decision-meta__head">
-                    <span class="decision-meta__cell-label">
+            <!-- Impact / Level / Category on one line, and below each other where
+                 the composer is too narrow for that (v4.22.53): each name sits
+                 with its own select, so they wrap together. -->
+            <div class="decision-meta">
+                <div class="decision-meta__cell">
+                    <label class="decision-meta__cell-label" for="decision-impact">
                         {{ t('teamhub', 'Impact') }}
                         <span class="decision-required" aria-hidden="true">*</span>
-                    </span>
-                    <span v-if="decisionsLevelEnabled" class="decision-meta__cell-label">
-                        {{ t('teamhub', 'Level') }}
-                    </span>
-                    <span class="decision-meta__cell-label">
-                        {{ t('teamhub', 'Category') }}
-                        <span class="decision-required" aria-hidden="true">*</span>
-                    </span>
-                </div>
-
-                <div class="decision-meta__row">
+                    </label>
                     <NcSelect
                         input-id="decision-impact"
                         label-outside
                         v-model="decisionImpact"
-                        class="decision-meta__select"
                         :aria-label-combobox="t('teamhub', 'Decision impact')"
                         :options="impactOptions.map(opt => ({ id: opt.value, label: opt.label }))"
                         :reduce="o => o.id"
                         :clearable="false" />
-
+                </div>
+                <div v-if="decisionsLevelEnabled" class="decision-meta__cell">
+                    <label class="decision-meta__cell-label" for="decision-level">
+                        {{ t('teamhub', 'Level') }}
+                    </label>
                     <NcSelect
-                        v-if="decisionsLevelEnabled"
                         input-id="decision-level"
                         label-outside
                         v-model="decisionLevel"
-                        class="decision-meta__select"
                         :aria-label-combobox="t('teamhub', 'Decision level')"
                         :options="levelOptions.map(opt => ({ id: opt.value, label: opt.label }))"
                         :reduce="o => o.id"
                         :clearable="false" />
-
+                </div>
+                <div class="decision-meta__cell">
+                    <label class="decision-meta__cell-label" for="decision-category">
+                        {{ t('teamhub', 'Category') }}
+                        <span class="decision-required" aria-hidden="true">*</span>
+                    </label>
                     <!-- No categories yet — the picker cannot be filled, so it
                          is replaced rather than shown empty and disabled. -->
                     <span
@@ -301,7 +298,6 @@
                         input-id="decision-category"
                         label-outside
                         v-model="decisionCategoryId"
-                        class="decision-meta__select"
                         :disabled="loadingCategories"
                         :aria-label-combobox="t('teamhub', 'Decision category')"
                         :options="decisionCategoryOptions.map(opt => ({ id: opt.id, label: opt.name }))"
@@ -465,7 +461,7 @@ import {
 import { getCurrentUser } from '@nextcloud/auth'
 import { showSuccess, showError } from '@nextcloud/dialogs'
 import axios from '@nextcloud/axios'
-import { NcButton, NcTextField, NcRichContenteditable, NcLoadingIcon, NcDialog, NcSelect } from '@nextcloud/vue'
+import { NcButton, NcTextField, NcRichContenteditable, NcLoadingIcon, NcDialog, NcSelect, NcRadioGroup, NcRadioGroupButton } from '@nextcloud/vue'
 import MessageOutline from 'vue-material-design-icons/MessageOutline.vue'
 import HelpCircleOutline from 'vue-material-design-icons/HelpCircleOutline.vue'
 import PollIcon from 'vue-material-design-icons/Poll.vue'
@@ -493,6 +489,7 @@ export default {
     name: 'PostMessageForm',
     components: {
         NcButton, NcTextField, NcRichContenteditable, NcLoadingIcon, NcDialog, NcSelect,
+        NcRadioGroup, NcRadioGroupButton,
         MessageOutline, HelpCircleOutline, PollIcon, Plus, Close, Send, SwapHorizontal,
         Paperclip, LinkVariant,
         FormatBold, FormatItalic, CodeTags, CodeBraces,
@@ -1661,32 +1658,10 @@ export default {
     gap: 12px;
 }
 
-/* Type selector */
+/* Type selector: NcRadioGroup owns the segmented look, the selected
+   state and the focus ring (v4.22.16). Layout only here. */
 .post-form__type {
-    display: flex;
-    gap: 8px;
-}
-
-.post-form__type-option {
-    flex: 1;
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 16px;
-    border: 2px solid var(--color-border);
-    border-radius: var(--border-radius-element);
-    cursor: pointer;
-    transition: border-color var(--animation-quick), background var(--animation-quick);
-}
-
-.post-form__type-option input { display: none; }
-
-/* v3.100.14: full-saturation active state per SKILLS.md
-   (was --color-primary-element-light). */
-.post-form__type-option.active {
-    border-color: var(--color-primary-element);
-    background: var(--color-primary-element);
-    color: var(--color-primary-element-text);
+    inline-size: 100%;
 }
 
 /* v4.5.44 — subject + body row, with an optional aside column.
@@ -1774,6 +1749,8 @@ export default {
    Uses the same border treatment so it reads as a unified editor chrome. */
 .post-form__md-toolbar {
     display: flex;
+    /* Nine buttons: the last one stuck out of the bar on a tablet. */
+    flex-wrap: wrap;
     align-items: center;
     gap: 4px;
     padding: 4px 4px;
@@ -1984,30 +1961,20 @@ export default {
     line-height: 1.4;
 }
 
-/* ── Compact Impact / Level / Category grid (v4.5.46) ──────────────────
-   Two rows of equal columns: names, then selectors. Replaces three stacked
-   label-plus-chip-row blocks that cost ~180px for three values.
-
-   grid-template-columns is set from the same `--th-meta-cols` on both rows,
-   so the header cell and its selector cannot drift apart when the Level
-   column is hidden by the per-team toggle. */
+/* ── Impact / Level / Category ─────────────────────────────────────────
+   Equal columns while each keeps 160px, the width of the list a select opens. */
 .decision-meta {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(calc(40 * var(--default-grid-baseline)), 1fr));
+    gap: var(--th-space-sm);
+    align-items: start;
+}
+
+.decision-meta__cell {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    --th-meta-cols: 1fr 1fr 1fr;
-}
-
-.decision-meta--no-level {
-    --th-meta-cols: 1fr 1fr;
-}
-
-.decision-meta__head,
-.decision-meta__row {
-    display: grid;
-    grid-template-columns: var(--th-meta-cols);
-    gap: 8px;
-    align-items: center;
+    gap: var(--th-space-xs);
+    min-width: 0;
 }
 
 .decision-meta__cell-label {
@@ -2016,17 +1983,15 @@ export default {
     color: var(--color-main-text);
 }
 
-.decision-meta__select {
-    width: 100%;
-    box-sizing: border-box;
-    /* NC's form-field pattern: no outline, primary border on focus.
-       SKILLS.md § Focus visibility standard names this as acceptable. */
+/* NcSelect's own minimum is 260px, wider than this box: it lay over the next field. */
+.decision-meta__cell :deep(.v-select.select) {
+    inline-size: 100%;
+    min-inline-size: 0;
+    margin: 0;
 }
 
-/* Spans the whole selector row when there is nothing to pick from — a
-   sentence squeezed into a third of the width is unreadable. */
+/* In place of the category select when there is nothing to pick from. */
 .decision-meta__empty {
-    grid-column: 1 / -1;
     font-size: var(--th-font-meta);
     line-height: var(--th-line-height-body);
     color: var(--color-warning-text);

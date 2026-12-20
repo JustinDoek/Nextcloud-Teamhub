@@ -293,6 +293,7 @@ class ComplimentService {
                 $qb->expr()->eq('m.user_type', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)),
             ))
             ->where($qb->expr()->eq('m.user_id', $qb->createNamedParameter($uid)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'm.instance'))
             ->setMaxResults(1);
 
         $result = $qb->executeQuery();

@@ -15,10 +15,13 @@
 			<h3 class="th-layout-editor__title">{{ name }}</h3>
 
 			<!-- ── 1. the page structure ─────────────────────────────────── -->
-			<h4 class="th-layout-editor__step">{{ t('teamhub', 'Page structure') }}</h4>
-			<p class="th-layout-editor__hint">
-				{{ t('teamhub', 'How the page is divided. Each diagram shows where the first cards land.') }}
-			</p>
+			<ExplainedTitle
+				class="th-layout-editor__head"
+				hint-id="th-layout-structure-about"
+				:topic="t('teamhub', 'Page structure')"
+				:texts="[t('teamhub', 'How the page is divided. Each diagram shows where the first cards land.')]">
+				<h4 class="th-layout-editor__step">{{ t('teamhub', 'Page structure') }}</h4>
+			</ExplainedTitle>
 
 			<div class="th-layout-editor__structures" role="radiogroup" :aria-label="t('teamhub', 'Page structure')">
 				<button
@@ -54,10 +57,16 @@
 			</div>
 
 			<!-- ── 2. the order ──────────────────────────────────────────── -->
-			<h4 class="th-layout-editor__step">{{ t('teamhub', 'Order of the cards') }}</h4>
-			<p class="th-layout-editor__hint">
-				{{ t('teamhub', 'The first card takes the first place in the structure, the second the next, and so on.') }}
-			</p>
+			<ExplainedTitle
+				class="th-layout-editor__head"
+				hint-id="th-layout-order-about"
+				:topic="t('teamhub', 'Order of the cards')"
+				:texts="[
+					t('teamhub', 'The first card takes the first place in the structure, the second the next, and so on.'),
+					t('teamhub', 'Only the cards every team of this template has are listed. A card that depends on the team itself, such as a project or a service desk, and any card another app adds, appears after these.'),
+				]">
+				<h4 class="th-layout-editor__step">{{ t('teamhub', 'Order of the cards') }}</h4>
+			</ExplainedTitle>
 
 			<ol v-if="rows.length" class="th-layout-editor__list">
 				<li
@@ -93,13 +102,6 @@
 				{{ t('teamhub', 'This template switches on no apps or modules, so its teams have no cards to arrange yet.') }}
 			</p>
 
-			<!-- Said once, plainly, because the list is deliberately shorter
-			     than the set of widgets TeamHub has and an administrator who
-			     does not know why will go looking. -->
-			<p class="th-layout-editor__hint">
-				{{ t('teamhub', 'Only the cards every team of this template has are listed. A card that depends on the team itself, such as a project or a service desk, and any card another app adds, appears after these.') }}
-			</p>
-
 			<p v-if="error" class="th-layout-editor__error">{{ error }}</p>
 
 			<div class="th-layout-editor__actions">
@@ -124,6 +126,7 @@ import { NcButton } from '@nextcloud/vue'
 import ArrowDown from 'vue-material-design-icons/ArrowDown.vue'
 import ArrowLeft from 'vue-material-design-icons/ArrowLeft.vue'
 import ArrowUp from 'vue-material-design-icons/ArrowUp.vue'
+import ExplainedTitle from '../ExplainedTitle.vue'
 import { ICON_BODY } from '../../constants/uiTokens.js'
 import {
 	layoutEditorRows,
@@ -175,7 +178,7 @@ import {
 export default {
 	name: 'LayoutDefaultEditor',
 
-	components: { NcButton, ArrowDown, ArrowLeft, ArrowUp },
+	components: { ExplainedTitle, NcButton, ArrowDown, ArrowLeft, ArrowUp },
 
 	props: {
 		/** The page's heading. */
@@ -313,8 +316,12 @@ export default {
 	font-size: var(--th-font-heading);
 }
 
+.th-layout-editor__head {
+	margin-block-start: var(--th-space-md);
+}
+
 .th-layout-editor__step {
-	margin: 12px 0 0;
+	margin: 0;
 	font-size: var(--th-font-meta);
 	font-weight: var(--th-font-weight-semibold);
 	color: var(--color-text-maxcontrast);

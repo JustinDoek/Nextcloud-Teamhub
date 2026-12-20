@@ -40,7 +40,7 @@ use Psr\Log\LoggerInterface;
  *   Presence says they are working then AND Nextcloud says their calendar
  *   is free. A calendar Nextcloud cannot answer for (usually an account
  *   without an email address) is never read as free; it is reported as
- *   `unchecked` in `unavailable`, beside `off` and `calendar`, so the wizard
+ *   `unchecked` in `unavailable`, beside `off`, `hours` and `calendar`, so the wizard
  *   can say which it is. AttendeeAvailability holds the rule.
  */
 class TimeslotSuggestionService {
@@ -163,21 +163,27 @@ class TimeslotSuggestionService {
             return ['suggestions' => [], 'attendeeCount' => count($attendees), 'durationMinutes' => $durationMin];
         }
 
-        // Native Nextcloud checkAvailability combines recurring working
-        // hours (VAVAILABILITY), absences and personal calendar FreeBusy.
+        // Native Nextcloud checkAvailability combines absences and personal
+        // calendar FreeBusy. It does not load working hours (DESIGN §2.337);
+        // those come from My week below.
         // Check the EXACT proposed interval, including 16:30 boundaries.
         $gridSec = self::GRID_MINUTES * 60;
+        $now = time();
         $candidates = [];
         for ($startTs = $searchStartTs; $startTs + $durationSec <= $searchEndTs; $startTs += $gridSec) {
+            if ($startTs < $now) {
+                continue; // Today, and already past (v4.22.53).
+            }
             $endTs = $startTs + $durationSec;
             $verdicts = $this->nativeAvailability->checkMany($organiserUid, $attendees, $startTs, $endTs);
             // v4.20.14 (DESIGN §2.266) — presence too, by the same rule as the
             // half-day list: somebody not working then is not available, even
             // with an empty calendar. Before this the list read calendars only.
-            $off = $this->availability->offAt($attendees, intdiv($startTs + $endTs, 2));
+            // v4.22.59: and by the minute, for somebody who saved My week.
+            $off = $this->availability->offDuring($attendees, $startTs, $endTs);
             $available = 0;
             foreach ($attendees as $uid) {
-                if (($verdicts[$uid] ?? null) === true && !($off[$uid] ?? false)) {
+                if (($verdicts[$uid] ?? null) === true && ($off[$uid] ?? null) === null) {
                     $available++;
                 }
             }
@@ -241,8 +247,8 @@ class TimeslotSuggestionService {
                 'availableCount' => $p['available'],
                 'attendeeCount'  => $attendeeCount,
                 'conflictCount'  => $attendeeCount - $p['available'],
-                // v4.20.14 — who cannot come and why (off / unchecked /
-                // calendar). conflictCount stays the total for older callers.
+                // v4.20.14 — who cannot come and why (off / hours /
+                // unchecked / calendar). conflictCount stays the total for older callers.
                 'unavailable'    => $this->availability->unavailable($attendees, $p['native'], $p['off']),
             ];
             if ($emitBuilding) {

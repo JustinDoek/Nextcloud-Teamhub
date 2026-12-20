@@ -1,10 +1,6 @@
 <template>
 	<div class="team-import">
 
-		<p class="team-import__intro">
-			{{ t('teamhub', 'Create many teams at once from a CSV file. Every team is set up exactly as the New Team wizard would (apps, modules and privacy settings all follow the template and policy you name in each row), and each team gets the owner and team admins you name, which the wizard cannot do.') }}
-		</p>
-
 		<!-- Status region. Transient only, so a screen reader hears the outcome
 		     of an action whose result is rendered elsewhere on the page. -->
 		<div class="team-import__status" role="status" aria-live="polite">
@@ -24,9 +20,16 @@
 					{{ t('teamhub', 'Download sample CSV') }}
 				</NcButton>
 
-				<label class="team-import__file-label" for="team-import-file">
-					{{ t('teamhub', 'CSV file') }}
-				</label>
+				<span class="team-import__file-line">
+					<label class="team-import__file-label" for="team-import-file">
+						{{ t('teamhub', 'CSV file') }}
+					</label>
+					<InfoHint
+						controls="team-import-file-about"
+						:open="fileOpen"
+						:label="t('teamhub', 'Explanation: {topic}', { topic: t('teamhub', 'CSV file') })"
+						@toggle="fileOpen = !fileOpen" />
+				</span>
 				<input
 					id="team-import-file"
 					ref="fileInput"
@@ -37,9 +40,7 @@
 					@change="onFileChange" />
 			</div>
 
-			<p class="team-import__hint">
-				{{ t('teamhub', 'One row per team, with a header row. Up to {rows} teams and 2 MB per file. Columns may be separated by a comma, a semicolon or a tab.', { rows: maxRows }) }}
-			</p>
+			<HintText v-if="fileOpen" id="team-import-file-about" :texts="[t('teamhub', 'One row per team, with a header row. Up to {rows} teams and 2 MB per file. Columns may be separated by a comma, a semicolon or a tab.', { rows: maxRows })]" />
 
 			<!-- ── Columns ──────────────────────────────────────────────
 			     v4.13.58 — the column reference is documentation, and it sat as
@@ -297,6 +298,7 @@ import { NcButton, NcEmptyContent, NcLoadingIcon, NcModal, NcProgressBar } from 
 import DownloadIcon from 'vue-material-design-icons/Download.vue'
 import FileTableOutlineIcon from 'vue-material-design-icons/FileTableOutline.vue'
 import TrashCanOutlineIcon from 'vue-material-design-icons/TrashCanOutline.vue'
+import HintText from '../HintText.vue'
 import InfoHint from './InfoHint.vue'
 
 import { ICON_BODY, ICON_HERO } from '../../constants/uiTokens.js'
@@ -323,7 +325,7 @@ import { ICON_BODY, ICON_HERO } from '../../constants/uiTokens.js'
  */
 export default {
 	name: 'TeamImportPanel',
-	components: { NcButton, NcEmptyContent, NcLoadingIcon, NcModal, NcProgressBar, DownloadIcon, FileTableOutlineIcon, TrashCanOutlineIcon, InfoHint },
+	components: { NcButton, NcEmptyContent, NcLoadingIcon, NcModal, NcProgressBar, DownloadIcon, FileTableOutlineIcon, TrashCanOutlineIcon, HintText, InfoHint },
 
 	data() {
 		return {
@@ -331,6 +333,7 @@ export default {
 			processing: false,
 			/** Whether the column reference behind the (i) is open (v4.13.58). */
 			columnsOpen: false,
+			fileOpen: false,
 			clearingRecent: false,
 			// Set when the admin cancels or resets, so a /process response that
 			// was already in flight cannot bring the dismissed run back.
@@ -831,20 +834,20 @@ export default {
 	max-width: 980px;
 }
 
-.team-import__intro {
-	margin: 0;
-	color: var(--color-text-light);
-	font-size: var(--th-font-body, 14px);
-	line-height: var(--th-line-height-body, 1.4);
-}
-
-/* Reserves its height when empty so nothing shifts as messages appear. */
 .team-import__status {
 	display: flex;
 	align-items: center;
 	gap: 8px;
 	min-height: 24px;
 	font-size: var(--th-font-meta, 12px);
+}
+
+/* Nothing to say takes no room. It stands directly under the section's
+   heading since the intro moved behind the (i) (v4.22.66), and a reserved
+   line there is a hole. */
+.team-import__status:empty {
+	min-height: 0;
+	margin-block-end: calc(-1 * var(--th-space-lg));
 }
 
 .team-import__status-err { color: var(--color-text-error); }
@@ -888,6 +891,11 @@ export default {
 	font-size: var(--th-font-meta, 12px);
 	color: var(--color-text-maxcontrast);
 	line-height: var(--th-line-height-body, 1.4);
+}
+
+.team-import__file-line {
+	display: inline-flex;
+	align-items: center;
 }
 
 .team-import__actions {

@@ -146,7 +146,7 @@
                                 class="th-dv__landing-search"
                                 :placeholder="t('teamhub', 'Search decisions…')"
                                 :aria-label="t('teamhub', 'Search decisions')"
-                                @input="onSearchInput"
+                                @update:model-value="onSearchInput"
                                 label-outside />
                         </div>
 
@@ -3696,7 +3696,6 @@ export default {
                     text: t('teamhub', 'Archive this decision? It moves to the team archive and becomes read-only. The record and its audit trail are kept.'),
                     labelConfirm: t('teamhub', 'Archive'),
                     labelReject: t('teamhub', 'Cancel'),
-                    severity: 'warning',
                 })
                 if (!confirmed) return false
             }
@@ -5543,7 +5542,15 @@ export default {
     cursor: pointer;
     text-align: start;
     width: 100%;
+    /* Nextcloud gives every raw button 3px, and 100% + 3px is a scrollbar. */
+    margin: 0;
     transition: border-color var(--animation-quick), background var(--animation-quick);
+}
+/* Nextcloud's 3px margin on a raw button outweighs one class, and at full
+   width it gave the page a sideways scrollbar (v4.22.53). */
+.th-dv__landing-showall.th-dv__landing-showall,
+.th-dv__card-btn.th-dv__card-btn {
+    margin: 0;
 }
 .th-dv__landing-showall:hover {
     border-color: var(--color-primary-element);
@@ -5936,6 +5943,7 @@ export default {
     border: none;
     cursor: pointer;
     text-align: start;
+    margin: 0;
     padding: 0;
     min-height: 44px;
     border-radius: var(--border-radius-element);

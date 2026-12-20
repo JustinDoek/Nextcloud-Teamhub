@@ -983,6 +983,15 @@ class ArchiveService {
      *
      * @return array<string, mixed>|null
      */
+    /**
+     * The app that claims this team's circle, for the delete section's
+     * wording (v4.22.42, DESIGN §2.333): `collectives`, `app`, or null. Call
+     * after {@see getTeamArchiveStatus()}, which holds the membership gate.
+     */
+    public function claimOf(string $teamId): ?string {
+        return $this->teamService->effectiveClaim($teamId);
+    }
+
     public function getTeamArchiveStatus(string $teamId): ?array {
         // Only members may read a team's pending-deletion state. Without this
         // gate any authenticated user could read another team's archive path,
@@ -3222,6 +3231,16 @@ HTML;
     private function suspendConnectedAppResources(string $teamId, string $teamName): array {
         $suspended = [];
 
+        // v4.22.42 (DESIGN §2.333) — an adopted team whose circle another app
+        // claims is only removed from TeamHub when the grace period ends; its
+        // circle stays and that app keeps using it. Suspending would take the
+        // circle's access away from everything it had before TeamHub, and
+        // move its collective off the circle, for the whole grace period.
+        // The team is hidden from TeamHub all the same.
+        if ($this->teamService->effectiveClaim($teamId) !== null) {
+            return $suspended;
+        }
+
         // Talk — remove circle attendee row.
         try {
             // v4.10.48 — every linked room. `room_id` (the team room) stays
@@ -3240,53 +3259,68 @@ HTML;
             ]);
         }
 
-        // Files — remove circle access. Handles both group-folder-backed (gf:) and
-        // legacy share-based resources. Detection via teamhub_team_app_resources.
+        // Files — remove the team's access to every Files resource.
+        // v4.22.14 (DESIGN §2.323): every connected group folder and every
+        // folder shared with the team. It read one `files` row and suspended
+        // either that group folder or one share, so a team with a group
+        // folder and a shared folder kept the shared folder while archived.
+        // `items` holds one entry per resource; resumeConnectedAppResources()
+        // also reads the single entry a snapshot from before stored.
+        $filesItems = [];
+        $groupFolderIds = [];
         try {
-            $filesResourceId = null;
-            try {
-                $db = $this->container->get(\OCP\IDBConnection::class);
-                $fqb = $db->getQueryBuilder();
-                $fres = $fqb->select('resource_id')
-                    ->from('teamhub_team_app_resources')
-                    ->where($fqb->expr()->eq('team_id', $fqb->createNamedParameter($teamId)))
-                    ->andWhere($fqb->expr()->eq('app_id', $fqb->createNamedParameter('files')))
-                    ->andWhere($fqb->expr()->eq('status', $fqb->createNamedParameter('active')))
-                    ->setMaxResults(1)
-                    ->executeQuery();
-                $frow = $fres->fetch();
-                $fres->closeCursor();
-                $filesResourceId = $frow ? (string)$frow['resource_id'] : null;
-            } catch (\Throwable $e) {
-                $this->logger->warning('[TeamHub][ArchiveService] Could not look up files resource_id', [
-                    'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
-                ]);
+            $db  = $this->container->get(\OCP\IDBConnection::class);
+            $fqb = $db->getQueryBuilder();
+            $fres = $fqb->select('resource_id')
+                ->from('teamhub_team_app_resources')
+                ->where($fqb->expr()->eq('team_id', $fqb->createNamedParameter($teamId)))
+                ->andWhere($fqb->expr()->eq('app_id', $fqb->createNamedParameter('files')))
+                ->andWhere($fqb->expr()->eq('status', $fqb->createNamedParameter('active')))
+                ->executeQuery();
+            while ($frow = $fres->fetch()) {
+                $resourceId = (string)$frow['resource_id'];
+                if (str_starts_with($resourceId, 'gf:')) {
+                    $groupFolderIds[] = (int)substr($resourceId, 3);
+                }
             }
+            $fres->closeCursor();
+        } catch (\Throwable $e) {
+            $this->logger->warning('[TeamHub][ArchiveService] Could not look up files resources', [
+                'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
+            ]);
+        }
 
-            if ($filesResourceId !== null && str_starts_with($filesResourceId, 'gf:')) {
-                // Group Folder-backed: remove circle from folder, store GF folder ID for resume.
-                $gfFolderId = (int) substr($filesResourceId, 3);
+        foreach (array_unique($groupFolderIds) as $gfFolderId) {
+            try {
                 /** @var \OCA\TeamHub\Service\GroupFolderService $gfService */
                 $gfService = $this->container->get(\OCA\TeamHub\Service\GroupFolderService::class);
                 $gfService->removeCircleFromFolder($gfFolderId, $teamId);
-                $suspended['files'] = ['type' => 'group_folder', 'folder_id' => $gfFolderId];
+                $filesItems[] = ['type' => 'group_folder', 'folder_id' => $gfFolderId];
                 $this->logger->debug('[TeamHub][ArchiveService] Group Folder access suspended', [
                     'teamId' => $teamId, 'gfFolderId' => $gfFolderId, 'app' => Application::APP_ID,
                 ]);
-            } else {
-                // Legacy share-based: remove circle share row.
-                $filesMeta = $this->filesService->suspendFilesAccess($teamId, $this->db);
-                if ($filesMeta !== null) {
-                    $suspended['files'] = array_merge(['type' => 'shared'], $filesMeta);
-                    $this->logger->debug('[TeamHub][ArchiveService] Files access suspended', [
-                        'teamId' => $teamId, 'shareId' => $filesMeta['share_id'], 'app' => Application::APP_ID,
-                    ]);
-                }
+            } catch (\Throwable $e) {
+                $this->logger->warning('[TeamHub][ArchiveService] Could not suspend Group Folder access', [
+                    'teamId' => $teamId, 'gfFolderId' => $gfFolderId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
+                ]);
+            }
+        }
+
+        try {
+            foreach ($this->filesService->suspendTeamFolderShares($teamId, $this->db) as $shareMeta) {
+                $filesItems[] = array_merge(['type' => 'shared'], $shareMeta);
+                $this->logger->debug('[TeamHub][ArchiveService] Files access suspended', [
+                    'teamId' => $teamId, 'shareId' => $shareMeta['share_id'], 'app' => Application::APP_ID,
+                ]);
             }
         } catch (\Throwable $e) {
             $this->logger->warning('[TeamHub][ArchiveService] Could not suspend Files access', [
                 'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
             ]);
+        }
+
+        if ($filesItems !== []) {
+            $suspended['files'] = ['items' => $filesItems];
         }
 
         // Calendar — remove dav_shares row for the circle principal.
@@ -3383,46 +3417,55 @@ HTML;
             }
         }
 
-        // Files.
-        if (isset($suspended['files'])) {
-            try {
-                if (($suspended['files']['type'] ?? '') === 'group_folder' && isset($suspended['files']['folder_id'])) {
-                    // Group Folder-backed: re-assign circle to folder.
-                    /** @var \OCA\TeamHub\Service\GroupFolderService $gfService */
-                    $gfService = $this->container->get(\OCA\TeamHub\Service\GroupFolderService::class);
-                    $gfService->assignCircleToFolder((int)$suspended['files']['folder_id'], $teamId);
-                    $this->logger->debug('[TeamHub][ArchiveService] Group Folder access resumed', [
-                        'teamId' => $teamId, 'gfFolderId' => $suspended['files']['folder_id'],
-                        'app' => Application::APP_ID,
-                    ]);
-                } elseif (isset($suspended['files']['uid_initiator'], $suspended['files']['file_source'])) {
-                    // Legacy share-based: re-create the circle share.
-                    $this->filesService->resumeFilesAccess(
-                        $teamId,
-                        (string)$suspended['files']['uid_initiator'],
-                        (int)$suspended['files']['file_source'],
-                        (int)($suspended['files']['permissions'] ?? 31),
-                        $this->db
-                    );
-                    $this->logger->debug('[TeamHub][ArchiveService] Files access resumed', [
-                        'teamId' => $teamId, 'app' => Application::APP_ID,
+        // Files. `items` since 4.22.14; a snapshot from before holds a
+        // single entry in `files` itself.
+        if (isset($suspended['files']) && is_array($suspended['files'])) {
+            $filesItems = isset($suspended['files']['items']) && is_array($suspended['files']['items'])
+                ? $suspended['files']['items']
+                : [$suspended['files']];
+            foreach ($filesItems as $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+                try {
+                    if (($item['type'] ?? '') === 'group_folder' && isset($item['folder_id'])) {
+                        // Group Folder-backed: re-assign circle to folder.
+                        /** @var \OCA\TeamHub\Service\GroupFolderService $gfService */
+                        $gfService = $this->container->get(\OCA\TeamHub\Service\GroupFolderService::class);
+                        $gfService->assignCircleToFolder((int)$item['folder_id'], $teamId);
+                        $this->logger->debug('[TeamHub][ArchiveService] Group Folder access resumed', [
+                            'teamId' => $teamId, 'gfFolderId' => $item['folder_id'], 'app' => Application::APP_ID,
+                        ]);
+                    } elseif (isset($item['uid_initiator'], $item['file_source'])) {
+                        // Share-based: re-create the circle share.
+                        $this->filesService->resumeFilesAccess(
+                            $teamId,
+                            (string)$item['uid_initiator'],
+                            (int)$item['file_source'],
+                            (int)($item['permissions'] ?? 31),
+                            $this->db
+                        );
+                        $this->logger->debug('[TeamHub][ArchiveService] Files access resumed', [
+                            'teamId' => $teamId, 'fileSource' => $item['file_source'], 'app' => Application::APP_ID,
+                        ]);
+                    }
+                } catch (\Throwable $e) {
+                    $this->logger->warning('[TeamHub][ArchiveService] Could not resume Files access', [
+                        'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
                     ]);
                 }
-            } catch (\Throwable $e) {
-                $this->logger->warning('[TeamHub][ArchiveService] Could not resume Files access', [
-                    'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
-                ]);
             }
         }
 
         // Calendar.
         if (isset($suspended['calendar']['calendar_id'])) {
             try {
-                $this->calendarService->resumeCalendarAccess(
-                    (int)$suspended['calendar']['calendar_id'],
-                    $teamId,
-                    $this->db
-                );
+                // calendar_ids since 4.22.7; a snapshot from before has only
+                // calendar_id (and lost the team's other calendars on restore).
+                $calendarIds = $suspended['calendar']['calendar_ids'] ?? [$suspended['calendar']['calendar_id']];
+                foreach ($calendarIds as $calendarId) {
+                    $this->calendarService->resumeCalendarAccess((int)$calendarId, $teamId, $this->db);
+                }
                 $this->logger->debug('[TeamHub][ArchiveService] Calendar access resumed', [
                     'teamId' => $teamId, 'app' => Application::APP_ID,
                 ]);

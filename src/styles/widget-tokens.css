@@ -451,3 +451,42 @@
 li.action .action-text {
     font-weight: var(--font-weight-default, 400);
 }
+
+/* ── A search result you can pick ──────────────────────────────────────────
+ * The row under a people or group search: Invite members, the create wizard,
+ * Manage team and the admin settings. A raw <button> (multi-line card row, see
+ * /ui-standards), because a <li> or <div> cannot be reached with the keyboard.
+ *
+ * The selector is this long on purpose. Nextcloud styles every raw button
+ * through `button:not(.button-vue, …):not(.app-navigation-entry-button)`, which
+ * beats one scoped class: its 3px margin gave the list a sideways scrollbar.
+ */
+button[type='button'].th-picker-row:not(.button-vue) {
+    display: flex;
+    align-items: center;
+    gap: var(--th-space-sm);
+    width: 100%;
+    margin: 0;
+    padding: var(--th-space-sm) var(--th-space-md);
+    border: none;
+    border-radius: 0;
+    background: transparent;
+    color: var(--color-main-text);
+    font-size: var(--th-font-body);
+    /* Nextcloud makes raw buttons bold; the name inside sets its own weight. */
+    font-weight: var(--th-font-weight-regular);
+    text-align: start;
+    cursor: pointer;
+    transition: background var(--animation-quick);
+}
+
+button[type='button'].th-picker-row:not(.button-vue):hover,
+button[type='button'].th-picker-row:not(.button-vue):focus-visible {
+    background: var(--color-background-hover);
+}
+
+/* Inside the row: the list clips what falls outside it. */
+button[type='button'].th-picker-row:not(.button-vue):focus-visible {
+    outline: 2px solid var(--color-primary-element);
+    outline-offset: -2px;
+}

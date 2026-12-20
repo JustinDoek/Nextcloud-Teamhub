@@ -1,7 +1,109 @@
 # TeamHub — API Endpoints
 
 > Updated per `/session-end` step 6 whenever a session adds, removes, or changes an endpoint.
-> Endpoints below cover the changes made this session (3.78.0 through 3.79.0). For a complete catalog of all TeamHub endpoints see `appinfo/routes.php`.
+> Newest first: what each version added or changed. **The complete list of every route is `APIcatalog.md`**, generated from `appinfo/routes.php` by `npm run docs:api`.
+
+---
+
+## An owner's hand-over goes through Circles (changed 4.22.25)
+
+DESIGN §2.328. No new route.
+
+- **`POST /api/v1/teams/{teamId}/transfer-owner`** answers `{success: true, previousOwner, previousOwnerStatus}`, the status `member`, or `admin` with an `error` when Circles refused the step-down (the team has the new owner either way). The team keeps its settings.
+- **`POST /api/v1/teams/{teamId}/creation-roles`**: same hand-over; `owner.creatorLeft` says whether the creator actually left. Roles go through Manage team's role change, so a level fails as it would there.
+
+---
+
+## My Work and Today for a team another server owns (changed 4.22.23)
+
+DESIGN §2.327. No new route.
+
+- **`GET /api/v1/mywork`** also lists Deck cards assigned to the viewer on the board copies of teams another server owns (read from the owner through Deck's own federation, kept 120 s). Such a row has `id` `deck:remote-{boardId}-{cardId}`, `teamId` the remote team, `metadata.remote: true` and `permissions.canComplete: false`, so it offers Open only. No other source lists rows for a remote team, and a `teamIds` filter leaves them out.
+- **`GET /api/v1/mywork/agenda`** also lists the events of the viewer's federated copy of each remote team's calendar, with `source: "team"`, `teamId` and `teamName` of that team, under the same attendee rule as a local team calendar.
+
+---
+
+## Tables for members on other servers (changed 4.22.22)
+
+DESIGN §2.327. No new route.
+
+- **`GET /api/v1/teams/{teamId}/federated-resources`** (owner side, through the gateway) answers a `tables` list too: `[{tableId, name}]`, the tables shared with the team that the owner shared with this person.
+- **`GET /api/v1/teams/{teamId}/shared-resources`** for a team another server owns answers on the member's server (the browser no longer sends it through the proxy). Membership is the remote-copy check; the person's copies of the team's tables appear in the `teamhub_tables` provider group, linking to Tables on this server.
+- **`GET /api/v1/admin/federation/status`** has a `tables` row.
+
+---
+
+## The Calendar tab of a team another server owns (changed 4.22.20)
+
+- **`GET /api/v1/teams/{teamId}/calendar/events/range`** answers for a person in a remote team's copy (`requireMemberOrRemoteViewer`), from their federated copy of the team calendar, and is read on the member's server. Writes to the team calendar stay with the owner and are hidden for a remote team.
+
+---
+
+## The widgets of a team another server owns (added 4.22.19)
+
+DESIGN §2.327.
+
+- **`GET /api/v1/teams/{teamId}/federated-resources`** (`federatedGrant#forMember`): owner side, open only through the federation gateway. Answers the caller's grants (see `docs/federated-teams.md`); a local account gets 404.
+- **`GET /api/v1/teams/{teamId}/resources`** for a team another server owns: this person's copies on this server, with `remote: true`; `unavailable: { <app>: <reason> }` for each of `talk`, `files`, `calendar`, `deck`, `tables` the team shares and this server does not open (4.22.49; `app` = not enabled for this person, `federation` = its switch is off, `files` = it depends on Files across servers, and that is off), with that app's own key `null` or `[]`; `files.folder_type` is `federated`, each `deck[]` entry carries `external: true`, each `calendar[]` entry `federated: true`.
+- **`GET /api/v1/teams/{teamId}/calendar/events`** and **`…/files/recent|favorites|shared`** answer for a person in the remote copy too, from their copies. The browser calls these on its own server, not through the proxy.
+
+---
+
+## What members on other servers see, and the apps that follow them (added 4.22.18)
+
+DESIGN §2.326. No new route in TeamHub.
+
+- **`GET|PUT /api/v1/preferences`** carry three more fields: `federatedTeamsEnabled` (read only, the administrator's switch; the personal section shows only when true), `sharePresenceWithOtherServers` and `shareContactWithOtherServers` (booleans, default false; PUT answers 400 for a value that is not a boolean).
+- **`GET /api/v1/teams/{teamId}/presence`**: `members[]` may carry `presence_hidden: true` (no week shown) and, for a member on another server, `is_remote: true` and `instance`, with `userId` their cloud id; `slots` is keyed by that cloud id. Asked through the federation gateway, `nc_status` is empty and unshared weeks are empty.
+- **`GET /api/v1/teams/{teamId}/members/all`** (the members widget) through the gateway: `ncStatus` is null for everyone, `email` and `phone` null for people who do not share them.
+- **`POST /ocm/teamhub/v1/presence`**: core's OCM endpoint, signed, the owner asking a member's server for the week of its people; see `docs/federated-teams.md`.
+
+---
+
+## Working in a team another server owns (added 4.22.16)
+
+DESIGN §2.325; the protocol between the two servers is in `docs/federated-teams.md`. Four proxy routes on the member's server, one admin read, one admin write (4.22.45), and two OCM endpoints that core routes to TeamHub. No route in TeamHub is public or skips CSRF: the server-to-server calls arrive through core's `/ocm/` endpoint, which verifies the signature first.
+
+### `GET|POST|PUT|DELETE /api/v1/federated-teams/{teamId}/proxy/{path}` (`federatedTeam#proxyGet`, `proxyPost`, `proxyPut`, `proxyDelete`)
+
+`#[NoAdminRequired]`, `requirements: path .+`. `{path}` is a TeamHub API path without the `/apps/teamhub` prefix, e.g. `api/v1/teams/{teamId}/messages`. The browser never builds these URLs: `src/lib/federatedProxy.js` rewrites calls to a remote team's `/api/v1/teams/{teamId}/…` routes, and the allowlisted non-team routes while a remote team is open.
+
+The other request parameters go along as the query (GET, DELETE) or the body (POST, PUT). The member's server forwards the call, signed, to the owner, and returns the owner's status and JSON unchanged.
+
+**404**: the switch is off, the team is not a copy owned elsewhere, or the caller is not in it. **403** `{error, reason: "not_federated"}`: the route is not in `appinfo/federation-routes.json`. **502** `{error, reason: "unreachable"}`: the owner did not answer or answered something that is not JSON. **409** `{error, reason: "capability"}`: the owner does not advertise the `teamhub` capability. **409** `{error, reason: "protocol"}`: the two servers speak different protocol versions. Each `error` is a translated sentence.
+
+### `GET /api/v1/federated-teams/{teamId}/banner` (`federatedTeam#proxyBanner`, added 4.22.17)
+
+`#[NoAdminRequired]`, `#[NoCSRFRequired]` (loaded by an `<img>`, which carries no request token; a GET that forwards one read). The banner of a team another server owns, fetched from the owner's `GET /api/v1/teams/{teamId}/banner` through the same gate as the proxy. `?v=` is the owner's version and is not forwarded.
+
+**200**: the picture, `image/jpeg`, `png`, `gif` or `webp`, `Cache-Control: private, max-age=86400`, `X-Content-Type-Options: nosniff`. **404** `{error}`: not a copy of a team owned elsewhere, the caller is not in it, or the owner has no banner. **502** `{error, reason: "unreachable"}`: the owner did not answer, or answered with anything but one of those pictures at most 8 MB. **403**: the owner runs 4.22.16, which does not list the banner route.
+
+### `GET /api/v1/admin/federation/status` (`federatedTeam#federationStatus`, changed 4.22.45)
+
+Nextcloud administrators only, **403** otherwise. **200** `{ apps: [ { key, installed, enabled, needs } ] }` for `circles`, `files`, `talk`, `calendar`, `deck` and `tables`. `enabled` is the app's own switch. `needs` is null, `files` (on, but Files does not share across servers), `address` (Circles has no address for this server) or `both_ways` (Files only sends or only receives). The `teamhub` row and `command` are gone.
+
+### `PUT /api/v1/admin/federation/status/{key}` (`federatedTeam#setFederationStatus`, added 4.22.45)
+
+Body `{ enabled: bool }`. Writes that app's own federation setting for the whole server, audited as `instance.app_federation_changed`. Same gate. **200**: every row, as above. **400**: unknown key. **422**: the app is not enabled.
+
+### `POST /ocm/teamhub/v1/call` and `POST /ocm/teamhub/v1/notify` (OCM capability `teamhub`)
+
+Not TeamHub routes: core's OCM endpoint, signed (RFC 9421), handed to `OcmEndpointListener`. `call` runs an allowlisted route on the owner as the remote member; `notify` raises a `federated_message` notification on the member's server. Payloads and refusals: `docs/federated-teams.md`.
+
+### Changed
+
+- **`circles_member` lookups for a local account** now require `instance = ''` (or NULL). A local account whose uid equals a member on another server is no longer treated as that member on any route.
+- **`GET /api/v1/teams/{teamId}` and the other allowlisted routes** answer a call from the gateway with the remote member as the session user, their level capped at Moderator.
+
+---
+
+## Integration register and deregister are CSRF-protected (changed 4.22.3)
+
+No route added or removed. DESIGN §2.315.
+
+- `POST /api/v1/ext/integrations/register` and `DELETE /api/v1/ext/integrations/{appId}` no longer carry `#[NoCSRFRequired]`. A script with an app password sends `OCS-APIRequest: true` (Nextcloud 34 and 35 accept it in place of the request token); without it, or without a request token from a browser, the call answers **412**. Register in process from `boot()` instead where possible.
+- No route that changes data skips the CSRF check; `RouteCsrfTest` pins it for every non-GET route.
+- Removed, none of them routed: `TeamController::repairCircleMembership`, `WidgetController` (its `/ext/widgets` and `/widget-registry` endpoints answered 404 already) and `WidgetService`.
 
 ---
 
@@ -118,25 +220,32 @@ Read-only. What other apps registered for the team through Nextcloud's Teams API
 
 ---
 
+## My week (added 4.22.59, changed 4.22.61)
+
+Working hours, workplaces and which times are for shifts, of **the caller**; no user id is accepted. Signed in, licence: People. DESIGN §2.338.
+
+- **`GET /api/v1/people/week`** answers `{ saved, work: [{ day, start, end, typeId, roomId, forShifts }], checkDays }`. Day 0 is Monday; times are minutes from midnight in the person's own time zone. `forShifts` says whether a shift may be planned in that time. `shiftMode` and `shiftTimes` of 4.22.59 are gone. `checkDays` are the days whose workplace was guessed after the hours changed in Nextcloud. When nothing was saved yet, `saved` is `false` and the older answers come along: `template` (the fourteen half-days) and `shiftUnavailable: [{ day, half }]`.
+- **`PUT /api/v1/people/week`** takes `{ work, checkDays }`, replaces the week and answers it. A time without `forShifts` counts as `true`. 400 when times overlap, an end is not later than the start or passes 23:59, or a workplace is missing or cannot be chosen. It also fills the fourteen half-days of `GET /api/v1/presence/template`. It does not touch Nextcloud's Availability: the browser writes that itself, before this call.
+- **Removed:** `PUT /api/v1/presence/template/cell`, `PUT /api/v1/presence/template/bulk`, `GET` and `PUT /api/v1/people/shift-availability`.
+- **Meeting suggestions:** an attendee under `unavailable` can have the reason `hours`, outside the working hours of the week they saved.
+
 ## The workplace default: the office, Monday to Friday (changed 4.20.12)
 
 No new route. DESIGN §2.265.
 
 - **`GET /api/v1/presence/template`** — every cell now carries **`is_default`**. A user who has never saved a template gets the default (the `office` type on days 0 to 4, both halves, no room, `updated_at: null`), every cell `is_default: true`. A saved template, empty or not, comes back as stored with `is_default: false`. If the instance has no usable `office` type (missing, busy or not selectable) there is no default and the old blank template is returned.
-- **`PUT /api/v1/presence/template/bulk`** and **`PUT /api/v1/presence/template/cell`** — the first save sets the user value `teamhub` / `presence_template_saved = 1`, after which the stored rows are the whole truth, including none. A save on top of the default first writes the default as rows, so a partial payload does not blank the days it leaves out. A bulk save of fourteen unchanged default cells is how the panel's *Keep this workplace* makes the default the user's own.
+- The two template `PUT` routes were removed in 4.22.59: the half-days follow from *My week* (below). The first save of a week sets the user value `teamhub` / `presence_template_saved = 1`, after which the stored rows are the whole truth, including none.
 - **`GET /api/v1/presence/slots`**, **`GET /api/v1/teams/{teamId}/presence`** and the meeting suggestions read the default for an unconfigured user as `source: 'template'` slots on every weekday half-day with no row of its own; those slots have `id: null`. Overrides and holidays are unchanged and still win.
 
-## A team can switch off Email all members (added 4.20.0)
+## Email all members follows the policy profile (added 4.20.0, changed 4.22.34)
 
-### `PUT /api/v1/teams/{teamId}/members/mail/config` (`team#saveMemberMailConfig`)
+DESIGN §2.260 and §2.330.
 
-Body `{ member_mail_enabled: bool }`. Team admin (level 8) or above, otherwise **403**. A missing or non-boolean value answers **400**. Returns `{ member_mail_enabled }`. Stored as app config `member_mail_enabled_<teamId>` = `"1"`/`"0"`; a team that never set it is **on**.
-
-There is no GET: each team row of **`GET /api/v1/teams`** now carries **`member_mail_enabled`** (bool), which is what the sidebar reads to hide the action and what Manage team → Settings reads for the switch.
-
-### `GET /api/v1/teams/{teamId}/members/mail` — now refuses when off
-
-Answers **403** when the team switched the action off. Membership is checked first, so a non-member still gets the 403 they always got and learns nothing about the setting. The frontend shows *Emailing all members is switched off for this team.* and reloads the team list.
+- **`PUT /api/v1/teams/{teamId}/members/mail/config` is gone** (4.22.34). A team has no switch of its own any more.
+- The policy field **`member_mail`** (bool, `enforced`) decides. It is in the field catalogue and in a profile's `values` like any other field: `true` is always on, `false` always off, absent is ungoverned. Ungoverned is on, except where the app config `member_mail_enabled_<teamId>` is still `"0"` from 4.20.0 to 4.22.33. Nothing writes that key now.
+- A change to a profile applies at once to every team that carries it; nothing is copied onto the team. The preview of applying a profile to a team lists the field.
+- Each team row of **`GET /api/v1/teams`** still carries **`member_mail_enabled`** (bool), which the sidebar reads to hide the action.
+- **`GET /api/v1/teams/{teamId}/members/mail`** answers **403** when the action is off. Membership is checked first, so a non-member learns nothing about the setting. The frontend shows *Emailing all members is switched off for this team.* and reloads the team list.
 
 ---
 
@@ -333,8 +442,6 @@ The Talk message links to `?team={teamId}&shiftRequest={id}`, which opens the te
 | `GET …/roster/stats/me?year=YYYY` | team member | **the caller's own** year. No uid is accepted, so this cannot read a colleague's. **Since 4.14.11 it spans every team** the caller has published shifts or hand-over requests in, not only `{teamId}`, and adds `teams: [{ teamId, teamName, total }]` (DESIGN §2.253) |
 | `GET …/roster/stats/team?year=YYYY` | **team admin** | the team's year plus a line per member. A comparison between colleagues is not a member's business |
 | `GET …/roster/shifts/{shiftId}/staffing` | **team admin** | who may be put on this shift, and what stands in each person's way |
-| `GET /api/v1/people/shift-availability` | signed in | **the caller's own** week, all fourteen cells |
-| `PUT /api/v1/people/shift-availability` | signed in | `{ cells: [{ dayOfWeek, halfDay, available }] }`, the caller's own |
 
 A statistics bucket is `{ plannedShifts, plannedMinutes, workedShifts, workedMinutes, upcomingShifts, upcomingMinutes, handoverRequests }`, with twelve `months` (January is 0) and a `total`. **Minutes, not hours** — rounding happens at the point of display, or a column of rounded figures stops adding up to its own total.
 
@@ -844,6 +951,7 @@ One row shape for every person search, from `PersonSearchService`:
 - `GET /api/v1/users/search?q=&teamId=` — unchanged filters (Nextcloud's collaborator search + TeamHub's invite types); every `user` row now carries `subline`. Rows of type `group` / `circle` / `email` / `federated` carry `subline: ""`.
 - `GET /api/v1/admin/users/search?q=` (admin) — **breaking for its two callers, both updated:** rows are `{id, type, displayName, subline, icon}` instead of `{uid, displayName}`; matches on display name **and** uid; the subline includes fields the person set to private.
 - `GET /api/v1/teams/{teamId}/members/all` — each member row gains `subline`.
+- `GET|POST /api/v1/admin/settings` — `morningBriefingMode` (4.22.68): `optout` (default), `optin` or `disabled`; app config `morning_briefing_mode`, also settable with `occ config:app:set`. Any other value on POST returns `400`, and any other stored value reads as `optout`. POST takes any subset of the settings. An `InvalidArgumentException` from a save is now `400` instead of `500`.
 - `GET|POST /api/v1/admin/settings` — new `personSublineFields` (comma list, canonical order; `none` stored for an empty choice) and read-only `personSublineFieldsAvailable` (`role, organisation, headline, manager, groups, email, uid`).
 
 The line is `PersonSublineService`'s: the administrator's fields in order, the first two filled in, groups as one value of up to three names. DESIGN §2.137.
@@ -1085,7 +1193,7 @@ Server-side, every action re-reads the item from its provider, re-checks the cal
 
 Labels are the **stored** ones plus `*Seeded`, so the client can apply the naming rule (`profileDisplayName()` / `templateDisplayName()` in `src/constants/policy.js`): a seeded key is translated, a renamed one is shown as the admin typed it.
 
-**`GET /api/v1/admin/maintenance/teams` gains `openproject` in 4.9.4** — per row, `{ projectId, projectIdentifier, projectName, host, stale, url }` for a team linked to an OpenProject project, `null` otherwise. `stale` is true when the link was made against a host other than the one `integration_openproject` is configured with now; `url` is the project's deep link on the link's host, or `null` without a host. Reported for any team holding a link row, whatever its template today. The grid shows it under the name and offers Unlink only on a linked row.
+**`GET /api/v1/admin/maintenance/teams` gains `openproject` in 4.9.4** — per row, `{ projectId, projectIdentifier, projectName, host, stale, url }` for a team linked to an OpenProject project, `null` otherwise. `stale` is true when the link was made against a host other than the OpenProject URL configured now; `url` is the project's deep link on the link's host, or `null` without a host. Reported for any team holding a link row, whatever its template today. The grid shows it under the name and offers Unlink only on a linked row.
 
 ### `DELETE /api/v1/admin/maintenance/teams/{teamId}/openproject-link` (4.9.4)
 
@@ -2642,18 +2750,19 @@ User-scoped UI preferences stored in `oc_preferences` under the `teamhub` app id
 
 **Response 200**:
 ```json
-{ "gettingStartedHint": true, "showBusyOnTeamCalendars": true, "morningBriefing": true }
+{ "gettingStartedHint": true, "showBusyOnTeamCalendars": true, "morningBriefing": true, "morningBriefingAllowed": true }
 ```
 
 - `showBusyOnTeamCalendars` (4.20.15) — whether the team calendar may show this user's busy times to their teammates (`busy_on_team_calendars` in `oc_preferences`, default `true`). Read by `GET …/calendar/busy-people` below. Not a security boundary: Nextcloud's own free/busy answers anyone who invites this user in Calendar. DESIGN §2.267.
-- `morningBriefing` (4.21.48) — whether this user gets the 07:00 morning briefing notification (`morning_briefing` in `oc_preferences`, default `true`; `'0'` is off). Read by `MorningBriefingService`. Only meaningful on a licensed instance, where the personal settings show the switch. DESIGN §2.311.
+- `morningBriefing` (4.21.48) — whether this user gets the 07:00 morning briefing notification (`morning_briefing` in `oc_preferences`; `'0'` is off, `'1'` on, unset follows the administrator's mode since 4.22.68). Read by `MorningBriefingService`. Only meaningful on a licensed instance, where the personal settings show the switch. DESIGN §2.311.
+- `morningBriefingAllowed` (4.22.68, read only) — `false` while the administrator has the briefing off for everyone (`morningBriefingMode` `disabled`); `morningBriefing` is then `false` too, whatever is stored, and the personal switch is hidden. DESIGN §2.342.
 - `gettingStartedHint` — whether to render the "Need help getting started?" callout above the sidebar help button. Defaults to `true` for every user including existing ones. The callout is additionally gated on the instance being unlicensed, since the help button it points at is itself licence-gated.
 
 ### `PUT /api/v1/preferences`
 
 **Auth**: any logged-in user (`#[NoAdminRequired]`). CSRF-protected — no `#[NoCSRFRequired]`.
 
-**Body**: `{ "gettingStartedHint"?: bool, "showBusyOnTeamCalendars"?: bool, "morningBriefing"?: bool }`. Only keys present in the body are written, so a future preference can be added without every caller sending the whole set. A non-boolean value returns `400`; `true`/`false`/`1`/`0`/`"true"`/`"false"` are all accepted.
+**Body**: `{ "gettingStartedHint"?: bool, "showBusyOnTeamCalendars"?: bool, "morningBriefing"?: bool }`. Only keys present in the body are written, so a future preference can be added without every caller sending the whole set. A non-boolean value returns `400`; `true`/`false`/`1`/`0`/`"true"`/`"false"` are all accepted. `morningBriefing` returns `403` while the briefing is off for everyone (4.22.68); the stored choice is kept.
 
 **Response 200**: the same envelope as the GET, reflecting the stored state.
 
@@ -3334,6 +3443,7 @@ Returns the full license status envelope for the License tab and the enforcement
   "seatEnforcement":      "none",
   "seatCap":              100,
   "seatLockAt":           120,
+  "partnerContract":      false,
   "reportState":          "not-required",
   "reportOverdueDays":    0,
   "reportLastOkAt":       null,
@@ -3348,6 +3458,7 @@ Returns the full license status envelope for the License tab and the enforcement
 **Field notes**:
 - **`enforcementLevel`** (`none` / `grace` / `soft-lock` / `unlicensed`) — temporal state, driven by JWT `exp` vs now. `grace` runs for `LicenseService::PAID_GRACE_DAYS = 14` past `exp` for a paid key (the Commercial Licence and Support Agreement's art. 13.4; **was 30 until 4.10.12**) and not at all for a trial (`is_trial`, art. 14.3): a trial is `soft-lock` from the moment it expires. The boundary is inclusive — on the fourteenth day a paid key is soft-locked.
 - **`seatEnforcement`** (added 4.4.0; `none` / `over-warn` / `over-lock`) — seat-count state. `count > seats` → `over-warn` (banner only); `count > ceil(1.2 × seats)` → `over-lock` (blocks new-Advanced creation + writes on existing Advanced surfaces). Unlimited tier (999999), missing `seats` claim on legacy JWTs, and unlicensed instances all resolve to `none`.
+- **`partnerContract`** (added 4.22.40) — `true` when the key carries the signed claim `partner: "nextcloud"`: sold through Nextcloud GmbH (DESIGN §2.332). Then `seatEnforcement` is always `none`, `seatCap`, `seatLockAt` are `null` and `seatsOverBy` is `0` (the user count is never checked); `seats` is the contract figure from the `licensed_users` claim (null when the key has none); `kind` is never `metered` and `reportState` is always `not-required`. The UI shows the figure without a member count and no sales actions; it never names the partner.
 - **`paidUntil`, `paidDaysRemaining`** (added 4.3.21) — new-model JWTs carry a `paid_until` claim. Legacy JWTs without it fall back to `paid_until = exp` so the API shape stays valid. **`graceDays`** (changed 4.10.12) is the window the key is *entitled to* — `14` for a paid key, `0` for a trial — computed by `LicenseService::graceDaysFor()`; the JWT's `grace_days` claim is no longer echoed or consulted.
 - **`lastTelemetryAt`, `lastTelemetryPayload`** — **removed in 4.13.30.** They were `null` on every instance from 4.4.0 onward (the daily-report writer was deleted and nothing replaced it), and no caller in `src/` ever read them. A client still reading them gets `undefined` rather than `null`; nothing else changes.
 - **`reportState`** (added 4.13.30; `not-required` / `ok` / `due` / `overdue` / `locked`) — where a **metered** licence sits on the member-reporting ladder, measured from the last accepted report (or from when the key was first seen). `not-required` for every other licence kind, which is the invariant an air-gapped instance relies on. The rungs are `LicenseService::REPORT_WARN_DAYS` (21), `REPORT_ESCALATE_DAYS` (32) and `REPORT_LOCK_DAYS` (45); the boundary is inclusive, so on the forty-fifth day the instance locks. **A trial never reaches `locked`** — it reports and is warned, but is never locked for silence.
@@ -3378,11 +3489,13 @@ Send the License tab's quote request to the licensing service, which files it wi
 
 **Request body**:
 ```json
-{ "kind": "licence", "email": "it@example.org", "country": "NL", "seats": 120, "supportPlan": "none", "message": "" }
+{ "kind": "licence", "email": "it@example.org", "company": "Example Org", "country": "NL", "address": "Street 1\n1234 AB City", "vatNumber": "NL123456789B01", "noVatNumber": false, "seats": 120, "supportPlan": "none", "message": "" }
 ```
 
 - `kind` — `licence` or `support`.
-- `country` — ISO 3166 alpha-2. No VAT number: VAT is checked by hand after the quotation is sent.
+- `company`, `address` — required since 4.22.51, up to 255 and 500 characters.
+- `country` — ISO 3166 alpha-2.
+- `vatNumber` — required for an EU country unless `noVatNumber` is `true`; checked against that country's format and sent on as VIES takes it (no separators, prefix added). Optional elsewhere, up to 32 characters. No VIES lookup: sales does that by hand. `400` field `vat_number`.
 - `seats` — required for `licence` (1 to 100000), ignored for `support`.
 - `supportPlan` — `none` (default, the Included level), `supported` or `priority`; `licence` only, ignored for `support`. `400` field `support_plan` for anything else.
 - `message` — up to 2000 characters.
@@ -3392,7 +3505,7 @@ The server adds `uuid` (Nextcloud `instanceid`), `members` (unique team members,
 **Response 201**: `{ "reference": "TH-2611-K7QM" }`.
 
 **Failures** (the error is a code; the License tab writes the sentence):
-- `400` `{ "error": "invalid", "field": "kind"|"email"|"country"|"seats"|"message" }`
+- `400` `{ "error": "invalid", "field": "kind"|"email"|"company"|"country"|"address"|"vat_number"|"seats"|"support_plan"|"message" }`
 - `429` `{ "error": "rate_limited" }`, from the receiver's throttle (or Nextcloud's own limiter)
 - `502` `{ "error": "unreachable"|"unavailable"|"rejected" }`. The dialog then offers the e-mail fallback.
 
@@ -4846,6 +4959,8 @@ The legacy single-registration route. **`php_class` is not accepted over HTTP**
 since 4.13.23 — a widget names a class TeamHub executes, so it must be
 registered in-process. `menu_item` over HTTP is unaffected. A `widget_iframe`
 is likewise registerable over HTTP, since it names a URL and no class.
+**CSRF-protected since 4.22.3**: a script sends `OCS-APIRequest: true` with its
+app password; the same for `DELETE /api/v1/ext/integrations/{appId}`.
 
 ### `GET /api/v1/admin/integrations/register` (4.13.17)
 
@@ -5005,7 +5120,7 @@ Phase 1 of the OpenProject integration. Design and security notes: `OPENPROJECT.
 | Status | `code` |
 |---|---|
 | 403 | `module_unlicensed` · `module_disabled` (4.9.16 — the OpenProject module gate, see below) |
-| 422 | `integration_not_installed` · `integration_disabled` · `integration_incompatible` · `host_not_configured` |
+| 422 | `host_not_configured` · `auth_method_unsupported` (the three `integration_*` codes were removed in 4.22.39) |
 | 412 | `user_not_connected` · `auth_failed` |
 | 403 | `permission_denied` (and the membership gate's own 403) |
 | 404 | `project_not_found` |
@@ -5021,19 +5136,18 @@ Body: `{ "error": "<sentence for the user>", "code", "administratorMessage" }`. 
 
 Per **user**, not per team. **Query**: `probe` (bool, default 0 — ask OpenProject `users/me`), `force` (bool — bypass the 60 s probe cache). Rate limit 30/min.
 
-**Response 200**: the capability array — `moduleLicensed`, `moduleEnabled`, `moduleAvailable` (4.9.16 — TeamHub's own module; the wizard hides its *OpenProject project* card on `moduleAvailable: false`), `integrationAppInstalled`, `integrationAppEnabled` (the official app's own state, not the module's), `hostConfigured`, `host`, `authMethod`, `userConnected`, `apiReachable` (`null` = not probed), `projectReadAvailable`, `workPackageReadAvailable`, `workPackageCreateAvailable`, `provisioningAvailable`, `openProjectUser`, `errorCode` (`module_unlicensed` / `module_disabled` first, then the app's codes in fixing order), `userMessage`, `administratorMessage`, `probed`, `checkedAt`. No secrets: the host is the URL users are sent to; the OpenProject user is the name they see in OpenProject's header. **Not module-gated** — it is how a client learns the module is off.
+**Response 200**: the capability array — `moduleLicensed`, `moduleEnabled`, `moduleAvailable` (4.9.16 — TeamHub's own module; the wizard hides its *OpenProject project* card on `moduleAvailable: false`), `hostConfigured`, `host`, `authMethod`, `userConnected`, `apiReachable` (`null` = not probed), `projectReadAvailable`, `workPackageReadAvailable`, `workPackageCreateAvailable`, `provisioningAvailable`, `openProjectUser`, `errorCode` (`module_unlicensed` / `module_disabled` first, then the connection's codes in fixing order), `userMessage`, `administratorMessage`, `probed`, `checkedAt`. No secrets: the host is the URL users are sent to; the OpenProject user is the name they see in OpenProject's header. **Not module-gated** — it is how a client learns the module is off. **4.22.39:** `integrationAppInstalled`, `integrationAppEnabled` and `transport` are gone with the official app's route (DESIGN §2.331).
 
-### `GET /api/v1/openproject/connection`  *(added 4.13.5; `transport` added 4.13.21)*
+### `GET /api/v1/openproject/connection`  *(added 4.13.5; `transport` added 4.13.21, removed 4.22.39)*
 
 Where the **current user** stands with TeamHub's own OpenProject connection, for the personal settings panel. Module-gated; 401 without a session. `POST` on the same path begins the authorization and answers the OpenProject URL to send the browser to (a JSON answer rather than a redirect, so the panel can show a reason instead of navigating into a 422); `DELETE` disconnects.
 
-**Response 200**: `{ "configured", "methodSupported", "transport", "authMethod", "host", "connected", "openProjectUser" }`.
+**Response 200**: `{ "configured", "methodSupported", "authMethod", "host", "connected", "openProjectUser" }`.
 
-- **`configured` answers a narrower question than it looks** — it is about **TeamHub's own** OAuth client, so it is `false` on a working instance whose OpenProject runs through the official `integration_openproject` app. Reading it as "OpenProject is set up here" is what caused the 4.13.21 bug; use `transport` for that.
-- **`transport`** (4.13.21) — `direct` or `integration_app`, from `OpenProjectTransportSelector::forUser()`. The panel needs it because the two cases want opposite things: on `direct` it offers its own Connect button, on `integration_app` it points at `/settings/user/openproject`, because the official app owns the tokens and a credential written here would be read by nothing. DESIGN §2.198.
+- **`configured`** — whether TeamHub's OpenProject connection is set up (a host, plus an OAuth2 client for that method). Since 4.22.39 it is the only connection, so `false` means OpenProject is not available here; the panel hides its OpenProject section. The `transport` field (4.13.21, `direct` or `integration_app`) was removed with the official app's route (DESIGN §2.331).
 - No secrets: `host` is the URL users are sent to, `openProjectUser` the name they see in OpenProject's own header. The OAuth client secret is never returned by any route.
 
-**Where a user connects is `/settings/user/teamhub#openproject`**, TeamHub's own section — not the official app's page, which on a `direct` instance may not exist at all. `personalSettingsUrl()` in `src/lib/openProject.js` is the single source of that link.
+**Where a user connects is `/settings/user/teamhub#openproject`**, TeamHub's own section. `personalSettingsUrl()` in `src/lib/openProject.js` is the single source of that link.
 
 ### `GET /api/v1/openproject/projects`
 
@@ -5266,6 +5380,12 @@ The grid of teams made in Contacts, on the Teams page, by occ or by a provisioni
 **4.11.34 — the customer sets what happens, and the creator group no longer decides.** `teamAdoptionMode` (app config, on `GET`/`POST /api/v1/admin/settings` as `teamAdoptionMode`) takes `accept`, `review` or `decline`, `review` being the default and what an unrecognised value clamps to. `accept` and `decline` decide in the sweep itself, with `route: 'auto'`, `decidedBy: ''` and no request opened; `decline` stores its own reason and notifies the owner with `team_adoption_declined`. Both apply to a `scim` candidate too. Under `review` the three remaining routes are unchanged (desk queue, administrators' My Work, the grid alone). This retires the rule that an instance with no team creator group adopted every such team by itself — that estate now chooses `accept` explicitly. See DESIGN §2.168.
 
 **4.11.35 — what `accept` applies.** `teamAdoptionTemplate` and `teamAdoptionProfile` ride `GET`/`POST /api/v1/admin/settings` beside the mode (length-capped on write; resolved at the point of use, so a deleted template or profile falls back to `collaboration` / `internal`). `decideByItself()` writes the pair onto the adoption row before deciding, exactly as the grid writes a pair a person chose, so the row reports what was applied. A team with **no owner and no decider** — every automatic acceptance of a `scim` candidate — is now classified under `PolicyService::ACTOR_SYSTEM` (`app:teamhub`); before this it reached `assignAtCreation()` with an empty actor, which returns at its no-session guard, and the team was left unclassified. See DESIGN §2.169.
+
+**4.22.42 — a rule per source (DESIGN §2.333, `docs/team-adoption-per-source.md`).**
+- `GET`/`POST /api/v1/admin/settings` carry `teamAdoptionRules`: `{ people|scim|collectives|app: { mode, template, profile, since } }` on read; on write, the same object (a JSON string in the form body) with `mode` (`accept|review|decline|ignore`), `template` and `profile`; `since` is server-set when a source is switched on from `ignore`. Unknown sources and modes are ignored. Switching a source to `ignore` withdraws its pending rows (`status: withdrawn`, kept as the record). The single `teamAdoptionMode|Template|Profile` keys are no longer written; people and SCIM fall back to them until a rule is saved. Collectives and other apps default to `ignore`.
+- `GET /api/v1/team-adoptions` adds `rules` (`{ source: mode }`) beside `mode` (which now reports the `people` rule), and every `row` adds `source` (`people|scim|collectives|app`, `''` on rows written before 4.22.42).
+- `GET /api/v1/teams/{teamId}/archive/status` returns `{ pending, claimedBy }`: `claimedBy` is `collectives` | `app` when another app claims the team's circle, else `null`. Manage team then shows *Remove from TeamHub* instead of *Delete team*.
+- `GET /api/v1/admin/maintenance/teams` adds `claimed_by` per row, same values. `DELETE /api/v1/teams/{teamId}` and `DELETE /api/v1/admin/maintenance/orphaned-teams/{teamId}` on a claimed team remove it from TeamHub: TeamHub-made resources are destroyed, everything else is forgotten, the circle and the collective stay. The response shapes are unchanged.
 
 ## Directory groups waiting for a team (added 4.11.32)
 

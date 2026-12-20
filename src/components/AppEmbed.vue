@@ -1368,8 +1368,14 @@ export default {
     justify-content: flex-end;
 }
 
-.app-embed__bar-select {
+/* Three times: NcSelect sets `min-width: 260px` with three classes and loads later. Also, the Tables app leaves an unscoped `.v-select.select { width: 100% }`
+   on the page, which gave this select a line of its own (v4.22.52). */
+.app-embed__bar-select.app-embed__bar-select.app-embed__bar-select {
     cursor: pointer;
+    flex: 0 0 auto;
+    width: 160px;
+    min-width: 0;
+    margin: 0;
     margin-inline-end: 4px;
 }
 

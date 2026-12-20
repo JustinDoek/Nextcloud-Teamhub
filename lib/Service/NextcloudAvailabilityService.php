@@ -12,6 +12,10 @@ use Psr\Log\LoggerInterface;
  * Nextcloud combines the user's VAVAILABILITY working hours, absences and
  * calendar busy periods. TeamHub does not duplicate working-hour settings.
  *
+ * Found 2026-12-20 on Nextcloud 35.0.3 (DESIGN §2.337): the server behind
+ * `checkAvailability()` does not load the working hours, so the verdict is
+ * about appointments only until that is fixed upstream.
+ *
  * A null verdict means the attendee cannot be evaluated (missing email,
  * calendar error, or no result); callers must NEVER interpret it as free.
  * Call with short, actual meeting windows, not whole half-days: a user who

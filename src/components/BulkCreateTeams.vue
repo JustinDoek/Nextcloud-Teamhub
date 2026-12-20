@@ -49,7 +49,7 @@
 									:class="{ 'btc__input--error': !!row.error }"
 									:placeholder="t('teamhub', 'Team name')"
 									maxlength="120"
-									@input="row.error = ''"
+									@update:model-value="row.error = ''"
 									label-outside />
 								<!-- The server's reason, on the row that caused
 								     it. A list of messages above the table

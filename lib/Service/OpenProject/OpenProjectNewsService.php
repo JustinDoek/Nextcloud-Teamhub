@@ -9,7 +9,7 @@ use OCA\TeamHub\Db\OpenProjectNewsMirrorMapper;
 use OCA\TeamHub\Db\TeamOpenProjectLink;
 use OCA\TeamHub\Db\TeamOpenProjectLinkMapper;
 use OCA\TeamHub\Exception\OpenProjectException;
-use OCP\IConfig;
+use OCA\TeamHub\Service\OpenProject\Transport\OpenProjectCredentialStore;
 use OCP\IUserManager;
 use OCP\L10N\IFactory;
 use Psr\Log\LoggerInterface;
@@ -70,7 +70,7 @@ class OpenProjectNewsService {
         private MessageMapper               $messageMapper,
         private OpenProjectSyncHealth       $health,
         private OpenProjectMessages         $messages,
-        private IConfig                     $config,
+        private OpenProjectCredentialStore  $credentials,
         private IUserManager                $userManager,
         private IFactory                    $l10nFactory,
         private LoggerInterface             $logger,
@@ -401,8 +401,8 @@ class OpenProjectNewsService {
 
     /**
      * The mirrored post's author: the OpenProject author's Nextcloud account
-     * when they have connected one (the official app stores their OpenProject
-     * user id per account), otherwise whoever linked the team.
+     * when they have connected one (TeamHub records their OpenProject user id
+     * per account, v4.22.39), otherwise whoever linked the team.
      *
      * @param array<string, mixed> $n
      * @param array<string, mixed> $link
@@ -411,7 +411,7 @@ class OpenProjectNewsService {
         $opUserId = $n['authorId'] ?? null;
         if ($opUserId !== null && (int)$opUserId > 0) {
             try {
-                $uids = $this->config->getUsersForUserValue(OpenProjectClient::INTEGRATION_APP_ID, 'user_id', (string)(int)$opUserId);
+                $uids = $this->credentials->usersForOpenProjectUserId((int)$opUserId);
                 foreach ($uids as $uid) {
                     if ($this->userManager->userExists((string)$uid)) {
                         return (string)$uid;

@@ -4,6 +4,7 @@
         :class="{
             'teamhub-home-view--editing': editMode,
             'teamhub-home-view--mobile': isMobile || isTablet,
+            'teamhub-home-view--tablet': isTablet,
         }">
 
         <!-- Edit mode hint banner
@@ -342,7 +343,7 @@
 
             <!-- Calendar widget -->
             <grid-item
-                v-if="resources.calendar && resources.calendar.length > 0 && getGridItem('widget-calendar')"
+                v-if="activeWidgetIds.has('widget-calendar') && getGridItem('widget-calendar')"
                 v-bind="getGridItem('widget-calendar')"
                 class="teamhub-grid-item"
                 :class="{ 'teamhub-grid-item--editing': editMode }">
@@ -362,7 +363,9 @@
                     <div class="teamhub-widget-header">
                         <Calendar :size="ICON_LARGE" />
                         <h2 class="teamhub-widget-title">{{ t('teamhub', 'Upcoming events') }}</h2>
-                        <NcActions class="teamhub-widget-actions">
+                        <!-- v4.22.19 — a team another server owns: these write to the
+                             owner's calendar; the person's copy is edited in Calendar. -->
+                        <NcActions v-if="!resources.remote" class="teamhub-widget-actions">
                             <NcActionButton close-after-click @click="$emit('add-event')">
                                 <template #icon><CalendarPlus :size="ICON_BODY" /></template>
                                 {{ t('teamhub', 'Add event') }}
@@ -413,7 +416,10 @@
                         <CardText :size="ICON_LARGE" />
                         <h2 class="teamhub-widget-title">{{ t('teamhub', 'Upcoming tasks') }}</h2>
                         <NcActions class="teamhub-widget-actions">
-                            <NcActionButton close-after-click v-if="resources.deck && resources.deck.length > 0" @click="$emit('add-deck-task')">
+                            <!-- v4.22.19: not for boards another server shared; the quick-add
+                                 form writes through Deck's REST route, which answers only for
+                                 boards kept here. New cards go in Deck itself. -->
+                            <NcActionButton close-after-click v-if="resources.deck && resources.deck.length > 0 && !resources.remote" @click="$emit('add-deck-task')">
                                 <template #icon><CheckboxMarkedOutline :size="ICON_BODY" /></template>
                                 {{ t('teamhub', 'Create Deck task') }}
                             </NcActionButton>
@@ -560,7 +566,7 @@
 
             <!-- Files Center widget — Favourite / Recent / Shared in one tabbed widget -->
             <grid-item
-                v-if="resources.files && getGridItem('widget-files-center')"
+                v-if="activeWidgetIds.has('widget-files-center') && getGridItem('widget-files-center')"
                 v-bind="getGridItem('widget-files-center')"
                 class="teamhub-grid-item"
                 :class="{ 'teamhub-grid-item--editing': editMode }">
@@ -1225,14 +1231,14 @@
                 </div>
 
                 <!-- Calendar -->
-                <div v-if="getGridItem('widget-calendar') && resources.calendar && resources.calendar.length > 0" class="teamhub-tablet-widget">
+                <div v-if="getGridItem('widget-calendar') && activeWidgetIds.has('widget-calendar')" class="teamhub-tablet-widget">
                     <div class="teamhub-tablet-widget__header">
                         <button v-if="teamPreset?.mode !== 'enforce'" type="button" class="teamhub-tablet-widget__collapse" :aria-expanded="String(!isCollapsed('widget-calendar'))" @click="toggleCollapse('widget-calendar')">
                             <Calendar :size="ICON_BODY" />
                             <span>{{ t('teamhub', 'Upcoming events') }}</span>
                             <ChevronDown :size="ICON_BODY" class="teamhub-tablet-widget__chevron" :class="{ 'teamhub-tablet-widget__chevron--collapsed': isCollapsed('widget-calendar') }" />
                         </button>
-                        <NcActions class="teamhub-tablet-widget__actions">
+                        <NcActions v-if="!resources.remote" class="teamhub-tablet-widget__actions">
                             <NcActionButton close-after-click @click="$emit('add-event')">
                                 <template #icon><CalendarPlus :size="ICON_BODY" /></template>
                                 {{ t('teamhub', 'Add event') }}
@@ -1263,7 +1269,7 @@
                             <ChevronDown :size="ICON_BODY" class="teamhub-tablet-widget__chevron" :class="{ 'teamhub-tablet-widget__chevron--collapsed': isCollapsed('widget-deck') }" />
                         </button>
                         <NcActions class="teamhub-tablet-widget__actions">
-                            <NcActionButton close-after-click v-if="resources.deck && resources.deck.length > 0" @click="$emit('add-deck-task')">
+                            <NcActionButton close-after-click v-if="resources.deck && resources.deck.length > 0 && !resources.remote" @click="$emit('add-deck-task')">
                                 <template #icon><CheckboxMarkedOutline :size="ICON_BODY" /></template>
                                 {{ t('teamhub', 'Create Deck task') }}
                             </NcActionButton>
@@ -1337,7 +1343,7 @@
                 </div>
 
                 <!-- Files Center — tabbed widget -->
-                <div v-if="getGridItem('widget-files-center') && resources.files" class="teamhub-tablet-widget">
+                <div v-if="getGridItem('widget-files-center') && activeWidgetIds.has('widget-files-center')" class="teamhub-tablet-widget">
                     <div class="teamhub-tablet-widget__header">
                         <button v-if="teamPreset?.mode !== 'enforce'" type="button" class="teamhub-tablet-widget__collapse" :aria-expanded="String(!isCollapsed('widget-files-center'))" @click="toggleCollapse('widget-files-center')">
                             <Folder :size="ICON_BODY" />
@@ -1843,6 +1849,9 @@ export default {
     computed: {
         ...mapState([
             'currentTeamId', 'resources', 'members',
+            // v4.22.16 — a team another server owns shows only the widgets
+            // its owner serves (computeActiveWidgetIds, REMOTE_TEAM_WIDGETS).
+            'currentTeamIsRemote',
             // v4.20.8 — gates the Free room now action.
             'licensed',
             // v4.20.5 — for the Communication widget's Meet now item.
@@ -1898,6 +1907,7 @@ export default {
             // v4.9.5 — or an OpenProject team: the widget then lists the
             // project's work packages by due date (DeckWidget's third source).
             return !!((this.resources.deck && this.resources.deck.length > 0)
+                || this.resources.unavailable?.deck
                 || (this.resources.tasks && this.resources.calendar && this.resources.calendar.length > 0)
                 || this.showOpenProjectWidgets)
         },
@@ -2182,6 +2192,10 @@ export default {
         },
 
         isTeamAdmin() {
+            // v4.22.16 - on a team another server owns, managing, inviting
+            // and creating pages are the owner's routes, not federated
+            // (appinfo/federation-routes.json): hidden, not left to fail.
+            if (this.currentTeamIsRemote) return false
             if (!this.members?.length) return false
             const uid = getCurrentUser()?.uid
             if (!uid) return false
@@ -2190,6 +2204,7 @@ export default {
         },
 
         isTeamModerator() {
+            if (this.currentTeamIsRemote) return false
             if (!this.members?.length) return false
             const uid = getCurrentUser()?.uid
             if (!uid) return false
@@ -2726,6 +2741,13 @@ export default {
     overflow: hidden;
 }
 
+/* v4.22.52 — on a tablet the page scrolls, not this box (TeamView's
+   `--flow`): as tall as its content, nothing clipped. */
+.teamhub-home-view--tablet {
+    height: auto;
+    overflow: visible;
+}
+
 .teamhub-home-view--editing {
     background-image: repeating-linear-gradient(
         180deg,
@@ -3055,36 +3077,25 @@ export default {
 
 /*
  * 60/40 side-by-side layout for landscape viewports ≤ 1200px.
- * The .teamhub-home-view--mobile class already zeroes padding and
- * sets overflow:hidden on the wrapper — the tablet layout then fills
- * that space with a flex row.
+ * v4.22.52 — both columns are as tall as their content and the page around
+ * them scrolls (TeamView's `--flow`). The widget column never gets narrower
+ * than 300px: with the navigation open on a 1024px screen, 40% was 283px and
+ * cut the widgets' own tabs off.
  */
 .teamhub-tablet-layout {
-    display: flex;
-    flex-direction: row;
-    height: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(300px, 40%);
     width: 100%;
-    overflow: hidden;
     background: var(--color-main-background);
 }
 
 .teamhub-tablet-stream {
-    flex: 0 0 60%;
     min-width: 0;
-    height: 100%;
-    overflow-y: auto;
-    overflow-x: hidden;
-    -webkit-overflow-scrolling: touch;
     border-inline-end: 1px solid var(--color-border);
 }
 
 .teamhub-tablet-widgets {
-    flex: 0 0 40%;
     min-width: 0;
-    height: 100%;
-    overflow-y: auto;
-    overflow-x: hidden;
-    -webkit-overflow-scrolling: touch;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -3095,7 +3106,7 @@ export default {
 /* v3.104.1 — take the full width when the message stream column is hidden
    because Messages is disabled for the team. */
 .teamhub-tablet-widgets--full {
-    flex: 1 1 100%;
+    grid-column: 1 / -1;
 }
 
 /* ─── Individual tablet widget card ───────────────────────── */
@@ -3143,7 +3154,9 @@ export default {
     outline-offset: -2px;
 }
 
-.teamhub-tablet-widget__collapse span {
+/* The title only. MDI icons are spans too, and one that grows pushes the title
+   to the middle of the header. */
+.teamhub-tablet-widget__collapse > span:not(.material-design-icon) {
     flex: 1 1 auto;
     overflow: hidden;
     text-overflow: ellipsis;

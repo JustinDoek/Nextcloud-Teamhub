@@ -57,6 +57,7 @@ class PreferencesController extends Controller {
         IRequest $request,
         private IConfig $config,
         private IUserSession $userSession,
+        private \OCA\TeamHub\Federation\FederatedSharingPreferences $federatedSharing,
     ) {
         parent::__construct($appName, $request);
     }
@@ -64,7 +65,7 @@ class PreferencesController extends Controller {
     /**
      * GET /api/v1/preferences
      *
-     * @return JSONResponse{gettingStartedHint: bool, showBusyOnTeamCalendars: bool, morningBriefing: bool}
+     * @return JSONResponse{gettingStartedHint: bool, showBusyOnTeamCalendars: bool, morningBriefing: bool, morningBriefingAllowed: bool, federatedTeamsEnabled: bool, sharePresenceWithOtherServers: bool, shareContactWithOtherServers: bool}
      */
     #[NoAdminRequired]
     public function getPreferences(): JSONResponse {
@@ -122,7 +123,7 @@ class PreferencesController extends Controller {
      * CSRF-protected (no #[NoCSRFRequired]) — this is a state-changing
      * request and @nextcloud/axios sends the request token automatically.
      *
-     * @return JSONResponse{gettingStartedHint: bool, showBusyOnTeamCalendars: bool, morningBriefing: bool}
+     * @return JSONResponse{gettingStartedHint: bool, showBusyOnTeamCalendars: bool, morningBriefing: bool, morningBriefingAllowed: bool, federatedTeamsEnabled: bool, sharePresenceWithOtherServers: bool, shareContactWithOtherServers: bool}
      */
     #[NoAdminRequired]
     public function savePreferences(): JSONResponse {
@@ -168,13 +169,20 @@ class PreferencesController extends Controller {
                 $val ? '1' : '0',
             );
         }
-        // v4.21.48 — the 07:00 briefing (DESIGN §2.311). On by default.
+        // v4.21.48 — the 07:00 briefing (DESIGN §2.311). Until somebody
+        // chooses, the administrator's mode decides (v4.22.68, §2.342).
         if (array_key_exists('morningBriefing', $body)) {
             $val = filter_var($body['morningBriefing'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
             if ($val === null) {
                 return new JSONResponse(
                     ['error' => 'morningBriefing must be a boolean'],
                     Http::STATUS_BAD_REQUEST,
+                );
+            }
+            if ($this->briefingMode() === MorningBriefingService::MODE_DISABLED) {
+                return new JSONResponse(
+                    ['error' => 'The morning briefing is switched off by the administrator'],
+                    Http::STATUS_FORBIDDEN,
                 );
             }
             $this->config->setUserValue(
@@ -185,14 +193,33 @@ class PreferencesController extends Controller {
             );
         }
 
+        // v4.22.18 (DESIGN §2.326) - what members of my teams on other
+        // servers may see. Both off by default.
+        foreach (['sharePresenceWithOtherServers' => 'setPresence', 'shareContactWithOtherServers' => 'setContact'] as $key => $setter) {
+            if (!array_key_exists($key, $body)) {
+                continue;
+            }
+            $val = filter_var($body[$key], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE);
+            if ($val === null) {
+                return new JSONResponse(['error' => $key . ' must be a boolean'], Http::STATUS_BAD_REQUEST);
+            }
+            $this->federatedSharing->$setter($uid, $val);
+        }
+
         return new JSONResponse($this->currentPreferences($uid));
+    }
+
+    private function briefingMode(): string {
+        return MorningBriefingService::modeFrom(
+            (string)$this->config->getAppValue(Application::APP_ID, MorningBriefingService::CONFIG_MODE, ''),
+        );
     }
 
     /**
      * Every preference this controller owns, read for one user. One place, so
      * GET and PUT cannot answer different shapes.
      *
-     * @return array{gettingStartedHint: bool, showBusyOnTeamCalendars: bool, morningBriefing: bool}
+     * @return array{gettingStartedHint: bool, showBusyOnTeamCalendars: bool, morningBriefing: bool, morningBriefingAllowed: bool, federatedTeamsEnabled: bool, sharePresenceWithOtherServers: bool, shareContactWithOtherServers: bool}
      */
     private function currentPreferences(string $uid): array {
         return [
@@ -208,12 +235,23 @@ class PreferencesController extends Controller {
                 self::PREF_SHOW_BUSY,
                 '1',
             ) !== '0',
-            'morningBriefing' => $this->config->getUserValue(
+            'morningBriefing' => MorningBriefingService::wants($this->briefingMode(), $this->config->getUserValue(
                 $uid,
                 Application::APP_ID,
                 MorningBriefingService::PREF_ENABLED,
-                '1',
-            ) !== '0',
+                '',
+            )),
+            // False hides the switch: what cannot apply is not offered.
+            'morningBriefingAllowed' => $this->briefingMode() !== MorningBriefingService::MODE_DISABLED,
+            // v4.22.18 - the section is shown only while the administrator
+            // lets teams cross servers; what cannot apply is hidden.
+            'federatedTeamsEnabled' => $this->config->getAppValue(
+                Application::APP_ID,
+                \OCA\TeamHub\Service\FederatedTeamService::CONFIG_KEY,
+                '0',
+            ) === '1',
+            'sharePresenceWithOtherServers' => $this->federatedSharing->sharesPresence($uid),
+            'shareContactWithOtherServers'  => $this->federatedSharing->sharesContact($uid),
         ];
     }
 }

@@ -10,7 +10,7 @@
         </div>
         <NcNoteCard v-else-if="error" type="error">
             {{ error }}
-            <template #action>
+            <template #actions>
                 <NcButton variant="secondary" @click="load">{{ t('teamhub', 'Try again') }}</NcButton>
             </template>
         </NcNoteCard>
@@ -790,7 +790,7 @@ export default {
 /* Grid children default to `min-width: auto` as well, so each one says it
    may shrink. Without this the track minimums above do nothing. */
 .roster-dialog__role,
-.roster-dialog__shift,
+.roster-dialog__line .roster-dialog__shift.roster-dialog__shift,
 .roster-dialog__count {
     min-width: 0;
 }

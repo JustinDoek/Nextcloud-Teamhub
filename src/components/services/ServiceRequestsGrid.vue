@@ -71,7 +71,7 @@
 
 		<NcNoteCard v-if="error" type="error">
 			{{ error }}
-			<template #action>
+			<template #actions>
 				<NcButton variant="secondary" @click="reload">{{ t('teamhub', 'Try again') }}</NcButton>
 			</template>
 		</NcNoteCard>
@@ -606,7 +606,7 @@ export default {
 	min-width: 0;
 }
 
-.svc-grid__filter {
+.svc-grid__filters .svc-grid__filter.svc-grid__filter {
 	flex: 0 1 200px;
 	min-width: 0;
 }

@@ -124,52 +124,6 @@ class PresenceUserController extends Controller {
         }
     }
 
-    /**
-     * PUT /api/v1/presence/template/bulk
-     * Save all 14 template cells at once, then materialise once.
-     * Body: { cells: [{ day_of_week, half_day, presence_type_id, location_room_id }] }
-     * Returns the full template (same shape as GET /presence/template).
-     */
-    #[NoAdminRequired]
-    public function saveTemplateBulk(array $cells = []): JSONResponse {
-        try {
-            $userId = $this->requireUserId();
-            $result = $this->templateService->setBulk($userId, $cells);
-            return new JSONResponse($result);
-        } catch (\Throwable $e) {
-            return $this->mapError($e, 'saveTemplateBulk');
-        }
-    }
-
-    /**
-     * PUT /api/v1/presence/template/cell
-     * Upsert a single cell in the user's week template, then trigger
-     * immediate re-materialisation.
-     *
-     * Body: { day_of_week: 0–6, half_day: 0|1, presence_type_id: int|null, location_room_id: int|null }
-     * Pass presence_type_id=null to clear the cell.
-     */
-    #[NoAdminRequired]
-    public function setTemplateCell(
-        int  $day_of_week,
-        int  $half_day,
-        ?int $presence_type_id = null,
-        ?int $location_room_id = null,
-    ): JSONResponse {
-        try {
-            $userId = $this->requireUserId();
-            $result = $this->templateService->setCell($userId, [
-                'day_of_week'      => $day_of_week,
-                'half_day'         => $half_day,
-                'presence_type_id' => $presence_type_id,
-                'location_room_id' => $location_room_id,
-            ]);
-            return new JSONResponse($result);
-        } catch (\Throwable $e) {
-            return $this->mapError($e, 'setTemplateCell');
-        }
-    }
-
     // =========================================================================
     // Slots — /api/v1/presence/slots
     // =========================================================================

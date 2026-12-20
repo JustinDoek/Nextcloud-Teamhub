@@ -50,7 +50,7 @@
                         :placeholder="t('teamhub', 'Short summary of the feedback')"
                         maxlength="200"
                         required
-                        @input="clearError('subject')"
+                        @update:model-value="clearError('subject')"
                         label-outside />
                     <span v-if="errors.subject" class="feedback-modal__error">{{ errors.subject }}</span>
                 </div>
@@ -68,7 +68,7 @@
                         maxlength="5000"
                         rows="6"
                         required
-                        @input="clearError('body')"
+                        @update:model-value="clearError('body')"
                         label-outside />
                     <span v-if="errors.body" class="feedback-modal__error">{{ errors.body }}</span>
                 </div>
@@ -85,7 +85,7 @@
                         type="email"
                         :placeholder="t('teamhub', 'So we can follow up with you')"
                         maxlength="254"
-                        @input="clearError('contact')"
+                        @update:model-value="clearError('contact')"
                         label-outside />
                     <span v-if="errors.contact" class="feedback-modal__error">{{ errors.contact }}</span>
                 </div>

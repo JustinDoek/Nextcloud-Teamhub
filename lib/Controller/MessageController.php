@@ -497,6 +497,9 @@ class MessageController extends Controller {
         try {
             $message = $this->messageService->pinMessage($teamId, $messageId);
             return new JSONResponse($message);
+        } catch (AccessDeniedException $e) {
+            // v4.22.12 — a member below the team's manage level: 403, not 400.
+            return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_FORBIDDEN);
         } catch (\Exception $e) {
             return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
         }
@@ -507,6 +510,9 @@ class MessageController extends Controller {
         try {
             $message = $this->messageService->unpinMessage($teamId, $messageId);
             return new JSONResponse($message);
+        } catch (AccessDeniedException $e) {
+            // v4.22.12 — a member below the team's manage level: 403, not 400.
+            return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_FORBIDDEN);
         } catch (\Exception $e) {
             return new JSONResponse(['error' => $e->getMessage()], Http::STATUS_BAD_REQUEST);
         }

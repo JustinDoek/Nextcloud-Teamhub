@@ -89,6 +89,8 @@
                                     target="_blank"
                                     rel="noopener"
                                     class="activity-feed__link"
+                                    :aria-label="openLabel(item)"
+                                    :title="openLabel(item)"
                                     @click="onItemOpen($event, item)">
                                     <OpenInNew :size="ICON_INLINE" />
                                 </a>
@@ -307,6 +309,14 @@ export default {
             return this.itemTarget(item)?.type === 'file'
                 ? t('teamhub', 'Open with the team conversation')
                 : t('teamhub', 'Open in TeamHub')
+        },
+
+        /**
+         * The icon link's name. `escape: false` because Vue escapes the
+         * attribute itself; t() on top of that reads out "&amp;".
+         */
+        openLabel(item) {
+            return t('teamhub', 'Open {title}', { title: { value: item.subjectText, escape: false } })
         },
 
         /**

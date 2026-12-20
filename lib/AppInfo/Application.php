@@ -90,6 +90,19 @@ class Application extends App implements IBootstrap {
             \OCA\TeamHub\Listener\PeopleProfileSectionListener::class,
         );
 
+        // v4.22.16 (DESIGN §2.325): teams shared with other servers. TeamHub
+        // advertises the `teamhub` OCM capability while *Teams from other
+        // servers* is on, and answers the signed calls another server's
+        // TeamHub makes for its members through FederationGateway.
+        $context->registerEventListener(
+            \OCP\OCM\Events\LocalOCMDiscoveryEvent::class,
+            \OCA\TeamHub\Federation\OcmDiscoveryListener::class,
+        );
+        $context->registerEventListener(
+            \OCP\OCM\Events\OCMEndpointRequestEvent::class,
+            \OCA\TeamHub\Federation\OcmEndpointListener::class,
+        );
+
         // Register notification notifier.
         $context->registerNotifierService(Notifier::class);
 
@@ -134,7 +147,9 @@ class Application extends App implements IBootstrap {
         $context->registerEventListener(UserCreatedEvent::class, PeopleAccountCreatedListener::class);
 
         // Attempt ownership transfer before a resource owner's account is deleted.
-        $context->registerEventListener(BeforeUserDeletedEvent::class, UserDeletedListener::class);
+        // Priority 100: before DAV's UserEventsListener lists the departing
+        // user's calendars for deletion (4.22.7, see UserDeletedListener).
+        $context->registerEventListener(BeforeUserDeletedEvent::class, UserDeletedListener::class, 100);
 
         // Cancel RoomVox bookings when their calendar event is deleted.
         // Wire to both "deleted" and "moved-to-trash" events because NC's

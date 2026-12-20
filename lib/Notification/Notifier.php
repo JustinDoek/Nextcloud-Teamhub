@@ -310,6 +310,39 @@ class Notifier implements INotifier {
                 return $notification;
             }
 
+            // v4.22.16 (DESIGN §2.325) — a message posted in a team another
+            // server owns, raised here by RemoteNotificationService when that
+            // server told us. The author has no account here, so they are a
+            // highlight with the owning server, never a `user` object, which
+            // would draw a local account of the same name.
+            case 'federated_message': {
+                $params     = $notification->getSubjectParameters();
+                $l          = $this->l10nFactory->get('teamhub', $languageCode);
+                $authorName = (string)($params['author'] ?? '') !== '' ? (string)$params['author'] : $l->t('Someone');
+                $teamName   = (string)($params['team'] ?? '') !== '' ? (string)$params['team'] : $l->t('a team');
+                $subject    = (string)($params['subject'] ?? '');
+
+                // TRANSLATORS: {author} is a person, {team} a team that belongs to another Nextcloud server
+                $notification->setRichSubject($l->t('New message from {author} in {team}'), [
+                    'author' => ['type' => 'highlight', 'id' => 'author', 'name' => $authorName],
+                    'team'   => ['type' => 'highlight', 'id' => (string)($params['teamId'] ?? 'team'), 'name' => $teamName],
+                ]);
+                $notification->setParsedSubject($l->t('New message from %1$s in %2$s', [$authorName, $teamName]));
+                if ($subject !== '') {
+                    $notification->setRichMessage('{subject}', [
+                        'subject' => ['type' => 'highlight', 'id' => 'subject', 'name' => $subject],
+                    ]);
+                    $notification->setParsedMessage($subject);
+                }
+                $notification->setIcon($this->urlGenerator->getAbsoluteURL(
+                    $this->urlGenerator->imagePath('teamhub', 'app.svg')
+                ));
+                if (!$notification->getLink()) {
+                    $notification->setLink($this->urlGenerator->linkToRouteAbsolute('teamhub.page.index'));
+                }
+                return $notification;
+            }
+
             case 'message_mention':
                 $params     = $notification->getSubjectParameters();
                 $authorName = $params['author']   ?? 'Someone';

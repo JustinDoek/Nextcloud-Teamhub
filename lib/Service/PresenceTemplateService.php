@@ -8,6 +8,8 @@ use OCA\TeamHub\Db\PresenceTemplate;
 use OCA\TeamHub\Db\PresenceTemplateMapper;
 use OCA\TeamHub\Db\PresenceTypeMapper;
 use OCP\AppFramework\Db\DoesNotExistException;
+use OCP\AppFramework\Db\TTransactional;
+use OCP\IDBConnection;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -24,6 +26,7 @@ use Psr\Log\LoggerInterface;
  *   revert the slot to those template values. Otherwise, delete the slot.
  */
 class PresenceTemplateService {
+    use TTransactional;
 
     public function __construct(
         private PresenceTemplateMapper         $templateMapper,
@@ -32,6 +35,7 @@ class PresenceTemplateService {
         private PresenceMaterialisationService $materialisation,
         private LoggerInterface                $logger,
         private PresenceDefaultService         $defaults,
+        private IDBConnection                  $db,
     ) {}
 
     // -------------------------------------------------------------------------
@@ -94,10 +98,16 @@ class PresenceTemplateService {
     /**
      * Save up to 14 template cells in one call, then trigger a single
      * rematerialisation. This avoids the duplicate-key race that occurs
-     * when 14 concurrent setCell calls each trigger rematerialiseForUser.
+     * when each cell triggers a rematerialisation of its own. My week calls
+     * this with the half-days that follow from its times (v4.22.59).
      *
      * $cells is an array of arrays, each with keys:
      *   day_of_week, half_day, presence_type_id (nullable), location_room_id (nullable)
+     *
+     * The slots run to the end of next year, hundreds of rows. So nothing is
+     * written when the cells are already as given, which is most changes in My
+     * week, and the rest is one transaction: faster, and a save that fails
+     * halfway cannot look finished to the next one (v4.22.62).
      *
      * Returns the full 14-cell template (same shape as getTemplate).
      *
@@ -105,6 +115,37 @@ class PresenceTemplateService {
      * @return array<int, array<string, mixed>>
      */
     public function setBulk(string $userId, array $cells): array {
+        if (!$this->isStored($userId, $cells)) {
+            $this->atomic(fn () => $this->writeCells($userId, $cells), $this->db);
+        }
+        return $this->getTemplate($userId);
+    }
+
+    /** @param list<array<string, mixed>> $cells */
+    private function isStored(string $userId, array $cells): bool {
+        $rows = $this->templateMapper->findByUser($userId);
+        if (!$this->defaults->isConfigured($userId, $rows)) {
+            return false;
+        }
+        $stored = [];
+        foreach ($rows as $row) {
+            if ($row->getPresenceTypeId() !== null) {
+                $stored[$row->getDayOfWeek() . ':' . $row->getHalfDay()] = [$row->getPresenceTypeId(), $row->getLocationRoomId()];
+            }
+        }
+        foreach ($cells as $cell) {
+            $wanted = isset($cell['presence_type_id'])
+                ? [(int)$cell['presence_type_id'], isset($cell['location_room_id']) ? (int)$cell['location_room_id'] : null]
+                : null;
+            if (($stored[($cell['day_of_week'] ?? '') . ':' . ($cell['half_day'] ?? '')] ?? null) !== $wanted) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** @param list<array<string, mixed>> $cells */
+    private function writeCells(string $userId, array $cells): void {
         $now = time();
 
         // A partial save on top of the default starts from the default, so
@@ -155,71 +196,6 @@ class PresenceTemplateService {
 
         // Single rematerialisation after all cells are saved.
         $this->materialisation->rematerialiseForUser($userId);
-
-        return $this->getTemplate($userId);
-    }
-
-    // -------------------------------------------------------------------------
-    // Write — one cell at a time
-    // -------------------------------------------------------------------------
-
-    /**
-     * Upsert a single template cell, then trigger immediate re-materialisation.
-     * Pass presence_type_id=null to clear the cell (deletes the row).
-     *
-     * @param array<string, mixed> $data
-     * @return array<string, mixed>
-     */
-    public function setCell(string $userId, array $data): array {
-        $dayOfWeek = $this->validateDayOfWeek($data['day_of_week'] ?? null);
-        $halfDay   = $this->validateHalfDay($data['half_day'] ?? null);
-        $typeId    = isset($data['presence_type_id']) && $data['presence_type_id'] !== null
-            ? $this->validateTypeId((int)$data['presence_type_id'])
-            : null;
-        $roomId    = isset($data['location_room_id']) && $data['location_room_id'] !== null
-            ? (int)$data['location_room_id']
-            : null;
-
-        $now      = time();
-        $this->seedDefaultRowsIfUnconfigured($userId, $now);
-        $this->defaults->markConfigured($userId);
-        $existing = $this->templateMapper->findCell($userId, $dayOfWeek, $halfDay);
-
-        if ($typeId === null) {
-            if ($existing !== null) {
-                $this->templateMapper->delete($existing);
-            }
-            $this->materialisation->rematerialiseForUser($userId);
-            return [
-                'day_of_week'      => $dayOfWeek,
-                'half_day'         => $halfDay,
-                'presence_type_id' => null,
-                'location_room_id' => null,
-                'updated_at'       => $now,
-            ];
-        }
-
-        if ($existing !== null) {
-            $existing->setPresenceTypeId($typeId);
-            $existing->setLocationRoomId($roomId);
-            $existing->setUpdatedAt($now);
-            /** @var PresenceTemplate $saved */
-            $saved = $this->templateMapper->update($existing);
-        } else {
-            $t = new PresenceTemplate();
-            $t->setUserId($userId);
-            $t->setDayOfWeek($dayOfWeek);
-            $t->setHalfDay($halfDay);
-            $t->setPresenceTypeId($typeId);
-            $t->setLocationRoomId($roomId);
-            $t->setCreatedAt($now);
-            $t->setUpdatedAt($now);
-            /** @var PresenceTemplate $saved */
-            $saved = $this->templateMapper->insert($t);
-        }
-
-        $this->materialisation->rematerialiseForUser($userId);
-        return $this->serializeCell($saved);
     }
 
     // -------------------------------------------------------------------------
@@ -277,9 +253,8 @@ class PresenceTemplateService {
 
     /**
      * Turn the read-time default into rows before the first edit lands on
-     * it. Without this, changing Monday morning through the single-cell
-     * endpoint would leave a template of one cell and every other day blank,
-     * when what the user saw and edited was Monday to Friday at the office.
+     * it. Without this, a save that names only Monday would leave every other
+     * day blank, when what the user saw was Monday to Friday at the office.
      */
     private function seedDefaultRowsIfUnconfigured(string $userId, int $now): void {
         if ($this->defaults->isConfigured($userId)) {
@@ -332,16 +307,5 @@ class PresenceTemplateService {
             throw new \InvalidArgumentException('Set working hours and absences in Nextcloud; TeamHub stores only workplace types');
         }
         return $typeId;
-    }
-
-    /** @return array<string, mixed> */
-    private function serializeCell(PresenceTemplate $t): array {
-        return [
-            'day_of_week'      => $t->getDayOfWeek(),
-            'half_day'         => $t->getHalfDay(),
-            'presence_type_id' => $t->getPresenceTypeId(),
-            'location_room_id' => $t->getLocationRoomId(),
-            'updated_at'       => $t->getUpdatedAt(),
-        ];
     }
 }

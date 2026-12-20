@@ -100,6 +100,12 @@ final class PolicyField {
     public const MEMBER_REVIEW_MONTHS = 'member_review_months';
 
     /**
+     * Whether "Email all members" is offered in the team menu (v4.22.34,
+     * DESIGN §2.330). Was a team admin's own switch from 4.20.0 to 4.22.33.
+     */
+    public const MEMBER_MAIL = 'member_mail';
+
+    /**
      * The app `confidential_tag` needs before it means anything.
      *
      * Named as a constant rather than typed inline because three layers test it
@@ -261,11 +267,10 @@ final class PolicyField {
             'requiresApp' => self::APP_FILES_CONFIDENTIAL,
         ],
 
-        // v4.13.17 — the membership recertification period. **ENFORCED**, and
-        // it is the only field in this registry where that is unambiguous:
-        // the value lives in `teamhub_policy_value`, the due date is derived
-        // from it and `teamhub_member_review`, and both tables are ours alone.
-        // Nothing outside TeamHub can set a review period, complete a review,
+        // v4.13.17 — the membership recertification period. **ENFORCED**,
+        // unambiguously: the value lives in `teamhub_policy_value`, the due
+        // date is derived from it and `teamhub_member_review`, and both tables
+        // are ours alone. Nothing outside TeamHub can set a review period, complete a review,
         // or move a due date — there is no Circles column, no system tag and
         // no other app with an opinion. Compare `integrations_allowed`, which
         // is also our table and is still ASSERTED because resources can be
@@ -274,6 +279,17 @@ final class PolicyField {
             'tag'    => self::TAG_ENFORCED,
             'type'   => self::TYPE_INT,
             'source' => 'teamhub_member_review.next_due_at',
+        ],
+
+        // v4.22.34 — Email all members. ENFORCED: the action and the endpoint
+        // behind it are both ours, and `TeamMailSettingService` derives the
+        // answer from this value on every read. Nothing is copied onto the
+        // team, so a team cannot drift from it and the compliance scan has
+        // nothing to compare.
+        self::MEMBER_MAIL => [
+            'tag'    => self::TAG_ENFORCED,
+            'type'   => self::TYPE_BOOL,
+            'source' => 'derived: TeamMailSettingService::enabledByTeam()',
         ],
 
         // Deliberately absent, each for a stated reason — see

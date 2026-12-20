@@ -71,6 +71,8 @@ class PolicyApplyService {
         private PolicyService           $policyService,
         private TeamService             $teamService,
         private MessageService          $messageService,
+        // v4.22.34 — `member_mail`, for the preview only. A DI leaf.
+        private TeamMailSettingService  $memberMail,
         // v4.8.24 — `confidential_tag`. Both are DI leaves; see PolicyService's
         // constructor for the same note and why it matters here.
         private ConfidentialFilesService $confidentialFiles,
@@ -262,6 +264,25 @@ class PolicyApplyService {
             } else {
                 $changes[] = [
                     'field'    => PolicyField::PUBLIC_MESSAGES,
+                    'current'  => $now,
+                    'next'     => $next,
+                    'applied'  => true,
+                    'enforced' => true,
+                ];
+            }
+        }
+
+        // ── Email all members (v4.22.34). Listed so the administrator sees the
+        //    action appear or go; `apply()` writes nothing for it, because the
+        //    assignment row alone changes the answer.
+        if (array_key_exists(PolicyField::MEMBER_MAIL, $expected)) {
+            $now  = $this->memberMail->isEnabled($teamId);
+            $next = (bool)$expected[PolicyField::MEMBER_MAIL];
+            if ($now === $next) {
+                $unchanged[] = PolicyField::MEMBER_MAIL;
+            } else {
+                $changes[] = [
+                    'field'    => PolicyField::MEMBER_MAIL,
                     'current'  => $now,
                     'next'     => $next,
                     'applied'  => true,

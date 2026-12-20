@@ -118,6 +118,18 @@ class ResourceMembershipService {
             ]);
         }
 
+        // 3. v4.22.18 (DESIGN §2.326) - members on other servers get the
+        //    team's Talk, Deck and team folder through each app's own
+        //    federation. Returns at once for a team not owned here or with
+        //    the switch off, and never throws.
+        try {
+            $this->container->get(\OCA\TeamHub\Federation\RemoteMemberIntegrationService::class)->syncTeam($teamId);
+        } catch (\Throwable $e) {
+            $this->logger->warning('[TeamHub][ResourceMembership] federated sync failed', [
+                'teamId' => $teamId, 'reason' => $reason, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
+            ]);
+        }
+
         if (($result['added'] ?? 0) !== 0 || ($result['removed'] ?? 0) !== 0) {
             $this->logger->info('[TeamHub][ResourceMembership] resources reconciled', [
                 'teamId'  => $teamId,

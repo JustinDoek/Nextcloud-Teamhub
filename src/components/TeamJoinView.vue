@@ -11,13 +11,9 @@
              telling somebody their link is broken when the server merely failed
              invites them to throw away a link that works. -->
         <NcEmptyContent
-            v-else-if="notFound || loadFailed"
-            :name="notFound
-                ? t('teamhub', 'Team not found')
-                : t('teamhub', 'Could not load this team')"
-            :description="notFound
-                ? t('teamhub', 'This link does not point at a team. It may have been mistyped, or the team may have been deleted.')
-                : t('teamhub', 'Something went wrong while loading the team. Reload the page to try again.')">
+            v-else-if="notFound"
+            :name="t('teamhub', 'Team not found')"
+            :description="t('teamhub', 'This link does not point at a team. It may have been mistyped, or the team may have been deleted.')">
             <template #icon>
                 <AccountGroup :size="iconHero" />
             </template>
@@ -28,6 +24,16 @@
                 </NcButton>
             </template>
         </NcEmptyContent>
+
+        <!-- v4.22.16: a failed load is an error with a retry, not an empty
+             state that tells the person to reload the page (design guide
+             § Empty content). -->
+        <NcNoteCard v-else-if="loadFailed" type="error">
+            {{ t('teamhub', 'Could not load this team.') }}
+            <template #actions>
+                <NcButton variant="secondary" @click="loadPreview">{{ t('teamhub', 'Try again') }}</NcButton>
+            </template>
+        </NcNoteCard>
 
         <div v-else class="th-join__card">
             <div class="th-join__icon-wrap">

@@ -32,6 +32,14 @@ class TeamRegistryMapper {
     /** v4.10.50 — made outside TeamHub and accepted into it; `created_by` is the circle's owner. */
     public const ORIGIN_ADOPTED       = 'adopted';
 
+    /**
+     * v4.22.42 (DESIGN §2.333) — `claimed_by` on an adopted team: the app that
+     * claimed its circle when it was accepted. Such a team is removed from
+     * TeamHub on delete, never destroyed: the circle is that app's.
+     */
+    public const CLAIM_COLLECTIVES = 'collectives';
+    public const CLAIM_APP         = 'app';
+
     /** Alias every `joinRegistered()` uses, so a caller can reference its columns. */
     public const JOIN_ALIAS = 'treg';
 
@@ -61,14 +69,14 @@ class TeamRegistryMapper {
     /**
      * The registry row, or null.
      *
-     * @return array{team_id:string, origin:string, created_by:?string, created_at:int}|null
+     * @return array{team_id:string, origin:string, created_by:?string, created_at:int, claimed_by:?string}|null
      */
     public function find(string $teamId): ?array {
         if ($teamId === '') {
             return null;
         }
         $qb  = $this->db->getQueryBuilder();
-        $res = $qb->select('team_id', 'origin', 'created_by', 'created_at')
+        $res = $qb->select('team_id', 'origin', 'created_by', 'created_at', 'claimed_by')
             ->from(self::TABLE)
             ->where($qb->expr()->eq('team_id', $qb->createNamedParameter($teamId)))
             ->setMaxResults(1)
@@ -83,7 +91,38 @@ class TeamRegistryMapper {
             'origin'     => (string)$row['origin'],
             'created_by' => $row['created_by'] === null ? null : (string)$row['created_by'],
             'created_at' => (int)$row['created_at'],
+            'claimed_by' => ($row['claimed_by'] ?? null) === null || $row['claimed_by'] === '' ? null : (string)$row['claimed_by'],
         ];
+    }
+
+    /**
+     * v4.22.42 — the claim of each team that has one, for a page of team
+     * ids. A team without a claim is absent from the result.
+     *
+     * @param list<string> $teamIds
+     * @return array<string,string> team id => 'collectives' | 'app'
+     */
+    public function claimsFor(array $teamIds): array {
+        $teamIds = array_values(array_filter($teamIds, static fn ($id): bool => is_string($id) && $id !== ''));
+        if ($teamIds === []) {
+            return [];
+        }
+        $out = [];
+        foreach (array_chunk($teamIds, 500) as $chunk) {
+            $qb  = $this->db->getQueryBuilder();
+            $res = $qb->select('team_id', 'claimed_by')
+                ->from(self::TABLE)
+                ->where($qb->expr()->in('team_id', $qb->createNamedParameter($chunk, IQueryBuilder::PARAM_STR_ARRAY)))
+                ->andWhere($qb->expr()->isNotNull('claimed_by'))
+                ->executeQuery();
+            while (($row = $res->fetch()) !== false) {
+                if ((string)$row['claimed_by'] !== '') {
+                    $out[(string)$row['team_id']] = (string)$row['claimed_by'];
+                }
+            }
+            $res->closeCursor();
+        }
+        return $out;
     }
 
     /**
@@ -126,7 +165,7 @@ class TeamRegistryMapper {
      * Register a team. Idempotent — a second call for the same team is a
      * no-op, so a retried provisioning step cannot trip the unique index.
      */
-    public function insert(string $teamId, string $origin, ?string $createdBy): void {
+    public function insert(string $teamId, string $origin, ?string $createdBy, ?string $claimedBy = null): void {
         if ($teamId === '' || $this->exists($teamId)) {
             return;
         }
@@ -139,6 +178,9 @@ class TeamRegistryMapper {
                     ? $qb->createNamedParameter(null, IQueryBuilder::PARAM_NULL)
                     : $qb->createNamedParameter($createdBy),
                 'created_at' => $qb->createNamedParameter(time(), IQueryBuilder::PARAM_INT),
+                'claimed_by' => $claimedBy === null
+                    ? $qb->createNamedParameter(null, IQueryBuilder::PARAM_NULL)
+                    : $qb->createNamedParameter($claimedBy),
             ])
             ->executeStatement();
     }

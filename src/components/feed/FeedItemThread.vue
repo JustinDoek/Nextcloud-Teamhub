@@ -16,7 +16,7 @@
                 :size="ICON_INLINE"
                 aria-hidden="true" />
             </template>
-            <span>{{ toggleLabel }}</span>
+            <span class="feed-thread__toggle-label">{{ toggleLabel }}</span>
         </NcButton>
 
         <div v-show="expanded" :id="panelId" class="feed-thread__panel">
@@ -426,15 +426,20 @@ export default {
     padding-top: 8px;
 }
 
-// Raw <button>: this is a disclosure affordance sized to meta text, well
-// under NcButton's 44px touch-target minimum, and it has to sit flush with
-// the card's own left edge. Same carve-out as the chip-remove buttons in
-// SKILLS.md § "NcButton is the default".
+// A tertiary NcButton; this class is layout only.
 .feed-thread__toggle {
     display: inline-flex;
     align-items: center;
     gap: 4px;
+}
 
+// v4.22.35 — the label is our own slot content, not NcButton's chrome: meta
+// size, regular weight, the muted colour. In NcButton's bold it was the
+// loudest word on every card, under a message set in regular text.
+.feed-thread__toggle-label {
+    color: var(--color-text-maxcontrast);
+    font-size: var(--th-font-meta);
+    font-weight: var(--th-font-weight-regular);
 }
 
 .feed-thread__chevron {

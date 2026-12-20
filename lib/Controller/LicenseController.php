@@ -130,8 +130,9 @@ class LicenseController extends Controller {
 
     /**
      * POST /api/v1/admin/license/quote
-     * Body: { kind: 'licence'|'support', email, country (ISO 3166 alpha-2),
-     *         seats (licence only), supportPlan: 'none'|'supported'|'priority'
+     * Body: { kind: 'licence'|'support', email, company, address,
+     *         country (ISO 3166 alpha-2), vatNumber (required in the EU unless
+     *         noVatNumber is true), noVatNumber, seats (licence only), supportPlan: 'none'|'supported'|'priority'
      *         (licence only, default 'none'), message }
      *
      * v4.14.12 — the License tab's quote form. The instance UUID and the
@@ -158,8 +159,12 @@ class LicenseController extends Controller {
         mixed  $seats = null,
         string $message = '',
         string $supportPlan = 'none',
+        string $company = '',
+        string $address = '',
+        string $vatNumber = '',
+        bool   $noVatNumber = false,
     ): JSONResponse {
-        $fields = QuoteRequestService::validate($kind, $email, $country, $seats, $message, $supportPlan);
+        $fields = QuoteRequestService::validate($kind, $email, $country, $seats, $message, $supportPlan, $company, $address, $vatNumber, $noVatNumber);
         if (isset($fields['error'])) {
             return new JSONResponse(['error' => 'invalid', 'field' => $fields['error']], Http::STATUS_BAD_REQUEST);
         }

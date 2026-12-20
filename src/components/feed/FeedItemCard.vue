@@ -8,142 +8,77 @@
                 <component :is="glyphIcon" :size="ICON_TOOLBAR" />
             </span>
 
-            <div class="feed-card__body">
-                <div class="feed-card__titleline">
-                    <span class="feed-card__title">{{ title }}</span>
-                    <span class="feed-card__badge">{{ kindLabel }}</span>
-                </div>
+            <!-- v4.22.35 — the card is one grid, not glyph | body | rail.
+                 Row one: subject and badge, then author, time and the menu.
+                 Row two: the message, then the team it came from on the right,
+                 at the message's height. Row three: the poll and the thread,
+                 across both columns. A narrow card (a tablet, or the feed
+                 beside an open sidebar) moves the team under the message and
+                 the author, time and menu beside it; see the container query
+                 at the end of the styles. -->
+            <div class="feed-card__titleline">
+                <span class="feed-card__title">{{ title }}</span>
+                <span class="feed-card__badge">{{ kindLabel }}</span>
+            </div>
 
-                <!-- v4.6.25 — a TeamHub message renders its markdown, the same
-                     sanitised HTML the team stream shows. It used to arrive as
-                     a preview string with every newline collapsed to a space,
-                     so a bulleted post read as one run-on line and bold was
-                     gone. A Talk message keeps the plain preview: its body is
-                     not our markdown flavour, and running it through our
-                     renderer would italicise the underscores in a filename.
-                     Sanitised by renderMarkdown via DOMPurify — see
-                     src/lib/messageMarkdown.js. -->
-                <!-- eslint-disable-next-line vue/no-v-html -->
-                <div
-                    v-if="renderedBody"
-                    class="feed-card__subtitle feed-card__subtitle--rich"
-                    v-html="renderedBody" />
-                <p v-else-if="subtitle" class="feed-card__subtitle">{{ subtitle }}</p>
+            <!-- v4.6.25 — a TeamHub message renders its markdown, the same
+                 sanitised HTML the team stream shows. A Talk message keeps
+                 the plain preview: its body is not our markdown flavour, and
+                 running it through our renderer would italicise the
+                 underscores in a filename. Sanitised by renderMarkdown via
+                 DOMPurify, see src/lib/messageMarkdown.js.
+                 v4.22.35 — body size and the main text colour: the subject
+                 and the message are what the row is for. -->
+            <!-- eslint-disable-next-line vue/no-v-html -->
+            <div
+                v-if="renderedBody"
+                class="feed-card__subtitle feed-card__subtitle--rich"
+                v-html="renderedBody" />
+            <p v-else-if="subtitle" class="feed-card__subtitle">{{ subtitle }}</p>
 
-                <div class="feed-card__teamline">
-                    <AccountGroup :size="ICON_INLINE" aria-hidden="true" />
-                    <!-- Raw <button>: an inline link-weight affordance inside a
-                         meta line, not a call to action. Same carve-out the
-                         previous version of this view used for the team name.
-                         v4.5.39 — plain text for a public post from a team the
-                         viewer is not in. The link led to a team page that
-                         renders empty for a non-member, which reads as a broken
-                         app rather than as a boundary. The name still shows:
-                         knowing which team published it is the point of a
-                         public message. -->
-                    <NcButton
-                        v-if="canOpenTeam"
-                        class="feed-card__team-btn"
-                        :title="t('teamhub', 'Open {team}', { team: teamName })"
-                        @click="$emit('open-team', item)"
-                        variant="tertiary">
-                        {{ teamName }}
-                    </NcButton>
-                    <span v-else class="feed-card__team-name">{{ teamName }}</span>
-                    <template v-if="item.room_name">
-                        <span class="feed-card__sep" aria-hidden="true">·</span>
-                        <span>{{ item.room_name }}</span>
-                    </template>
-                    <!-- v4.9.7 — the OpenProject project the news is from, as
-                         a link that leaves TeamHub (the title says so), and
-                         the author as OpenProject names them. -->
-                    <template v-if="isOpenProject && openProjectName">
-                        <span class="feed-card__sep" aria-hidden="true">·</span>
-                        <NcButton
-                            v-if="openProjectUrl"
-                            class="feed-card__team-btn"
-                            :title="t('teamhub', 'Open project {project} in OpenProject (new tab)', { project: openProjectName })"
-                            @click="openExternal(openProjectUrl)"
-                            variant="tertiary">
-                            {{ openProjectName }}
-                        </NcButton>
-                        <span v-else>{{ openProjectName }}</span>
-                    </template>
-                    <template v-if="isOpenProject && item.actor_name">
-                        <span class="feed-card__sep" aria-hidden="true">·</span>
-                        <!-- TRANSLATORS: What's new — who wrote an OpenProject news item; {name} is the person's name in OpenProject -->
-                        <span>{{ t('teamhub', 'by {name}', { name: item.actor_name }) }}</span>
-                    </template>
-                    <!-- v4.9.9 — a team message mirrored from OpenProject news
-                         says so here too, the same pill the stream shows. -->
-                    <template v-if="isMirroredNews">
-                        <span class="feed-card__sep" aria-hidden="true">·</span>
-                        <span>{{ t('teamhub', 'Source:') }}</span>
-                        <a
-                            v-if="originUrl"
-                            class="th-widget__pill th-widget__pill--outline feed-card__origin-pill"
-                            :href="originUrl"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            :title="t('teamhub', 'Open this news item in OpenProject')">
-                            {{ t('teamhub', 'OpenProject') }}
-                        </a>
-                        <NcChip no-close variant="tertiary" class="feed-card__origin-pill" v-else>
-                            {{ t('teamhub', 'OpenProject') }}
-                        </NcChip>
-                    </template>
-                </div>
-
-                <!-- Talk poll — options with proportional bars. When the viewer
-                     may vote, each option is a button; otherwise the same
-                     markup renders as static rows, so the layout does not jump
-                     between the two states. -->
-                <ul v-if="isTalkPoll && pollOptions.length" class="feed-card__poll">
-                    <li v-for="(opt, i) in pollOptions" :key="i" class="feed-card__poll-option">
-                        <component
-                            :is="item.can_vote ? 'button' : 'div'"
-                            :type="item.can_vote ? 'button' : null"
-                            class="feed-card__poll-row"
-                            :class="{
-                                'feed-card__poll-row--votable': item.can_vote,
-                                'feed-card__poll-row--mine': hasVoted(i),
-                            }"
-                            :aria-pressed="item.can_vote ? String(hasVoted(i)) : null"
-                            :disabled="item.can_vote && voting ? true : null"
-                            @click="item.can_vote ? vote(i) : null">
-                            <span class="feed-card__poll-label">
-                                <Check
-                                    v-if="hasVoted(i)"
-                                    :size="ICON_INLINE"
-                                    class="feed-card__poll-check"
-                                    aria-hidden="true" />
-                                {{ opt }}
-                            </span>
-                            <span class="feed-card__poll-count">
-                                {{ voteCount(i) }} · {{ votePercent(i) }}%
-                            </span>
-                        </component>
-                        <div
-                            class="feed-card__poll-bar"
-                            role="img"
-                            :aria-label="t('teamhub', '{option}: {n} of {total} votes', {
-                                option: opt,
-                                n: voteCount(i),
-                                total: totalVotes,
-                            })">
-                            <div
-                                class="feed-card__poll-fill"
-                                :style="{ width: votePercent(i) + '%' }" />
-                        </div>
-                    </li>
-                </ul>
-
-                <p v-if="voteError" class="feed-card__error" role="alert">{{ voteError }}</p>
-
-                <FeedItemThread
-                    v-if="showThread"
-                    :item="item"
-                    @count-changed="$emit('count-changed', { item, count: $event })" />
+            <!-- v4.22.35 — where it came from, quiet and on the right. The
+                 team name is plain text now, not a button: Open team in the
+                 menu goes to the same place, and a bold link in this corner
+                 out-shouted the message. The same holds for the OpenProject
+                 project, which the menu opens too. -->
+            <div class="feed-card__teamline">
+                <AccountGroup :size="ICON_INLINE" aria-hidden="true" />
+                <span class="feed-card__team-name">{{ teamName }}</span>
+                <!-- A Talk room is usually named after its team; saying it
+                     twice ("IT Services · IT Services") adds nothing. -->
+                <template v-if="item.room_name && item.room_name !== teamName">
+                    <span class="feed-card__sep" aria-hidden="true">·</span>
+                    <span>{{ item.room_name }}</span>
+                </template>
+                <!-- v4.9.7 — the OpenProject project the news is from, and the
+                     author as OpenProject names them. -->
+                <template v-if="isOpenProject && openProjectName">
+                    <span class="feed-card__sep" aria-hidden="true">·</span>
+                    <span>{{ openProjectName }}</span>
+                </template>
+                <template v-if="isOpenProject && item.actor_name">
+                    <span class="feed-card__sep" aria-hidden="true">·</span>
+                    <!-- TRANSLATORS: What's new — who wrote an OpenProject news item; {name} is the person's name in OpenProject -->
+                    <span>{{ t('teamhub', 'by {name}', { name: item.actor_name }) }}</span>
+                </template>
+                <!-- v4.9.9 — a team message mirrored from OpenProject news
+                     says so here too, the same pill the stream shows. -->
+                <template v-if="isMirroredNews">
+                    <span class="feed-card__sep" aria-hidden="true">·</span>
+                    <span>{{ t('teamhub', 'Source:') }}</span>
+                    <a
+                        v-if="originUrl"
+                        class="th-widget__pill th-widget__pill--outline feed-card__origin-pill"
+                        :href="originUrl"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        :title="t('teamhub', 'Open this news item in OpenProject')">
+                        {{ t('teamhub', 'OpenProject') }}
+                    </a>
+                    <NcChip no-close variant="tertiary" class="feed-card__origin-pill" v-else>
+                        {{ t('teamhub', 'OpenProject') }}
+                    </NcChip>
+                </template>
             </div>
 
             <div class="feed-card__aside">
@@ -168,22 +103,19 @@
                 <!-- v4.5.39 — every destination on this card is inside the
                      team, so a viewer who is not in it gets none of them. The
                      card is still worth showing: a public message is published
-                     *to* them, and reading it is the whole transaction. -->
-                <NcButton
-                    v-if="canOpenTeam"
-                    variant="tertiary"
-                    class="feed-card__open"
-                    :aria-label="openLabel"
-                    :title="openLabel"
-                    @click="onOpen">
-                    <template #icon>
-                        <OpenInNew :size="ICON_BODY" />
-                    </template>
-                </NcButton>
-
+                     *to* them, and reading it is the whole transaction.
+                     v4.22.35 — the separate Open button (a box with an arrow)
+                     is gone: it sat beside a menu that went to the team or the
+                     chat already. Opening the item itself is the menu's first
+                     entry, so the row has one control in that corner. A Talk
+                     row has none of its own: for Talk the item is the chat. -->
                 <NcActions
                     v-if="canOpenTeam"
                     :aria-label="t('teamhub', 'More actions for {title}', { title })">
+                    <NcActionButton v-if="!isTalk" @click="onOpen">
+                        <template #icon><component :is="openIcon" :size="ICON_BODY" /></template>
+                        {{ openLabel }}
+                    </NcActionButton>
                     <NcActionButton @click="$emit('open-team', item)">
                         <template #icon><AccountGroup :size="ICON_BODY" /></template>
                         {{ t('teamhub', 'Open team') }}
@@ -198,6 +130,67 @@
                         {{ t('teamhub', 'Open project in OpenProject') }}
                     </NcActionButton>
                 </NcActions>
+            </div>
+
+            <div v-if="showPoll || voteError || showThread" class="feed-card__extra">
+                <!-- Poll: options with proportional bars, for a Talk poll and
+                     (v4.22.35) for a team message of the type poll, which used
+                     to show its question and nothing else. When the viewer may
+                     vote, each option is a button; otherwise the same markup
+                     renders as static rows, so the layout does not jump
+                     between the two states. Counts and bars wait for a team
+                     poll's results: "0 · 0%" before they arrive would be a
+                     claim, not a placeholder. -->
+                <ul v-if="showPoll" class="feed-card__poll">
+                    <li v-for="(opt, i) in pollOptions" :key="i" class="feed-card__poll-option">
+                        <!-- Raw <button> for a votable option: a full-width
+                             card row with its own chrome (the card-row
+                             carve-out in /ui-standards). -->
+                        <component
+                            :is="canVote ? 'button' : 'div'"
+                            :type="canVote ? 'button' : null"
+                            class="feed-card__poll-row"
+                            :class="{
+                                'feed-card__poll-row--votable': canVote,
+                                'feed-card__poll-row--mine': hasVoted(i),
+                            }"
+                            :aria-pressed="canVote ? String(hasVoted(i)) : null"
+                            :disabled="canVote && voting ? true : null"
+                            @click="canVote ? vote(i) : null">
+                            <span class="feed-card__poll-label">
+                                <Check
+                                    v-if="hasVoted(i)"
+                                    :size="ICON_INLINE"
+                                    class="feed-card__poll-check"
+                                    aria-hidden="true" />
+                                {{ opt }}
+                            </span>
+                            <span v-if="pollCountsKnown" class="feed-card__poll-count">
+                                {{ voteCount(i) }} · {{ votePercent(i) }}%
+                            </span>
+                        </component>
+                        <div
+                            v-if="pollCountsKnown"
+                            class="feed-card__poll-bar"
+                            role="img"
+                            :aria-label="t('teamhub', '{option}: {n} of {total} votes', {
+                                option: opt,
+                                n: voteCount(i),
+                                total: totalVotes,
+                            })">
+                            <div
+                                class="feed-card__poll-fill"
+                                :style="{ width: votePercent(i) + '%' }" />
+                        </div>
+                    </li>
+                </ul>
+
+                <p v-if="voteError" class="feed-card__error" role="alert">{{ voteError }}</p>
+
+                <FeedItemThread
+                    v-if="showThread"
+                    :item="item"
+                    @count-changed="$emit('count-changed', { item, count: $event })" />
             </div>
         </div>
     </li>
@@ -263,7 +256,6 @@ export default {
         BriefcaseOutline,
         Check,
         Forum,
-        OpenInNew,
     },
 
     props: {
@@ -284,6 +276,14 @@ export default {
         return {
             voting: false,
             voteError: '',
+            /**
+             * v4.22.35 — a team poll's tallies, `{ votes, userVote,
+             * totalVotes }` as `GET …/messages/{id}/poll-results` answers.
+             * The feed row carries the options but not the votes, so the
+             * card asks, as MessageCard does in the stream. Null until it
+             * has answered; the card owns it because no prop is mutated.
+             */
+            teamPoll: null,
             ICON_INLINE,
             ICON_BODY,
             ICON_TOOLBAR,
@@ -316,6 +316,43 @@ export default {
 
         isTalkPoll() {
             return this.kind === 'talk-poll'
+        },
+
+        /** v4.22.35 — a team message of the type poll. */
+        isTeamPoll() {
+            return this.kind === 'poll'
+        },
+
+        showPoll() {
+            return (this.isTalkPoll || this.isTeamPoll) && this.pollOptions.length > 0
+        },
+
+        /**
+         * Whether the option rows are buttons. A Talk poll says so itself
+         * (`can_vote`). A team poll: open, from a team the viewer is in (the
+         * vote endpoint requires membership), and its results loaded, so a
+         * click lands on a known state.
+         */
+        canVote() {
+            if (this.isTalkPoll) return !!this.item.can_vote
+            return this.isTeamPoll
+                && this.canOpenTeam
+                && !this.item.pollClosed
+                && this.teamPoll !== null
+        },
+
+        /** Counts and bars are drawn only once there is something true to draw. */
+        pollCountsKnown() {
+            return this.isTalkPoll || this.teamPoll !== null
+        },
+
+        /**
+         * Icon of the menu's first entry, Open {item}. The card's own glyph,
+         * so the entry looks like the thing it opens; an OpenProject row
+         * leaves TeamHub, and says so with the new-tab icon.
+         */
+        openIcon() {
+            return this.isOpenProject ? OpenInNew : this.glyphIcon
         },
 
         /** v4.5.33 — a Talk chat message that names the viewer. */
@@ -496,7 +533,23 @@ export default {
         },
 
         pollOptions() {
-            return Array.isArray(this.item.options) ? this.item.options : []
+            if (this.isTalkPoll) {
+                return Array.isArray(this.item.options) ? this.item.options : []
+            }
+            if (!this.isTeamPoll) return []
+            // MessageMapper decodes the column, but MessageCard also accepts
+            // the JSON string; the same tolerance here.
+            const raw = this.item.pollOptions
+            if (Array.isArray(raw)) return raw
+            if (typeof raw === 'string' && raw !== '') {
+                try {
+                    const parsed = JSON.parse(raw)
+                    return Array.isArray(parsed) ? parsed : []
+                } catch (e) {
+                    return []
+                }
+            }
+            return []
         },
 
         /**
@@ -505,6 +558,7 @@ export default {
          * using num_voters as the denominator makes the bars overflow.
          */
         totalVotes() {
+            if (this.isTeamPoll) return (this.teamPoll?.totalVotes ?? 0) | 0
             const v = this.item.votes || {}
             return Object.keys(v).reduce((sum, k) => sum + (v[k] | 0), 0)
         },
@@ -561,9 +615,33 @@ export default {
         },
     },
 
+    mounted() {
+        if (this.isTeamPoll && this.canOpenTeam && this.pollOptions.length) {
+            this.loadTeamPoll()
+        }
+    },
+
     methods: {
         t,
         n,
+
+        /**
+         * v4.22.35 — a team poll's tallies. A failure leaves `teamPoll` null:
+         * the options still show, without counts and without voting, which
+         * is what the card can honestly say.
+         */
+        async loadTeamPoll() {
+            try {
+                const { data } = await axios.get(
+                    generateUrl('/apps/teamhub/api/v1/messages/{messageId}/poll-results', {
+                        messageId: this.item.id,
+                    }),
+                )
+                this.teamPoll = data || null
+            } catch (e) {
+                this.teamPoll = null
+            }
+        },
 
         /**
          * v4.5.26 — Open goes to the item itself. It used to emit `open-team`,
@@ -600,7 +678,7 @@ export default {
         // the key both ways — some Talk versions ship int keys, others string,
         // and JSON stringifies both.
         voteCount(i) {
-            const v = this.item.votes || {}
+            const v = (this.isTeamPoll ? this.teamPoll?.votes : this.item.votes) || {}
             return (v[i] ?? v[String(i)] ?? 0) | 0
         },
 
@@ -610,6 +688,7 @@ export default {
         },
 
         hasVoted(i) {
+            if (this.isTeamPoll) return this.teamPoll?.userVote === i
             return Array.isArray(this.item.my_votes) && this.item.my_votes.includes(i)
         },
 
@@ -619,7 +698,11 @@ export default {
          * something to block client-side.
          */
         async vote(i) {
-            if (this.voting || !this.item.can_vote) return
+            if (this.voting || !this.canVote) return
+            if (this.isTeamPoll) {
+                await this.voteTeamPoll(i)
+                return
+            }
 
             const current = Array.isArray(this.item.my_votes) ? [...this.item.my_votes] : []
             const at = current.indexOf(i)
@@ -656,6 +739,31 @@ export default {
                 this.voting = false
             }
         },
+
+        /**
+         * v4.22.35 — one choice per voter on a team poll: picking another
+         * option moves the vote, picking your own does nothing (the stream's
+         * MessageCard behaves the same). The answer is the new tally.
+         */
+        async voteTeamPoll(i) {
+            if (this.hasVoted(i)) return
+            this.voting = true
+            this.voteError = ''
+            try {
+                const { data } = await axios.post(
+                    generateUrl('/apps/teamhub/api/v1/messages/{messageId}/vote', {
+                        messageId: this.item.id,
+                    }),
+                    { optionIndex: i },
+                )
+                if (data) this.teamPoll = data
+            } catch (e) {
+                this.voteError = e?.response?.data?.error
+                    || t('teamhub', 'Could not record the vote.')
+            } finally {
+                this.voting = false
+            }
+        },
     },
 }
 </script>
@@ -666,12 +774,24 @@ export default {
     border: 1px solid var(--color-border);
     border-radius: var(--th-radius-card, var(--border-radius-element));
     padding: 12px 16px;
+    // v4.22.35 — the layout follows the card's own width, not the window's.
+    // The feed sits beside the navigation and, below 900px, a drawer, so a
+    // viewport breakpoint guessed wrong on a tablet: the rail wrapped under
+    // the body at an arbitrary point and the card fell apart.
+    container-type: inline-size;
 }
 
+// v4.22.35 — one grid. Glyph | subject, message | author, time, menu, team.
 .feed-card__main {
-    display: flex;
-    gap: 12px;
-    align-items: flex-start;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+        "glyph title aside"
+        "glyph text  team"
+        ".     extra extra";
+    column-gap: var(--th-space-md);
+    row-gap: var(--th-space-xs);
+    align-items: start;
 }
 
 // Square tinted chip. Fixed on every axis so a taller card can't stretch it
@@ -694,14 +814,13 @@ export default {
     border-radius: var(--th-radius-chip, 10px);
     background: var(--th-feed-tone-soft);
     color: var(--th-feed-tone-ink);
-}
-
-.feed-card__body {
-    flex: 1 1 auto;
-    min-width: 0;
+    grid-area: glyph;
 }
 
 .feed-card__titleline {
+    grid-area: title;
+    align-self: center;
+    min-width: 0;
     display: flex;
     align-items: baseline;
     gap: 8px;
@@ -709,6 +828,7 @@ export default {
 }
 
 .feed-card__title {
+    color: var(--color-main-text);
     font-size: var(--th-font-body, 14px);
     font-weight: var(--th-font-weight-semibold, 600);
     line-height: var(--th-line-height-tight, 1.2);
@@ -721,7 +841,9 @@ export default {
     padding: 4px 8px;
     border-radius: var(--th-radius-pill, 999px);
     font-size: var(--th-font-micro, 11px);
-    font-weight: var(--th-font-weight-semibold, 600);
+    // v4.22.35 — regular: the tint and the word identify the kind; the
+    // weight belongs to the subject beside it.
+    font-weight: var(--th-font-weight-regular, 400);
     line-height: 1.2;
     white-space: nowrap;
     background: var(--th-feed-tone-soft);
@@ -729,9 +851,14 @@ export default {
 }
 
 .feed-card__subtitle {
-    margin: 4px 0 0;
-    color: var(--color-text-maxcontrast);
-    font-size: var(--th-font-meta, 12px);
+    grid-area: text;
+    min-width: 0;
+    margin: 0;
+    // v4.22.35 — the message reads as text, not as a caption: body size and
+    // the main colour, the same as in the team stream.
+    color: var(--color-main-text);
+    font-size: var(--th-font-body, 14px);
+    font-weight: var(--th-font-weight-regular, 400);
     line-height: var(--th-line-height-body, 1.4);
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -815,7 +942,7 @@ export default {
 .feed-card__subtitle--rich :deep(h2),
 .feed-card__subtitle--rich :deep(h3) {
     margin: 0 0 4px;
-    font-size: var(--th-font-meta, 12px);
+    font-size: var(--th-font-body, 14px);
     font-weight: var(--th-font-weight-semibold, 600);
     color: var(--color-main-text);
 }
@@ -858,13 +985,25 @@ export default {
 }
 
 .feed-card__teamline {
+    grid-area: team;
+    justify-self: end;
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: 4px;
-    margin-top: 4px;
+    max-inline-size: 20em;
     color: var(--color-text-maxcontrast);
-    font-size: var(--th-font-micro, 11px);
+    font-size: var(--th-font-meta, 12px);
+    font-weight: var(--th-font-weight-regular, 400);
+    line-height: var(--th-line-height-body, 1.4);
+    text-align: end;
     flex-wrap: wrap;
+}
+
+// v4.22.35 — the poll, the vote error and the thread, under everything.
+.feed-card__extra {
+    grid-area: extra;
+    min-width: 0;
 }
 
 /* v4.9.9 — the Source pill of a mirrored news item, in the OpenProject
@@ -884,11 +1023,11 @@ export default {
     }
 }
 
-/* The same weight the button carries, so the team line reads identically
-   whether or not it is a link — the difference is the affordance, not the
-   typography. */
+/* v4.22.35 — regular weight. The team is context for the message, not a
+   second heading; Open team in the menu is the way there. */
 .feed-card__team-name {
-    font-weight: var(--th-font-weight-semibold, 600);
+    font-weight: var(--th-font-weight-regular, 400);
+    overflow-wrap: anywhere;
 }
 
 .feed-card__sep {
@@ -897,11 +1036,11 @@ export default {
 
 // ── Right rail ───────────────────────────────────────────────────────────
 .feed-card__aside {
+    grid-area: aside;
+    justify-self: end;
     display: flex;
     align-items: center;
     gap: 8px;
-    flex: 0 0 auto;
-    flex-wrap: wrap;
     justify-content: flex-end;
 }
 
@@ -945,8 +1084,7 @@ export default {
     white-space: nowrap;
 }
 
-.feed-card__avatar,
-.feed-card__open {
+.feed-card__avatar {
     flex: 0 0 auto;
 }
 
@@ -978,6 +1116,10 @@ export default {
     margin: 0;
     text-align: start;
     font-size: var(--th-font-body, 14px);
+    // A votable row is a raw <button>, and Nextcloud's server.css makes
+    // everything inside a raw button bold unless it sets its own weight
+    // (/ui-standards). The count has none, so the button carries it.
+    font-weight: var(--th-font-weight-regular, 400);
     color: inherit;
     border-radius: var(--th-radius-control, var(--border-radius-small));
 }
@@ -1018,7 +1160,7 @@ export default {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-weight: var(--th-font-weight-medium, 500);
+    font-weight: var(--th-font-weight-regular, 400);
 }
 
 .feed-card__poll-check {
@@ -1070,15 +1212,31 @@ export default {
 /* v4.13.31 — no `--openproject` tone: a news row takes `--message`, the
    tone of the team message it is. */
 
-@media (max-width: 700px) {
+/* v4.22.35 — a narrow card. Subject and message get the full width; the
+   team moves under the message on the left, author, time and menu sit on
+   the same line on the right. Measured on the card (container-type above),
+   so it is right whether the narrowness comes from a tablet, a split window
+   or the open navigation. */
+@container (max-width: 600px) {
     .feed-card__main {
-        flex-wrap: wrap;
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-areas:
+            "glyph title title"
+            "glyph text  text"
+            ".     team  aside"
+            ".     extra extra";
+    }
+
+    .feed-card__teamline {
+        justify-self: start;
+        align-self: center;
+        justify-content: flex-start;
+        max-inline-size: none;
+        text-align: start;
     }
 
     .feed-card__aside {
-        width: 100%;
-        justify-content: flex-start;
-        padding-inline-start: 44px; // lines up under the body, past the glyph chip
+        align-self: center;
     }
 }
 </style>

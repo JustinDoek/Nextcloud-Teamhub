@@ -26,6 +26,7 @@ import App from './App.vue'
 import store from './store/index.js'
 import { registerComplimentAction } from './lib/complimentMenuAction.js'
 import { installPluralGuard } from './lib/pluralGuard.js'
+import { installFederatedProxy } from './lib/federatedProxy.js'
 
 // Shared widget design tokens (typography scale, colour assignments,
 // shared utility classes). Loaded once so every widget inherits.
@@ -40,6 +41,10 @@ if (window.OC && window.OC.requestToken) {
 // Issue #112 — a user language we ship no bundle for (Polish, Czech, …) must
 // not ask the fallback bundle for a plural form it does not have.
 installPluralGuard()
+
+// v4.22.16 (DESIGN §2.325) — calls on a team another server owns go to that
+// server through this server's proxy. One interceptor, read at request time.
+installFederatedProxy(axios, store)
 
 const app = createApp(App)
 

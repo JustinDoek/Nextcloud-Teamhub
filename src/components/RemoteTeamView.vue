@@ -35,8 +35,12 @@
                  tables on the owning server, and this server holds none of
                  it. The sentence is the honest version of the shell until the
                  TeamHub-to-TeamHub proxy exists. -->
-            <NcNoteCard type="info">
+            <!-- v4.22.16 (DESIGN §2.325): shown while TeamHub asks the owner
+                 for the team, and when the owner could not serve it, with its
+                 reason. When it answers, App.vue draws TeamView instead. -->
+            <NcNoteCard :type="ownerStatus === 'unavailable' ? 'warning' : 'info'">
                 <p>{{ explanation }}</p>
+                <p v-if="ownerStatus === 'unavailable' && ownerMessage">{{ ownerMessage }}</p>
             </NcNoteCard>
 
             <!-- ── The roster Nextcloud Teams synced here ───────────────── -->
@@ -128,6 +132,19 @@ export default {
             type: String,
             required: true,
         },
+        /**
+         * v4.22.16 - how far loading the team from its owner got: `loading`
+         * while it is asked, `unavailable` when it could not serve the team.
+         */
+        ownerStatus: {
+            type: String,
+            default: 'loading',
+        },
+        /** The reason the owner, or this server's proxy, gave. */
+        ownerMessage: {
+            type: String,
+            default: '',
+        },
     },
 
     data() {
@@ -158,11 +175,13 @@ export default {
         },
 
         explanation() {
-            return t(
-                'teamhub',
-                'This team belongs to {instance}. Its messages, files, decisions and other modules stay on that server, so TeamHub here shows who is in the team. Open the team on {instance} to work in it.',
-                { instance: this.team?.remote_instance || '' },
-            )
+            const instance = this.team?.remote_instance || ''
+            if (this.ownerStatus === 'unavailable') {
+                // TRANSLATORS: {instance} is the hostname of the Nextcloud server that owns this team
+                return t('teamhub', 'This team belongs to {instance}. TeamHub here could not load it from that server, so only its members are shown.', { instance })
+            }
+            // TRANSLATORS: {instance} is the hostname of the Nextcloud server that owns this team
+            return t('teamhub', 'Loading this team from {instance}.', { instance })
         },
     },
 

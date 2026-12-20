@@ -31,7 +31,7 @@ use OCA\TeamHub\Exception\ValidationException;
  *   createForm()         OpenProject's own create form for the project —
  *                        the types and assignees the viewer may pick.
  *   create()             one new work package in the project, as the
- *                        viewer, through the official app's POST. OpenProject
+ *                        viewer, through the client's POST. OpenProject
  *                        validates; a 422 arrives as `validation_failed`
  *                        with OpenProject's sentence. The team's cache
  *                        generation is bumped afterwards so every member's

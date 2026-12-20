@@ -477,61 +477,48 @@ class FilesService {
     }
 
     /**
-     * Suspend team access to the shared Files folder by removing the circle share row.
-     * The folder itself and its contents remain intact in the owner's Files.
+     * Suspend team access to every Files folder shared with the team, by
+     * deleting each team (circle) share through the share manager. The
+     * folders and their contents stay where they are.
      *
-     * Returns an array of IDs needed for resume, or null if no share found.
+     * v4.22.14 — every share, not the first one (DESIGN §2.323). The single
+     * `suspendFilesAccess()` read one row (`setMaxResults(1)`), so a team
+     * with two shared folders kept the second while archived. A share the
+     * manager refuses is logged and left in place, and is not in the list,
+     * so restoring does not create it twice.
      *
-     * @return array{share_id: int, uid_initiator: string, file_source: int, permissions: int}|null
+     * @return list<array{share_id: int, uid_initiator: string, file_source: int, permissions: int}>
      */
-    public function suspendFilesAccess(string $teamId, \OCP\IDBConnection $db): ?array {
-        try {
-            $qb  = $db->getQueryBuilder();
-            $res = $qb->select('id', 'uid_initiator', 'file_source', 'permissions')
-                ->from('share')
-                ->where($qb->expr()->eq('share_with', $qb->createNamedParameter($teamId)))
-                ->andWhere($qb->expr()->eq('share_type', $qb->createNamedParameter(7, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->andWhere($qb->expr()->eq('item_type', $qb->createNamedParameter('folder')))
-                ->setMaxResults(1)
-                ->executeQuery();
-            $row = $res->fetch();
-            $res->closeCursor();
+    public function suspendTeamFolderShares(string $teamId, \OCP\IDBConnection $db): array {
+        $qb  = $db->getQueryBuilder();
+        $res = $qb->select('id', 'uid_initiator', 'file_source', 'permissions')
+            ->from('share')
+            ->where($qb->expr()->eq('share_with', $qb->createNamedParameter($teamId)))
+            ->andWhere($qb->expr()->eq('share_type', $qb->createNamedParameter(7, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+            ->andWhere($qb->expr()->eq('item_type', $qb->createNamedParameter('folder')))
+            ->executeQuery();
+        $rows = $res->fetchAll();
+        $res->closeCursor();
 
-            if (!$row) {
-                return null;
+        $suspended = [];
+        foreach ($rows as $row) {
+            $shareId = (int)$row['id'];
+            try {
+                $this->deleteTeamShare($shareId);
+            } catch (\Throwable $e) {
+                $this->logger->error('[TeamHub][FilesService] suspendTeamFolderShares: a share could not be removed', [
+                    'teamId' => $teamId, 'shareId' => $shareId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
+                ]);
+                continue;
             }
-
-            $shareId     = (int)$row['id'];
-            $permissions = (int)$row['permissions'];
-
-            // v3.100.8 — revert of the W-4 migration for this site. The
-            // IManager::deleteShare path leaves a row in `share` that the
-            // reconnect duplicate-check ("already has a Files folder")
-            // then hits, so users can't reattach the same share after
-            // disconnecting. The audit log entry is already written by
-            // ResourceService, so no observability is lost by staying
-            // with the raw DELETE. See apps.md W-4 verdict.
-            $dqb = $db->getQueryBuilder();
-            $dqb->delete('share')
-                ->where($dqb->expr()->eq('id', $dqb->createNamedParameter($shareId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-                ->executeStatement();
-
-            $this->logger->debug('[TeamHub][FilesService] suspendFilesAccess: share removed', [
-                'teamId' => $teamId, 'shareId' => $shareId, 'app' => Application::APP_ID,
-            ]);
-
-            return [
+            $suspended[] = [
                 'share_id'      => $shareId,
                 'uid_initiator' => (string)$row['uid_initiator'],
                 'file_source'   => (int)$row['file_source'],
-                'permissions'   => $permissions,
+                'permissions'   => (int)$row['permissions'],
             ];
-        } catch (\Throwable $e) {
-            $this->logger->error('[TeamHub][FilesService] suspendFilesAccess failed', [
-                'teamId' => $teamId, 'error' => $e->getMessage(), 'app' => Application::APP_ID,
-            ]);
-            return null;
         }
+        return $suspended;
     }
 
     /**
@@ -814,6 +801,18 @@ class FilesService {
         }
     }
 
+    /**
+     * Delete a team (circle) share through Nextcloud's share manager
+     * (v4.22.13, DESIGN §2.322). `ocCircleShare:` is the provider prefix
+     * the manager resolves a circle share id by; Circles' provider removes
+     * the share and the child rows members' moves created, and the manager
+     * dispatches the share-deleted events.
+     */
+    private function deleteTeamShare(int $shareId): void {
+        $shareManager = $this->container->get(\OCP\Share\IManager::class);
+        $shareManager->deleteShare($shareManager->getShareById('ocCircleShare:' . $shareId));
+    }
+
     public function removeFilesAccess(string $teamId, int $fileId, \OCP\IDBConnection $db): bool {
         // v4.20.38: a failure throws. It used to return false, the same answer as "nothing to remove", so a caller could not tell a refused strip from a done one.
         // Find the share ID for this specific file_source + teamId circle share.
@@ -836,12 +835,9 @@ class FilesService {
         }
         $shareId = (int)$row['id'];
 
-        // v3.100.8 — revert of the W-4 migration for this site. See
-        // suspendFilesAccess above for rationale.
-        $dqb = $db->getQueryBuilder();
-        $dqb->delete('share')
-            ->where($dqb->expr()->eq('id', $dqb->createNamedParameter($shareId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
-            ->executeStatement();
+        // v4.22.13 — through the share manager, as suspendTeamFolderShares().
+        // A refusal throws (see the v4.20.38 note above).
+        $this->deleteTeamShare($shareId);
 
         $this->logger->debug('[TeamHub][FilesService] removeFilesAccess: share removed', [
             'teamId' => $teamId, 'fileId' => $fileId, 'shareId' => $shareId,

@@ -1,3 +1,34 @@
+## [4.23.0] — 2026-12-20
+
+### My week
+
+- Set your working hours, where you work and when you can be planned for a shift in one list. Your hours are saved in Nextcloud too, so you enter them once.
+- Show busy times greys out what is outside somebody's working hours, and meeting suggestions and the roster take them into account.
+
+### Teams across servers
+
+- A team on another Nextcloud server opens as a full team home: read its modules, post and vote in Messages, and use its Talk, Files, Calendar, Deck and Tables.
+- You choose whether members on other servers see your week, email address and phone number. Both are off until you switch them on.
+- Administrators switch the federation of each app on one page.
+
+### Meetings and lists
+
+- Add meeting is five short steps: what, who, when, where and the notes.
+- My Work and What's new put the subject first, with the details behind an info icon. Vote in a team poll from What's new.
+
+### For administrators
+
+- Decide who gets the morning briefing: everyone, only people who turn it on, or no one.
+- Choose per kind of team what happens to a team made outside TeamHub. A team that Collectives or another app manages can be removed from TeamHub without deleting it.
+- Email all members is now part of the policy profiles.
+- OpenProject has one connection, TeamHub's own. Anyone who used the OpenProject integration app connects once more.
+
+### Easier to use
+
+- Explanations in the personal and administration settings are behind an info icon, and the personal switches are one grid.
+- TeamHub fits a tablet, and more lists and dialogs work with the keyboard.
+- Handing over a team keeps its privacy and join settings, and archiving closes every folder of the team.
+
 ## [4.22.0] — 2026-12-10
 
 ### Today, your home screen

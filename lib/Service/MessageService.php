@@ -414,11 +414,13 @@ class MessageService {
         }
 
         // Check whether the user meets the team's minimum post level.
+        // v4.22.12 — AccessDeniedException, so the controller answers 403;
+        // a plain \Exception answered 400 (pin and unpin below, likewise).
         $postRequired = $this->getPostMinLevel($teamId);
         if ($postRequired > 1) {
             $callerLevel = $this->getMemberLevel($teamId, $user->getUID());
             if ($callerLevel < $postRequired) {
-                throw new \Exception('Insufficient permissions to post messages in this team');
+                throw new AccessDeniedException('Insufficient permissions to post messages in this team');
             }
         }
 
@@ -512,6 +514,10 @@ class MessageService {
                 if ($priority === 'priority') {
                     $this->sendPriorityEmailsWithName($subject, $message, $user->getDisplayName(), $teamName, $memberUids);
                 }
+                // v4.22.16 (DESIGN §2.325): members on other servers hold no
+                // account here, so their bell rings on their own server.
+                $this->container->get(\OCA\TeamHub\Federation\RemoteNotificationService::class)
+                    ->messagePosted($teamId, (int)$messageData['id'], $subject, $user->getDisplayName(), $teamName);
             } catch (\Throwable $e) {
                 $this->logger->warning('[TeamHub][MessageService] notification dispatch failed after message committed', [
                     'teamId' => $teamId, 'messageId' => $messageData['id'] ?? null,
@@ -766,6 +772,7 @@ class MessageService {
         $res = $qb->select('user_id')
             ->from('circles_member')
             ->where($qb->expr()->eq('circle_id',  $qb->createNamedParameter($teamId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'instance'))
             ->andWhere($qb->expr()->eq('user_type', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->andWhere($qb->expr()->eq('status',    $qb->createNamedParameter('Member')))
             ->executeQuery();
@@ -787,7 +794,8 @@ class MessageService {
                     $msQb->expr()->andX(
                         $msQb->expr()->eq('cm.single_id', 'ms.single_id'),
                         $msQb->expr()->eq('cm.user_type', $msQb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)),
-                        $msQb->expr()->eq('cm.level',     $msQb->createNamedParameter(9, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
+                        $msQb->expr()->eq('cm.level',     $msQb->createNamedParameter(9, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)),
+                        \OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($msQb, 'cm.instance')
                     )
                 )
                 ->where($msQb->expr()->eq('ms.circle_id', $msQb->createNamedParameter($teamId)))
@@ -983,7 +991,7 @@ class MessageService {
         $requiredLevel = $this->getManageMinLevel($teamId);
         $callerLevel = $this->getMemberLevel($teamId, $user->getUID());
         if ($callerLevel < $requiredLevel) {
-            throw new \Exception('Insufficient permissions to pin messages');
+            throw new AccessDeniedException('Insufficient permissions to pin messages');
         }
 
         // Unpin any existing pin, then pin the new one
@@ -1008,7 +1016,7 @@ class MessageService {
         $requiredLevel = $this->getManageMinLevel($teamId);
         $callerLevel = $this->getMemberLevel($teamId, $user->getUID());
         if ($callerLevel < $requiredLevel) {
-            throw new \Exception('Insufficient permissions to unpin messages');
+            throw new AccessDeniedException('Insufficient permissions to unpin messages');
         }
 
         return $this->messageMapper->unpin($messageId);
@@ -2900,6 +2908,7 @@ class MessageService {
         $res = $qb->select('circle_id')
             ->from('circles_member')
             ->where($qb->expr()->eq('user_id', $qb->createNamedParameter($uid)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'instance'))
             ->andWhere($qb->expr()->eq('user_type', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
             ->andWhere($qb->expr()->eq('status', $qb->createNamedParameter('Member')))
             ->executeQuery();

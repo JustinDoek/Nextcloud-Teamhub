@@ -1194,6 +1194,9 @@ export function formatDue(dueAt, nowSeconds) {
 			// project languages need more than two forms.
 			text: n('teamhub', 'Overdue by {n} day', 'Overdue by {n} days', days, { n: days }),
 			tone: 'overdue',
+			// v4.22.38 — the count alone, for a row under the Overdue heading,
+			// which says the rest.
+			days,
 		}
 	}
 	if (dueAt >= startOfToday && dueAt < startOfTomorrow) {

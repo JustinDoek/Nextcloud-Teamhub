@@ -102,6 +102,9 @@ class DeckBoardWriter {
             origin:     TeamApps::ORIGIN_CREATED,
             decidedBy:  $ownerUid,
             decidedAt:  time(),
+            // 4.22.6 — recorded now, so an account deleted before the hourly
+            // reconcile still hands the resource over (UserDeletedListener).
+            ownerUid:   $ownerUid,
         );
         return $boardId;
     }

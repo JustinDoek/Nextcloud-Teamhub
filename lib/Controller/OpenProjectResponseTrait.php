@@ -65,9 +65,6 @@ trait OpenProjectResponseTrait {
             // the app do (My Work, File reviews): 403, `licenseGate: true`.
             OpenProjectException::MODULE_UNLICENSED,
             OpenProjectException::MODULE_DISABLED     => Http::STATUS_FORBIDDEN,
-            OpenProjectException::INTEGRATION_NOT_INSTALLED,
-            OpenProjectException::INTEGRATION_DISABLED,
-            OpenProjectException::INTEGRATION_INCOMPATIBLE,
             OpenProjectException::HOST_NOT_CONFIGURED,
             // v4.13.5 — configured with a method TeamHub cannot perform.
             // Same family as the other "an administrator must fix this".
@@ -82,8 +79,8 @@ trait OpenProjectResponseTrait {
             OpenProjectException::EDIT_CONFLICT       => Http::STATUS_CONFLICT,
             OpenProjectException::RATE_LIMITED        => Http::STATUS_TOO_MANY_REQUESTS,
             OpenProjectException::VALIDATION_FAILED   => Http::STATUS_BAD_REQUEST,
-            // v4.13.4 — the OpenProject connection in force cannot send the
-            // method (PATCH through the official app). 501 and not 502:
+            // v4.13.4 — the connection cannot send the method (a backstop
+            // since the official app's route left in v4.22.39). 501, not 502:
             // nothing failed upstream and a retry will never help, so it
             // must not read as a transient gateway error in monitoring.
             OpenProjectException::METHOD_UNSUPPORTED  => Http::STATUS_NOT_IMPLEMENTED,

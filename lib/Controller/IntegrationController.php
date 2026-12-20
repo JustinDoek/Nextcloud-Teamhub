@@ -71,10 +71,14 @@ class IntegrationController extends Controller {
     /**
      * POST /api/v1/ext/integrations/register — NC admin required.
      *
-     * CSRF exempt because external NC apps call this from their own PHP
-     * install/update hooks (no browser session, no CSRF token available).
+     * CSRF-protected since 4.22.3. It was exempt so that apps could call it
+     * from a PHP install hook, but an app registers in process now (its own
+     * `boot()`, see developers.md) and a call into the same instance over
+     * HTTP is forbidden. A script with an app password sends
+     * `OCS-APIRequest: true`, which Nextcloud 34 and 35 accept in place of
+     * the request token (`Request::passesCSRFCheck()`); a cross-site page
+     * cannot set that header, so a logged-in admin cannot be made to call it.
      */
-    #[NoCSRFRequired]
     public function registerIntegration(): JSONResponse {
         try {
             $body = $this->request->getParams();
@@ -118,10 +122,10 @@ class IntegrationController extends Controller {
     /**
      * DELETE /api/v1/ext/integrations/{appId} — NC admin required.
      *
-     * CSRF exempt for the same reason as registerIntegration — external
-     * apps call this from PHP uninstall hooks.
+     * CSRF-protected since 4.22.3, as registerIntegration: a script sends
+     * `OCS-APIRequest: true`. An app that is disabled or removed is
+     * deregistered by AppDisabledListener without any call.
      */
-    #[NoCSRFRequired]
     public function deregisterIntegration(string $appId): JSONResponse {
         $appId = trim($appId);
         if ($appId === '' || strlen($appId) > 64 || !preg_match('/^[a-zA-Z0-9_\-]+$/', $appId)) {

@@ -1,5 +1,7 @@
 <template>
-    <div class="th-widget">
+    <!-- v4.22.49 - on another server, and not switched on here. -->
+    <RemoteAppNotice v-if="resources.unavailable?.calendar" app="calendar" :reason="resources.unavailable.calendar" compact />
+    <div v-else class="th-widget">
         <div v-if="loading" class="th-widget__state">
             <NcLoadingIcon :size="ICON_INLINE" />
             <span class="th-widget__state-text">{{ t('teamhub', 'Loading…') }}</span>
@@ -208,6 +210,7 @@ import { featureLabel } from '../lib/roomFeatureLabels.js'
 import axios from '@nextcloud/axios'
 import { showError, showSuccess } from '@nextcloud/dialogs'
 import { NcButton, NcLoadingIcon, NcPopover } from '@nextcloud/vue'
+import RemoteAppNotice from './RemoteAppNotice.vue'
 import AccountCheckIcon from 'vue-material-design-icons/AccountCheck.vue'
 import CalendarIcon  from 'vue-material-design-icons/Calendar.vue'
 import CheckCircleIcon from 'vue-material-design-icons/CheckCircle.vue'
@@ -222,6 +225,7 @@ import { ICON_BODY, ICON_INLINE } from '../constants/uiTokens.js'
 export default {
     name: 'CalendarWidget',
     components: {
+        RemoteAppNotice,
         NcButton,
         NcLoadingIcon,
         NcPopover,

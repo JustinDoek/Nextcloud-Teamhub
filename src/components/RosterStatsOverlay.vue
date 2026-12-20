@@ -33,7 +33,7 @@
         </div>
         <NcNoteCard v-else-if="error" type="error">
             {{ error }}
-            <template #action>
+            <template #actions>
                 <NcButton variant="secondary" @click="load">{{ t('teamhub', 'Try again') }}</NcButton>
             </template>
         </NcNoteCard>

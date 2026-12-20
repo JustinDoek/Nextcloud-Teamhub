@@ -28,10 +28,9 @@
 
 			<!-- ── Links ──────────────────────────────────────────────── -->
 			<section class="th-svc-admin__section" aria-labelledby="th-svc-admin-links">
-				<h2 id="th-svc-admin-links" class="th-svc-admin__title">{{ t('teamhub', 'Links under the service catalog') }}</h2>
-				<p class="th-svc-admin__hint">
-					{{ t('teamhub', 'Where people go when the catalog does not have what they need. Each link is shown as a button under the catalog; leave a field empty to show nothing.') }}
-				</p>
+				<ExplainedTitle hint-id="th-svc-admin-links-about" :topic="t('teamhub', 'Links under the service catalog')" :texts="[t('teamhub', 'Where people go when the catalog does not have what they need. Each link is shown as a button under the catalog; leave a field empty to show nothing.')]">
+					<h2 id="th-svc-admin-links" class="th-svc-admin__title">{{ t('teamhub', 'Links under the service catalog') }}</h2>
+				</ExplainedTitle>
 
 				<!-- v4.13.58 — no Save links button (Justin, 2026-10-31). A
 				     changed address writes itself, debounced, and only once it
@@ -60,10 +59,9 @@
 
 			<!-- ── Categories ─────────────────────────────────────────── -->
 			<section class="th-svc-admin__section" aria-labelledby="th-svc-admin-categories">
-				<h2 id="th-svc-admin-categories" class="th-svc-admin__title">{{ t('teamhub', 'Categories') }}</h2>
-				<p class="th-svc-admin__hint">
-					{{ t('teamhub', 'The categories people filter the service catalog on, in this order. A service team files each service it builds under one of them. A built-in category keeps its translations until you rename it. A category with services in it cannot be removed: move the services to another category first.') }}
-				</p>
+				<ExplainedTitle hint-id="th-svc-admin-categories-about" :topic="t('teamhub', 'Categories')" :texts="[t('teamhub', 'The categories people filter the service catalog on, in this order. A service team files each service it builds under one of them. A built-in category keeps its translations until you rename it. A category with services in it cannot be removed: move the services to another category first.')]">
+					<h2 id="th-svc-admin-categories" class="th-svc-admin__title">{{ t('teamhub', 'Categories') }}</h2>
+				</ExplainedTitle>
 
 				<!-- v4.13.58 — two cards abreast on a desktop pane (Justin,
 				     2026-10-31). A category card is a name, a count and an icon
@@ -152,6 +150,7 @@ import ArrowUp from 'vue-material-design-icons/ArrowUp.vue'
 import Plus from 'vue-material-design-icons/Plus.vue'
 import TrashCanOutline from 'vue-material-design-icons/TrashCanOutline.vue'
 import ServiceIconPicker from '../services/ServiceIconPicker.vue'
+import ExplainedTitle from '../ExplainedTitle.vue'
 import { ICON_BODY } from '../../constants/uiTokens.js'
 import { DEFAULT_SERVICE_ICON } from '../../constants/serviceIcons.js'
 
@@ -177,6 +176,7 @@ export default {
 	name: 'ServicesAdminPanel',
 
 	components: {
+		ExplainedTitle,
 		NcButton, NcLoadingIcon, NcNoteCard, NcTextField,
 		ArrowDown, ArrowUp, Plus, TrashCanOutline, ServiceIconPicker,
 	},
@@ -470,11 +470,6 @@ export default {
 .th-svc-admin__held {
 	align-self: center;
 	font-size: var(--th-font-meta);
-	color: var(--color-text-maxcontrast);
-}
-
-.th-svc-admin__hint {
-	margin: 0;
 	color: var(--color-text-maxcontrast);
 }
 

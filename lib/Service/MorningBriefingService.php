@@ -37,6 +37,7 @@ use Psr\Log\LoggerInterface;
  * (their People week, holidays and time off; without People, Saturday and
  * Sunday), to somebody in no team, to somebody who switched it off in
  * Personal settings, or on an instance without a licence (Today is licensed).
+ * Since v4.22.68 an administrator decides who gets it at all: {@see modeFrom()}.
  * Each new briefing withdraws the previous one, so the bell holds one.
  *
  * **When.** `MorningBriefingJob` runs every 15 minutes. A person is due once
@@ -62,6 +63,20 @@ class MorningBriefingService {
     public const PREF_ENABLED = 'morning_briefing';
     /** The local date (YYYY-MM-DD) a person was last handled. */
     public const PREF_LAST = 'morning_briefing_last';
+
+    /**
+     * Who gets the briefing (v4.22.68, DESIGN §2.342), an app config value an
+     * administrator sets on the Policy tab or with `occ config:app:set
+     * teamhub morning_briefing_mode --value=…`.
+     */
+    public const CONFIG_MODE = 'morning_briefing_mode';
+    /** Everybody who did not switch it off. The default. */
+    public const MODE_OPT_OUT = 'optout';
+    /** Only people who switched it on. */
+    public const MODE_OPT_IN = 'optin';
+    /** Nobody. Personal choices are kept and have no effect. */
+    public const MODE_DISABLED = 'disabled';
+    public const MODES = [self::MODE_OPT_OUT, self::MODE_OPT_IN, self::MODE_DISABLED];
 
     public const SUBJECT = 'morning_briefing';
     public const OBJECT_TYPE = 'morning_briefing';
@@ -99,11 +114,18 @@ class MorningBriefingService {
      */
     public function sweep(int $budgetSeconds): array {
         $stats = ['due' => 0, 'sent' => 0, 'quiet' => 0, 'errors' => 0, 'skipped' => 0];
+        $mode = self::modeFrom((string)$this->config->getAppValue(Application::APP_ID, self::CONFIG_MODE, ''));
+        if ($mode === self::MODE_DISABLED) {
+            // The job stays registered and does only this: what is still in
+            // people's notifications goes, also after a change through occ.
+            $this->withdrawAll();
+            return $stats;
+        }
         if (!$this->licensed()) {
             return $stats;
         }
         $started = $this->time->getTime();
-        $due = $this->dueUsers($started);
+        $due = $this->dueUsers($started, $mode);
         $stats['due'] = count($due);
 
         foreach ($due as $uid => $localDate) {
@@ -123,6 +145,31 @@ class MorningBriefingService {
             }
         }
         return $stats;
+    }
+
+    /**
+     * The stored mode, or the default for a value that is none of the three:
+     * `occ` stores what it is given, so a typing error must mean something.
+     */
+    public static function modeFrom(string $stored): string {
+        $mode = strtolower(trim($stored));
+        return in_array($mode, self::MODES, true) ? $mode : self::MODE_OPT_OUT;
+    }
+
+    /**
+     * Whether a person gets the briefing: the mode first, then their own
+     * choice, then the mode's default for somebody who never chose.
+     *
+     * @param string|null $choice the stored `PREF_ENABLED`, null when never set
+     */
+    public static function wants(string $mode, ?string $choice): bool {
+        if ($mode === self::MODE_DISABLED) {
+            return false;
+        }
+        if ($choice === null || $choice === '') {
+            return $mode === self::MODE_OPT_OUT;
+        }
+        return $choice !== '0';
     }
 
     /**
@@ -179,7 +226,7 @@ class MorningBriefingService {
      *
      * @return array<string,string>
      */
-    private function dueUsers(int $now): array {
+    private function dueUsers(int $now, string $mode): array {
         $uids = [];
         $this->userManager->callForSeenUsers(static function (IUser $user) use (&$uids): void {
             if ($user->isEnabled()) {
@@ -194,7 +241,7 @@ class MorningBriefingService {
             $last    = $this->userConfig->getValuesByUsers(Application::APP_ID, self::PREF_LAST, null, $chunk);
             $zones   = $this->userConfig->getValuesByUsers('core', 'timezone', null, $chunk);
             foreach ($chunk as $uid) {
-                if ((string)($enabled[$uid] ?? '1') === '0') {
+                if (!self::wants($mode, isset($enabled[$uid]) ? (string)$enabled[$uid] : null)) {
                     continue;
                 }
                 $date = self::dueDate($now, (string)($zones[$uid] ?? ''), $fallback, isset($last[$uid]) ? (string)$last[$uid] : null);
@@ -269,6 +316,19 @@ class MorningBriefingService {
             $this->notifications->markProcessed($old);
         } catch (\Throwable) {
             // Two briefings in the bell is untidy, not wrong.
+        }
+    }
+
+    /** Every briefing on the instance: the subject is this service's own, and no user is set. */
+    private function withdrawAll(): void {
+        try {
+            $all = $this->notifications->createNotification();
+            $all->setApp(Application::APP_ID)->setSubject(self::SUBJECT);
+            $this->notifications->markProcessed($all);
+        } catch (\Throwable $e) {
+            $this->logger->warning('[TeamHub][MorningBriefing] Could not withdraw the briefings', [
+                'exception' => $e, 'app' => Application::APP_ID,
+            ]);
         }
     }
 

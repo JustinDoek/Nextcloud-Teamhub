@@ -64,7 +64,10 @@
 				variant="primary"
 				:disabled="loading || busy || (!error && !atEnd)"
 				@click="confirm">
-				{{ t('teamhub', 'OK') }}
+				<!-- v4.22.16: a verb, not "OK" (writing guide). It matches the
+				     gate line above: "Scroll to the end of the message to
+				     continue." -->
+				{{ t('teamhub', 'Continue') }}
 			</NcButton>
 		</template>
 	</NcDialog>

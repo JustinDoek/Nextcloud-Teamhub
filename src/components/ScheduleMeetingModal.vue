@@ -210,8 +210,15 @@ export default {
 
 .schedule-modal__row .schedule-modal__field {
     flex: 1;
-    min-width: 120px;
+    min-width: 160px;
     margin-bottom: 0;
+}
+
+/* NcSelect's own minimum is 260px, wider than this box: it lay over the next field. */
+.schedule-modal__row .schedule-modal__field :deep(.v-select.select) {
+    inline-size: 100%;
+    min-inline-size: 0;
+    margin: 0;
 }
 
 .schedule-modal__label {

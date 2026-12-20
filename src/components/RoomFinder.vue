@@ -39,17 +39,10 @@
 
             <div v-if="equipment && featureOptions.length > 0" class="room-finder__filter room-finder__filter--equipment">
                 <label class="room-finder__sublabel" :for="`${uid}-equipment`">{{ t('teamhub', 'Equipment') }}</label>
-                <NcSelect
+                <EquipmentSelect
+                    v-model="features"
                     :input-id="`${uid}-equipment`"
-                    label-outside
-                    :multiple="true"
-                    :close-on-select="false"
-                    :model-value="features"
-                    :options="featureOptions"
-                    :reduce="o => o.id"
-                    :placeholder="t('teamhub', 'Any equipment')"
-                    :aria-label-combobox="t('teamhub', 'Equipment')"
-                    @update:model-value="onFeaturesChange" />
+                    :options="featureOptions" />
             </div>
         </div>
 
@@ -176,6 +169,7 @@ import CheckCircleIcon from 'vue-material-design-icons/CheckCircle.vue'
 import OfficeBuildingIcon from 'vue-material-design-icons/OfficeBuilding.vue'
 import VideoIcon from 'vue-material-design-icons/Video.vue'
 import ViewListIcon from 'vue-material-design-icons/ViewList.vue'
+import EquipmentSelect from './EquipmentSelect.vue'
 import RoomFinderTimeline from './RoomFinderTimeline.vue'
 import { ICON_BODY, ICON_INLINE } from '../constants/uiTokens.js'
 import { fetchRoomAvailability } from '../lib/roomAvailabilityApi.js'
@@ -241,6 +235,7 @@ export default {
         NcNoteCard,
         NcSelect,
         NcTextField,
+        EquipmentSelect,
         AccountMultipleIcon,
         CheckCircleIcon,
         OfficeBuildingIcon,
@@ -404,10 +399,6 @@ export default {
             // An already picked room wins: reopening a step keeps its building.
             const fromPicked = this.modelValue ? buildingOf(this.modelValue) : ''
             this.building = fromPicked || initialBuilding(this.rooms, this.preferredBuilding, remembered)
-        },
-
-        onFeaturesChange(value) {
-            this.features = Array.isArray(value) ? value : []
         },
 
         onBuildingChange(value) {
@@ -596,7 +587,11 @@ export default {
     align-items: flex-start;
 }
 
+/* Without `min-inline-size` NcSelect keeps its 260px: Building lay over People
+   and Equipment ran out of the dialog (v4.22.53). */
 .room-finder__filter--building :deep(.v-select.select) {
+    inline-size: 100%;
+    min-inline-size: 0;
     margin: 0;
 }
 
@@ -609,15 +604,10 @@ export default {
     flex: 0 0 calc(var(--th-space-xxl) * 3);
 }
 
-/* v4.20.19 — the select fills its own box (the Roster picker fix, §2.252). */
+/* A line of its own: beside Building and People the chosen names were cut. */
 .room-finder__filter--equipment {
-    flex: 2 1 calc(var(--th-space-xxl) * 6);
+    flex: 1 1 100%;
     min-width: 0;
-}
-
-.room-finder__filter--equipment :deep(.v-select.select) {
-    inline-size: 100%;
-    margin: 0;
 }
 
 .room-finder__single-building {
@@ -649,6 +639,11 @@ export default {
 }
 
 .room-finder__note {
+    margin: 0;
+}
+
+/* Nextcloud's own margin on a raw button outweighs one class. */
+.room-finder__tile.room-finder__tile {
     margin: 0;
 }
 

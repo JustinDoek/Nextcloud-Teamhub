@@ -18,19 +18,18 @@ class OpenProjectException extends \RuntimeException {
     /**
      * v4.9.16 — TeamHub's OpenProject module needs a licence and has none
      * (or a lapsed one past its grace window). Checked before anything about
-     * the official app: see `OpenProjectModuleService`.
+     * the connection: see `OpenProjectModuleService`.
      */
     public const MODULE_UNLICENSED = 'module_unlicensed';
     /** v4.9.16 — the module is licensed but switched off in TeamHub administration. */
     public const MODULE_DISABLED = 'module_disabled';
-    /** The official integration app is not installed. */
-    public const INTEGRATION_NOT_INSTALLED = 'integration_not_installed';
-    /** Installed, but disabled by an administrator. */
-    public const INTEGRATION_DISABLED = 'integration_disabled';
-    /** No OpenProject instance URL is configured in the integration app. */
+    /**
+     * TeamHub's OpenProject connection is not set up: no URL, or no client
+     * credentials for the configured method. (`integration_not_installed`,
+     * `integration_disabled` and `integration_incompatible` described the
+     * official app's route and left with it in v4.22.39.)
+     */
     public const HOST_NOT_CONFIGURED = 'host_not_configured';
-    /** The installed integration app has no usable request interface. */
-    public const INTEGRATION_INCOMPATIBLE = 'integration_incompatible';
     /** The current user has not connected their OpenProject account. */
     public const USER_NOT_CONNECTED = 'user_not_connected';
     /** OpenProject rejected the user's credentials (401). */
@@ -63,19 +62,14 @@ class OpenProjectException extends \RuntimeException {
      */
     public const JOB_FAILED = 'job_failed';
     /**
-     * v4.13.4 — the transport in force cannot send the HTTP method the
-     * action needs. In practice one case: **PATCH through the official
-     * `integration_openproject` app**, whose `rawRequest()` whitelists GET,
-     * POST, PUT and DELETE and answers anything else with "Bad HTTP
-     * method". OpenProject updates a work package with PATCH and only
-     * PATCH, so an instance on that transport can read and create but not
-     * edit.
+     * v4.13.4 — the transport cannot send the HTTP method the action needs.
+     * Introduced for PATCH through the official `integration_openproject`
+     * app, which refused it; that route left in v4.22.39 and TeamHub's own
+     * sends every method API v3 uses, so this is a backstop only.
      *
      * Not a failure of the request — the request is never sent. A surface
      * that offers an edit asks `OpenProjectClient::supportsMethod()` first
-     * and hides the action; this code is the backstop for anything that
-     * did not, and for the administrator diagnostic that has to explain
-     * why the edit is missing.
+     * and hides the action.
      */
     public const METHOD_UNSUPPORTED = 'method_unsupported';
     /**
@@ -138,10 +132,7 @@ class OpenProjectException extends \RuntimeException {
         return in_array($this->errorCode, [
             self::MODULE_UNLICENSED,
             self::MODULE_DISABLED,
-            self::INTEGRATION_NOT_INSTALLED,
-            self::INTEGRATION_DISABLED,
             self::HOST_NOT_CONFIGURED,
-            self::INTEGRATION_INCOMPATIBLE,
         ], true);
     }
 }

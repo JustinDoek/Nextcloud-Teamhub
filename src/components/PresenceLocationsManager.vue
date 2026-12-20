@@ -1,8 +1,9 @@
 <template>
     <div class="presence-locations-manager">
-        <NcSettingsSection
+        <AdminSection
+            hint-id="admin-locations-about"
             :name="t('teamhub', 'Locations')"
-            :description="t('teamhub', 'The places people can pick when they set a presence status that requires a location. Organised as a tree of buildings, floors, and rooms.')">
+            :texts="[t('teamhub', 'The places people can pick when they set a presence status that requires a location. Organised as a tree of buildings, floors, and rooms.')]">
 
             <div v-if="loading" class="presence-loading">
                 <NcLoadingIcon :size="ICON_LARGE" />
@@ -198,7 +199,7 @@
                     </li>
                 </ul>
             </template>
-        </NcSettingsSection>
+        </AdminSection>
 
         <!-- ──────────────────────────────────────────────────────────────
              Create / edit dialog
@@ -269,12 +270,13 @@
 </template>
 
 <script>
+import AdminSection from './admin/AdminSection.vue'
 import { ICON_BODY, ICON_LARGE } from '../constants/uiTokens.js'
 import axios from '@nextcloud/axios'
 import { generateUrl } from '@nextcloud/router'
 import { showError, showSuccess } from '@nextcloud/dialogs'
 import { translate as t, translatePlural as n } from '@nextcloud/l10n'
-import { NcSettingsSection, NcButton, NcLoadingIcon, NcTextField, NcDialog, NcChip, NcNoteCard } from '@nextcloud/vue'
+import { NcButton, NcLoadingIcon, NcTextField, NcDialog, NcChip, NcNoteCard } from '@nextcloud/vue'
 import PlusIcon            from 'vue-material-design-icons/Plus.vue'
 import PencilIcon          from 'vue-material-design-icons/Pencil.vue'
 import DeleteIcon          from 'vue-material-design-icons/Delete.vue'
@@ -298,7 +300,8 @@ import ContentSaveIcon     from 'vue-material-design-icons/ContentSave.vue'
 export default {
     name: 'PresenceLocationsManager',
     components: {
-        NcSettingsSection, NcButton, NcLoadingIcon, NcTextField, NcDialog,
+        AdminSection,
+        NcButton, NcLoadingIcon, NcTextField, NcDialog,
         NcChip, NcNoteCard,
         PlusIcon, PencilIcon, DeleteIcon, ChevronDownIcon, ChevronRightIcon,
         OfficeBuildingIcon, LayersOutlineIcon, DoorClosedIcon, ContentSaveIcon,

@@ -74,7 +74,7 @@
                         <NcButton
                             class="th-compass__nextup-link"
                             @click="followItem(nextUpItem)"
-                            variant="tertiary">
+                            variant="secondary">
                             <template #icon>
                                 <ArrowRight :size="ICON_INLINE" aria-hidden="true" />
                             </template>
@@ -520,8 +520,6 @@ export default {
     align-items: center;
     gap: 4px;
 }
-
-.th-compass__nextup-link:focus-visible,
 
 .th-compass__list {
     display: flex;

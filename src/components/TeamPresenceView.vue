@@ -202,13 +202,19 @@
                              into (§2.219). The tooltip stays off — the display
                              name is the next element and the row carries a
                              title. Same pair as MemberPresenceRow. -->
+                        <!-- v4.22.18 (DESIGN §2.326): a member on another
+                             server has no account, avatar or contacts menu
+                             here, so the avatar shows initials only and the
+                             row names their server. -->
                         <NcAvatar
                             :user="member.userId"
                             :display-name="member.displayName"
                             :size="24"
+                            :is-no-user="member.is_remote === true"
                             :disable-tooltip="true"
-                            :disable-menu="false" />
+                            :disable-menu="member.is_remote === true" />
                         <span class="presence-week-grid__member-name">{{ member.displayName }}</span>
+                        <span v-if="member.is_remote === true && member.instance" class="presence-week-grid__member-instance">{{ member.instance }}</span>
                     </div>
 
                     <!-- One cell per day -->
@@ -347,6 +353,14 @@ export default {
         }
     },
     computed: {
+        /**
+         * v4.22.18 (DESIGN §2.326) - members whose week is not shown here:
+         * on another server and not shared, or, seen from another server,
+         * not shared with it. Their half-days say so instead of "Not working".
+         */
+        presenceHiddenIds() {
+            return new Set(this.members.filter(m => m.presence_hidden === true).map(m => m.userId))
+        },
         ...mapGetters(['currentUserIsTeamAdmin']),
 
         isTeamAdmin() {
@@ -610,7 +624,10 @@ export default {
         slotFor(userId, date, half) {
             const workplace = this.slots[userId]?.[`${date}_${half}`] || null
             if (workplace?.slug === 'holiday') return workplace
-            const label = this.hideReasons
+            const label = this.presenceHiddenIds.has(userId)
+                // TRANSLATORS: the person chose not to show their week to members on other servers
+                ? t('teamhub', 'Week not shared')
+                : this.hideReasons
                 ? t('teamhub', 'Workplace hidden')
                 // TRANSLATORS: a half-day of the week with no workplace on it — the member does not work then
                 : t('teamhub', 'Not working')
@@ -873,6 +890,14 @@ export default {
     white-space: nowrap;
     text-overflow: ellipsis;
     font-size: var(--th-font-meta);
+}
+
+.presence-week-grid__member-instance {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    font-size: var(--th-font-meta);
+    color: var(--color-text-maxcontrast);
 }
 
 .presence-week-grid__day-col {

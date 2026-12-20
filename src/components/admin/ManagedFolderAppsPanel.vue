@@ -1,8 +1,9 @@
 <template>
-	<NcSettingsSection
+	<AdminSection
 		v-if="apps.length > 0 || unreadable"
+		hint-id="admin-managed-folders-about"
 		:name="t('teamhub', 'Folders managed by other apps')"
-		:description="t('teamhub', 'These apps give teams access to Team folders of their own. Team admins see such a folder as managed by the app and are not asked to review it. Switch an app off to send its folders back to the team admins\' review.')">
+		:texts="[t('teamhub', 'These apps give teams access to Team folders of their own. Team admins see such a folder as managed by the app and are not asked to review it. Switch an app off to send its folders back to the team admins\' review.')]">
 		<div class="th-managed-admin__status" role="status" aria-live="polite">
 			<p v-if="notice" class="th-managed-admin__notice">
 				{{ notice }}
@@ -39,10 +40,11 @@
 				</NcCheckboxRadioSwitch>
 			</li>
 		</ul>
-	</NcSettingsSection>
+	</AdminSection>
 </template>
 
 <script>
+import AdminSection from './AdminSection.vue'
 import axios from '@nextcloud/axios'
 import { showError } from '@nextcloud/dialogs'
 import { translate as t } from '@nextcloud/l10n'
@@ -50,7 +52,6 @@ import { generateUrl } from '@nextcloud/router'
 import NcCheckboxRadioSwitch from '@nextcloud/vue/components/NcCheckboxRadioSwitch'
 import NcChip from '@nextcloud/vue/components/NcChip'
 import NcNoteCard from '@nextcloud/vue/components/NcNoteCard'
-import NcSettingsSection from '@nextcloud/vue/components/NcSettingsSection'
 
 /**
  * Administration → TeamHub → Integrations → Folders managed by other apps
@@ -67,10 +68,10 @@ export default {
 	name: 'ManagedFolderAppsPanel',
 
 	components: {
+		AdminSection,
 		NcCheckboxRadioSwitch,
 		NcChip,
 		NcNoteCard,
-		NcSettingsSection,
 	},
 
 	data() {

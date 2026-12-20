@@ -257,6 +257,7 @@ class GroupMirrorSyncService {
         $qb->select('user_id')
             ->from('circles_member')
             ->where($qb->expr()->eq('circle_id', $qb->createNamedParameter($copyId)))
+            ->andWhere(\OCA\TeamHub\Constants\CirclesMemberType::localInstanceExpr($qb, 'instance'))
             ->andWhere($qb->expr()->eq('user_type', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
         $ids = [];
         $res = $qb->executeQuery();

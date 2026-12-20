@@ -1,0 +1,284 @@
+{
+  "_comment": "Routes a member on another server may call on a team this server owns, through the teamhub OCM capability (DESIGN 2.325). Each entry must match appinfo/routes.php exactly; npm run check:federated-routes enforces it. Adding a route here opens it to members of other servers: never an admin, Manage team, invite or attachment route.",
+  "protocol": 1,
+  "routes": [
+    {
+      "name": "team#getTeam",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}"
+    },
+    {
+      "name": "federatedGrant#forMember",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/federated-resources"
+    },
+    {
+      "name": "teamBanner#serve",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/banner"
+    },
+    {
+      "name": "team#getTeamMembers",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/members"
+    },
+    {
+      "name": "team#getAllEffectiveMembers",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/members/all"
+    },
+    {
+      "name": "team#getTimeline",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/timeline"
+    },
+    {
+      "name": "team#getTeamActivity",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/activity"
+    },
+    {
+      "name": "team#getTeamConfig",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/config"
+    },
+    {
+      "name": "team#getMessagesConfig",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/messages/config"
+    },
+    {
+      "name": "team#getTimelineConfig",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/timeline/config"
+    },
+    {
+      "name": "team#getTeamType",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/type"
+    },
+    {
+      "name": "team#getDashboardConfig",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/dashboard/config"
+    },
+    {
+      "name": "team#getBudgetConfig",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/budget/config"
+    },
+    {
+      "name": "team#getTimeConfig",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/time/config"
+    },
+    {
+      "name": "team#getMilestones",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/milestones"
+    },
+    {
+      "name": "teamExpiry#status",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/expiry"
+    },
+    {
+      "name": "layout#getLayout",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/layout"
+    },
+    {
+      "name": "webLink#listLinks",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/links"
+    },
+    {
+      "name": "message#listMessages",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/messages"
+    },
+    {
+      "name": "message#getMessageSettings",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/messages/settings"
+    },
+    {
+      "name": "message#getPollResults",
+      "verb": "GET",
+      "url": "/api/v1/messages/{messageId}/poll-results"
+    },
+    {
+      "name": "comment#listComments",
+      "verb": "GET",
+      "url": "/api/v1/messages/{messageId}/comments"
+    },
+    {
+      "name": "presenceTeam#getTeamGrid",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/presence"
+    },
+    {
+      "name": "presenceTeam#getConfig",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/presence/config"
+    },
+    {
+      "name": "decision#getConfig",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/decisions/config"
+    },
+    {
+      "name": "decision#index",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/decisions"
+    },
+    {
+      "name": "decision#categories",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/decisions/categories"
+    },
+    {
+      "name": "decision#show",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/decisions/{decisionId}"
+    },
+    {
+      "name": "decision#sources",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/decisions/{decisionId}/sources"
+    },
+    {
+      "name": "decision#listReviews",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/decisions/{decisionId}/reviews"
+    },
+    {
+      "name": "decision#listTasks",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/decisions/{decisionId}/tasks"
+    },
+    {
+      "name": "decision#listDecisionLinks",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/decisions/{decisionId}/links"
+    },
+    {
+      "name": "decision#listApprovers",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/decisions/{decisionId}/approvers"
+    },
+    {
+      "name": "decision#listExternalLinks",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/decisions/{decisionId}/external-links"
+    },
+    {
+      "name": "budget#get",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/budget"
+    },
+    {
+      "name": "time#get",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/time"
+    },
+    {
+      "name": "fileReview#getConfig",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/file-reviews/config"
+    },
+    {
+      "name": "fileReview#index",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/file-reviews"
+    },
+    {
+      "name": "fileReview#show",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/file-reviews/{reviewId}"
+    },
+    {
+      "name": "project#get",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/project"
+    },
+    {
+      "name": "project#getHealth",
+      "verb": "GET",
+      "url": "/api/v1/teams/{teamId}/project/health"
+    },
+    {
+      "name": "message#createMessage",
+      "verb": "POST",
+      "url": "/api/v1/teams/{teamId}/messages"
+    },
+    {
+      "name": "message#updateMessage",
+      "verb": "PUT",
+      "url": "/api/v1/teams/{teamId}/messages/{messageId}",
+      "requirements": {
+        "messageId": "\\d+"
+      }
+    },
+    {
+      "name": "message#deleteMessage",
+      "verb": "DELETE",
+      "url": "/api/v1/teams/{teamId}/messages/{messageId}",
+      "requirements": {
+        "messageId": "\\d+"
+      }
+    },
+    {
+      "name": "message#votePoll",
+      "verb": "POST",
+      "url": "/api/v1/messages/{messageId}/vote"
+    },
+    {
+      "name": "comment#createComment",
+      "verb": "POST",
+      "url": "/api/v1/messages/{messageId}/comments"
+    },
+    {
+      "name": "comment#updateComment",
+      "verb": "PUT",
+      "url": "/api/v1/comments/{commentId}"
+    },
+    {
+      "name": "comment#deleteComment",
+      "verb": "DELETE",
+      "url": "/api/v1/comments/{commentId}"
+    },
+    {
+      "name": "reaction#addMessageReaction",
+      "verb": "POST",
+      "url": "/api/v1/messages/{messageId}/reactions",
+      "requirements": {
+        "messageId": "\\d+"
+      }
+    },
+    {
+      "name": "reaction#removeMessageReaction",
+      "verb": "DELETE",
+      "url": "/api/v1/messages/{messageId}/reactions",
+      "requirements": {
+        "messageId": "\\d+"
+      }
+    },
+    {
+      "name": "reaction#addCommentReaction",
+      "verb": "POST",
+      "url": "/api/v1/comments/{commentId}/reactions",
+      "requirements": {
+        "commentId": "\\d+"
+      }
+    },
+    {
+      "name": "reaction#removeCommentReaction",
+      "verb": "DELETE",
+      "url": "/api/v1/comments/{commentId}/reactions",
+      "requirements": {
+        "commentId": "\\d+"
+      }
+    }
+  ]
+}

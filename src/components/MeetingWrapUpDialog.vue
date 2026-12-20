@@ -399,6 +399,7 @@ export default {
 
 .wrapup__task-who :deep(.v-select.select) {
     inline-size: 100%;
+    min-inline-size: 0;
     margin: 0;
 }
 

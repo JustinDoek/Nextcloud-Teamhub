@@ -1,23 +1,22 @@
-### TeamHub 4.22.x
+### TeamHub 4.23.x
 
-**Workflow changes** 
-For our workflow we made some changes. First we created a user notification that notifies the users about their tasks for today. Clicking it brings you to the new today screen. (feedback wanted) where you can see everything that needs your attention. 
-From that screen you can click through to 'What's new' or 'My work' or go to specific teams to do your work. 
-New installations generate tasks on the today screen for the Nextcloud admin and users to help them getting started. 
+**Federation** 
+We added federation for teams within TeamHub. A federated team from another server is indicated by a globe before the teamname in the left sidebar. Check the TeamHub admin settings 'getting stared' tab on how to set it up.  
+Our own modules are federated, but we depend on the connected apps to provide their federation.
 
-**Migration changes**
-We have a bulk importer to import teams from MS365 into TeamHub. We expanded on this with a powershell option that optionally can run as a scheduled tasks. With this you can copy a few teams for testing, migrate teams from MS365 to Nextcloud and to keep Nextcloud in sync with MS365 (Standbye scenario's).
-We also expanded on what can exported. Instead of teams and users you can now also export channels, team and channel messages and team attached planner planboards, lists and team calendars. 
-See our docs page https://teamhub.doekworks.eu/docs/nextcloud-admin/microsoft-365 for more info. 	   
+**General improvements**
+Ran many small changes to streamline the interface and coding with Nextcloud.
+Updated several methods to work with updated code from the connected apps.  
+Made changes to prevent overlapping items on smaller screens. 
+E-mail all members moved to a policy setting instead of a manage team setting. 
+Added a 'Morning brief' control at the policy tab in the admin settings.
  
-**AppHub** 
-We changed and updated the apphub website. Take a look if you haven't seen it yet! https://apphub.doekworks.eu
-
-**Trial**
-We want to give every new user our full experience so we automatically apply the trial on new instances. We extended the trial to 6 weeks to make it work. 
+**Personal settings** 
+Updated the personal teamhub settings page. Optimized the 'my week' settings and merged the roster settings in there. 
 
 As always thank you for your support and feedback that helped shape this release!
 
 Justin
 Doek Works
 https://teamhub.doekworks.eu
+https://apphub.doekworks.eu

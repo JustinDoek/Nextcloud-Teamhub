@@ -17,14 +17,12 @@ use Psr\Log\LoggerInterface;
  * there is nothing to encrypt, rotate, leak or log… there is no second
  * token store to secure because there is no second token store."* This
  * class **is** that second token store. The reversal is not a drift; it is
- * the price of {@see DirectTransport}, and it is paid only on instances
- * that configure one. Where the official app is doing the work,
- * {@see IntegrationAppTransport} still reads no token and this class holds
- * nothing.
+ * the price of {@see DirectTransport}, which since 4.22.39 is the only
+ * route to OpenProject (DESIGN §2.331).
  *
- * What the reversal buys, and why it was judged worth it, is in the
- * interface docblock of {@see IOpenProjectTransport}: independence from
- * another app's release train on a new Nextcloud major, and PATCH.
+ * What the reversal buys, and why it was judged worth it, is in DESIGN
+ * §2.188: independence from another app's release train on a new Nextcloud
+ * major, and PATCH.
  *
  * ## The rules this store keeps
  *
@@ -42,16 +40,10 @@ use Psr\Log\LoggerInterface;
  *   user. That is DESIGN §2.120's SSRF boundary and it is unchanged by any
  *   of this.
  *
- * ## What is not here yet
+ * ## What is not here
  *
  * **Acquisition.** This class stores, reads and forgets tokens; it does not
- * obtain them. The OAuth2 authorization-code flow and its refresh land in
- * the next step of the arc, and the OIDC event exchange in the one after.
- * Until then `isConfigured()` answers false on any real instance — nothing
- * can write an OAuth2 client secret — so the selector falls back to the
- * official app and behaviour is exactly as it was. The storage half is
- * built first and on its own precisely because it is the half that has to
- * be right.
+ * obtain them. `OpenProjectOAuth2` and `OpenProjectOidc` do.
  */
 class OpenProjectCredentialStore {
 
@@ -78,11 +70,18 @@ class OpenProjectCredentialStore {
     public const USER_REFRESH_TOKEN = 'openproject_direct_refresh_token';
     /** user config: the OpenProject display name, for "are you connected". */
     public const USER_NAME = 'openproject_direct_user_name';
+    /**
+     * user config (v4.22.39): the connected account's OpenProject user id.
+     * Lets a news author or a team member be matched to their Nextcloud
+     * account exactly, without a search. Written at connect and by the
+     * capability probe; not secret.
+     */
+    public const USER_ID = 'openproject_direct_user_id';
 
     /**
      * Treat a token as expired this many seconds early, so a request does
      * not start with four seconds of validity left and finish without any.
-     * The same margin the official app uses.
+     * The same margin the official app used.
      */
     public const EXPIRY_SAFETY_MARGIN = 60;
 
@@ -149,8 +148,8 @@ class OpenProjectCredentialStore {
     }
 
     /**
-     * Set the OpenProject URL, or '' to clear it and hand everything back
-     * to the official app. Validated by the caller; stored as given minus
+     * Set the OpenProject URL, or '' to clear it, which disconnects
+     * OpenProject for everyone. Validated by the caller; stored as given minus
      * a trailing slash, and read back through `getHost()`, which validates
      * again — a value that got in another way still cannot become a host.
      */
@@ -314,7 +313,7 @@ class OpenProjectCredentialStore {
      * refresh could not repair.
      */
     public function forget(string $userId): void {
-        foreach ([self::USER_TOKEN, self::USER_TOKEN_EXPIRES_AT, self::USER_REFRESH_TOKEN, self::USER_NAME] as $key) {
+        foreach ([self::USER_TOKEN, self::USER_TOKEN_EXPIRES_AT, self::USER_REFRESH_TOKEN, self::USER_NAME, self::USER_ID] as $key) {
             $this->config->deleteUserValue($userId, Application::APP_ID, $key);
         }
     }
@@ -322,6 +321,33 @@ class OpenProjectCredentialStore {
     /** The OpenProject display name recorded at connect time, or ''. */
     public function getUserName(string $userId): string {
         return $this->config->getUserValue($userId, Application::APP_ID, self::USER_NAME, '');
+    }
+
+    /** The connected account's OpenProject user id, or null (v4.22.39). */
+    public function getOpenProjectUserId(string $userId): ?int {
+        $raw = $this->config->getUserValue($userId, Application::APP_ID, self::USER_ID, '');
+        return ctype_digit($raw) && (int)$raw > 0 ? (int)$raw : null;
+    }
+
+    /** Record the connected account's OpenProject user id (v4.22.39). */
+    public function setOpenProjectUserId(string $userId, int $openProjectUserId): void {
+        if ($openProjectUserId > 0) {
+            $this->config->setUserValue($userId, Application::APP_ID, self::USER_ID, (string)$openProjectUserId);
+        }
+    }
+
+    /**
+     * The Nextcloud accounts connected to this OpenProject user id
+     * (v4.22.39). Usually one; two accounts may connect the same
+     * OpenProject user.
+     *
+     * @return list<string>
+     */
+    public function usersForOpenProjectUserId(int $openProjectUserId): array {
+        if ($openProjectUserId <= 0) {
+            return [];
+        }
+        return array_values(array_map('strval', $this->config->getUsersForUserValue(Application::APP_ID, self::USER_ID, (string)$openProjectUserId)));
     }
 
     // ─────────────────────────────────────────────────────────────────────

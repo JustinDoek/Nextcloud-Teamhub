@@ -400,7 +400,14 @@ class MeetingService {
      * Talk chat that mentions the invited people and links the notes.
      *
      * Run by `MeetingSeriesPrepJob`, so there is no session: everything is
-     * done as the organiser, in the organiser's time zone and language. A
+     * done as the organiser, in the organiser's time zone and language.
+     *
+     * v4.22.33 — the organiser is the active user while this runs, the way
+     * `FederationGateway` does it. Finding the team folder needs a user, so
+     * until then every date failed with "User not authenticated". It is also
+     * what makes Nextcloud apply the organiser's own limits: without a user it
+     * skips the groups an administrator barred from making public links. An
+     * organiser who is gone, disabled or no longer in the team gets nothing. A
      * failed chat post does not undo the notes file; the reminder is the
      * smaller loss. Returns false when the notes file could not be made, and
      * the job then tries again next hour.
@@ -408,6 +415,39 @@ class MeetingService {
      * @param list<string> $attendeeUids
      */
     public function prepareSeriesOccurrence(
+        string $teamId,
+        string $organiser,
+        int $start,
+        int $end,
+        string $title,
+        string $location,
+        array $attendeeUids,
+    ): bool {
+        $user = $this->container->get(\OCP\IUserManager::class)->get($organiser);
+        if ($user === null || !$user->isEnabled()) {
+            $this->logger->warning('[TeamHub][MeetingService] series not prepared, its organiser has no active account', [
+                'teamId' => $teamId, 'app' => Application::APP_ID,
+            ]);
+            return false;
+        }
+
+        $previous = $this->userSession->getUser();
+        $this->userSession->setVolatileActiveUser($user);
+        try {
+            return $this->prepareOccurrenceAsActiveUser(
+                $teamId, $organiser, $start, $end, $title, $location, $attendeeUids,
+            );
+        } finally {
+            $this->userSession->setVolatileActiveUser($previous);
+        }
+    }
+
+    /**
+     * The work of prepareSeriesOccurrence(), with the organiser active.
+     *
+     * @param list<string> $attendeeUids
+     */
+    private function prepareOccurrenceAsActiveUser(
         string $teamId,
         string $organiser,
         int $start,
@@ -582,7 +622,16 @@ class MeetingService {
         $notesNode->putContent($content);
 
         // Create public share link
-        return $this->createShareLink($notesNode, $uid);
+        try {
+            return $this->createShareLink($notesNode, $uid);
+        } catch (\Throwable $e) {
+            // The job tries a failed date again every hour (v4.22.33): without
+            // this, a refused link would leave one more notes file each time.
+            if ($resolveAsUser) {
+                $notesNode->delete();
+            }
+            throw $e;
+        }
     }
 
     /**

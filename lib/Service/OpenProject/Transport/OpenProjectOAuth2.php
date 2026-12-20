@@ -239,15 +239,19 @@ class OpenProjectOAuth2 implements IOpenProjectTokenProvider {
             return 'exchange_failed';
         }
 
+        // A name and an id are niceties, not requirements: a connection
+        // that works but could not be named is still a connection.
+        $me = $this->fetchUser($token['access_token']);
         $this->credentials->storeTokens(
             $userId,
             $token['access_token'],
             $token['expires_in'],
             $token['refresh_token'],
-            // A name is a nicety, not a requirement: a connection that
-            // works but could not be named is still a connection.
-            $this->fetchUserName($token['access_token']) ?? 'OpenProject',
+            $me['name'] ?? 'OpenProject',
         );
+        if (isset($me['id'])) {
+            $this->credentials->setOpenProjectUserId($userId, $me['id']);
+        }
         return null;
     }
 
@@ -453,11 +457,13 @@ class OpenProjectOAuth2 implements IOpenProjectTokenProvider {
     }
 
     /**
-     * The OpenProject display name for a freshly obtained token, so the
-     * settings page can say *who* is connected. Best effort: a failure
-     * here must not fail a connection that otherwise worked.
+     * The OpenProject display name and user id for a freshly obtained
+     * token, so the settings page can say *who* is connected and a member
+     * can be matched exactly (v4.22.39 added the id). Best effort: a
+     * failure here must not fail a connection that otherwise worked.
      */
-    private function fetchUserName(string $accessToken): ?string {
+    /** @return ?array{name: ?string, id: ?int} */
+    private function fetchUser(string $accessToken): ?array {
         $host = $this->credentials->getHost();
         if ($host === '') {
             return null;
@@ -473,8 +479,15 @@ class OpenProjectOAuth2 implements IOpenProjectTokenProvider {
                 return null;
             }
             $body = json_decode((string)$response->getBody(), true);
-            $name = is_array($body) && isset($body['name']) && is_string($body['name']) ? trim($body['name']) : '';
-            return $name === '' ? null : mb_substr($name, 0, 190);
+            if (!is_array($body)) {
+                return null;
+            }
+            $name = isset($body['name']) && is_string($body['name']) ? trim($body['name']) : '';
+            $id   = isset($body['id']) && is_numeric($body['id']) && (int)$body['id'] > 0 ? (int)$body['id'] : null;
+            return [
+                'name' => $name === '' ? null : mb_substr($name, 0, 190),
+                'id'   => $id,
+            ];
         } catch (\Throwable) {
             return null;
         }
