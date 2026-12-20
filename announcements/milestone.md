@@ -10,6 +10,7 @@ Updated several methods to work with updated code from the connected apps.
 Made changes to prevent overlapping items on smaller screens. 
 E-mail all members moved to a policy setting instead of a manage team setting. 
 Added a 'Morning brief' control at the policy tab in the admin settings.
+You can now accept/deny teams per source.  
  
 **Personal settings** 
 Updated the personal teamhub settings page. Optimized the 'my week' settings and merged the roster settings in there. 

@@ -1,10 +1,10 @@
 {
   "manifest_version": 1,
   "app_version": "4.23.0",
-  "generated_at": "2026-12-20T17:52:58.688Z",
+  "generated_at": "2026-12-20T18:22:20.541Z",
   "algorithm": "sha256",
   "files": {
-    "announcements/milestone.md": "6edb187d0e5ebf208bd58c03e2fb570eadab526c0a9e3af2f49085bd2fe9f621",
+    "announcements/milestone.md": "95a8840a4dd8e0d23e9e39f9afc17fed617587e4a4622adcffcc333d2bd61911",
     "announcements/registry.json": "64f9d8e05bf2b55b97b68166b6ffa2e87d6e5c8135ce7d469b87cbffbbed0c82",
     "appinfo/federation-routes.json": "db4bd938f2e868f0500e4f3221129a121f39e01559db39cb4a549ce02ff9a91f",
     "appinfo/info.xml": "94a41a574c250a386499f9cb5b1d3ccf4cab48ef9f6a0b996fbe0d52e3e6475f",
