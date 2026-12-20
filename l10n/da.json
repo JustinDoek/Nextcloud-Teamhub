@@ -7560,7 +7560,10 @@
     "Roster on {day}": "Vagtplan {day}",
     "Add time": "Tilføj tid",
     "Copy {day} {from} to {to} to all weekdays": "Kopiér {day} {from} til {to} til alle hverdage",
-    "Roster means you can be planned for a shift in that time. It is advice: a team admin can still ask you at other times.": "Vagtplan betyder, at du kan få en vagt i det tidsrum. Det er vejledende: en teamadministrator kan også spørge dig på andre tidspunkter."
+    "Roster means you can be planned for a shift in that time. It is advice: a team admin can still ask you at other times.": "Vagtplan betyder, at du kan få en vagt i det tidsrum. Det er vejledende: en teamadministrator kan også spørge dig på andre tidspunkter.",
+        "Sharing teams owned by this server needs a license. Opening teams from other servers does not.": "Deling af teams, der ejes af denne server, kræver en licens. Åbning af teams fra andre servere gør ikke.",
+        "Only the server that owns the team needs a TeamHub license.": "Kun den server, der ejer teamet, har brug for en TeamHub-licens.",
+        "The server that owns this team needs a TeamHub license to share it with other servers.": "Serveren, der ejer dette team, har brug for en TeamHub-licens for at dele det med andre servere."
     },
     "pluralForm": "nplurals=2; plural=(n != 1);"
 }

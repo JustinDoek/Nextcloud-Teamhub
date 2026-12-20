@@ -7505,6 +7505,9 @@
     "Roster on {day}": "Dienstplan am {day}",
     "Add time": "Zeit hinzufügen",
     "Copy {day} {from} to {to} to all weekdays": "{day} {from} bis {to} auf alle Werktage kopieren",
-    "Roster means you can be planned for a shift in that time. It is advice: a team admin can still ask you at other times.": "Dienstplan bedeutet, dass du in dieser Zeit für eine Schicht eingeplant werden kannst. Es ist ein Hinweis: Ein Teamadministrator kann dich auch zu anderen Zeiten fragen."
+    "Roster means you can be planned for a shift in that time. It is advice: a team admin can still ask you at other times.": "Dienstplan bedeutet, dass du in dieser Zeit für eine Schicht eingeplant werden kannst. Es ist ein Hinweis: Ein Teamadministrator kann dich auch zu anderen Zeiten fragen.",
+    "Sharing teams owned by this server needs a license. Opening teams from other servers does not.": "Zum Teilen von Teams dieses Servers wird eine Lizenz benötigt. Zum Öffnen von Teams anderer Server nicht.",
+    "Only the server that owns the team needs a TeamHub license.": "Nur der Server, dem das Team gehört, benötigt eine TeamHub-Lizenz.",
+    "The server that owns this team needs a TeamHub license to share it with other servers.": "Der Server, dem dieses Team gehört, benötigt eine TeamHub-Lizenz, um es mit anderen Servern zu teilen."
 },
     "nplurals=2; plural=(n != 1);");

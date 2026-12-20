@@ -25,6 +25,7 @@ use OCP\IConfig;
  *   profiles                 without: applied profiles stay in force
  *   Built-in workflows       `WorkflowCapability::UNLICENSED` lost START_BUILT_IN
  *   Bulk import from CSV     `mayImportCsv()`
+ *   Federation (v4.23.1)     `mayShareTeamsAcrossServers()`, the owner's side
  *
  * ## What a lapse does, and does not do
  *
@@ -99,6 +100,20 @@ class LicensedFeatures {
 
     /** Bulk import of teams from CSV. */
     public function mayImportCsv(): bool {
+        return $this->isLicensed();
+    }
+
+    /**
+     * Teams owned here may be shared with people on other servers (v4.23.1,
+     * DESIGN §2.344): new federated invitations, the team opening on their
+     * server, and its Talk, Deck, folder, calendars and tables reaching them.
+     *
+     * The licence asked is the **owner's**, never the member's: a seat is
+     * paid where the team lives, and a federated member already counts as
+     * one. So nothing on the member side reads this, and an unlicensed
+     * server still opens teams a licensed server owns.
+     */
+    public function mayShareTeamsAcrossServers(): bool {
         return $this->isLicensed();
     }
 

@@ -234,6 +234,8 @@ class FederatedTeamController extends Controller {
                 $data = ['error' => $this->l10n->t('The server that owns this team did not answer.'), 'reason' => 'unreachable'];
             } elseif ($reason === 'capability') {
                 $data = ['error' => $this->l10n->t('The server that owns this team does not share it with other servers.'), 'reason' => 'capability'];
+            } elseif ($reason === 'license') {
+                $data = ['error' => $this->l10n->t('The server that owns this team needs a TeamHub license to share it with other servers.'), 'reason' => 'license'];
             } elseif ($reason === 'protocol') {
                 $data = ['error' => $this->l10n->t('This server and the server that owns this team run TeamHub versions that cannot work together.'), 'reason' => 'protocol'];
             }

@@ -6,6 +6,7 @@ namespace OCA\TeamHub\Federation;
 use OCA\TeamHub\AppInfo\Application;
 use OCA\TeamHub\Constants\CirclesMemberType;
 use OCA\TeamHub\Service\FederatedTeamService;
+use OCA\TeamHub\Service\LicensedFeatures;
 use OCP\App\IAppManager;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Federation\ICloudIdManager;
@@ -76,11 +77,17 @@ class RemoteMemberIntegrationService {
         private IUserSession         $userSession,
         private ContainerInterface   $container,
         private LoggerInterface      $logger,
+        private LicensedFeatures     $licensedFeatures,
     ) {
     }
 
     /**
      * Bring the team's grants in line with its members on other servers.
+     *
+     * Without a licence nothing new is granted, and everything else goes on
+     * (v4.23.1, DESIGN §2.344): what a member already has stays, as licensed
+     * data does after a lapse, and whoever leaves the team still loses it. So
+     * the licence is asked at the grant, never at the top of this method.
      *
      * @return array{added: int, removed: int}
      */
@@ -96,6 +103,7 @@ class RemoteMemberIntegrationService {
             }
             $members   = $this->remoteMembers($teamId);
             $resources = $this->activeResources($teamId);
+            $mayGrant  = $this->licensedFeatures->mayShareTeamsAcrossServers();
 
             foreach (self::APPS as $app) {
                 if (!$this->appFederationOn($app)) {
@@ -110,7 +118,7 @@ class RemoteMemberIntegrationService {
                 $granted = $this->grants($teamId, $app);
 
                 foreach ($wanted as $key => [$resourceId, $cloudId, $displayName]) {
-                    if (isset($granted[$key])) {
+                    if (isset($granted[$key]) || !$mayGrant) {
                         continue;
                     }
                     $ref = $this->grant($app, $teamId, $resourceId, $cloudId, $displayName, $owner);

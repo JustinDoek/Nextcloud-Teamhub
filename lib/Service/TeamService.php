@@ -2445,8 +2445,15 @@ class TeamService {
         // PolicyField::configBits(), so a governing profile already arrives in
         // the overlay above. This clamp is only the instance level, applied
         // after the overlay precisely because it outranks it.
-        if ($this->memberService->resolveFederationSetting($teamId)['lockedBy'] === 'instance') {
+        $federationLock = $this->memberService->resolveFederationSetting($teamId)['lockedBy'];
+        if ($federationLock === 'instance') {
             $newConfig &= ~CirclesConfig::CFG_FEDERATED;
+        } elseif ($federationLock === 'license' && ($overlay['mask'] & CirclesConfig::CFG_FEDERATED) === 0) {
+            // v4.23.1 — without a licence the team cannot switch it on, and
+            // saving another setting must not switch it off: Manage team
+            // shows it as off then. The team's own choice stays stored and
+            // applies again with a key (DESIGN §2.344).
+            $newConfig = ($newConfig & ~CirclesConfig::CFG_FEDERATED) | ($currentConfig & CirclesConfig::CFG_FEDERATED);
         }
 
         // v4.12.7 — a sub-team is never browsable and never joinable, and that

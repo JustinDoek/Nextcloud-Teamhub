@@ -7475,6 +7475,9 @@
     "Roster on {day}": "Roster on {day}",
     "Add time": "Add time",
     "Copy {day} {from} to {to} to all weekdays": "Copy {day} {from} to {to} to all weekdays",
-    "Roster means you can be planned for a shift in that time. It is advice: a team admin can still ask you at other times.": "Roster means you can be planned for a shift in that time. It is advice: a team admin can still ask you at other times."
+    "Roster means you can be planned for a shift in that time. It is advice: a team admin can still ask you at other times.": "Roster means you can be planned for a shift in that time. It is advice: a team admin can still ask you at other times.",
+    "Sharing teams owned by this server needs a license. Opening teams from other servers does not.": "Sharing teams owned by this server needs a license. Opening teams from other servers does not.",
+    "Only the server that owns the team needs a TeamHub license.": "Only the server that owns the team needs a TeamHub license.",
+    "The server that owns this team needs a TeamHub license to share it with other servers.": "The server that owns this team needs a TeamHub license to share it with other servers."
 },
     "nplurals=2; plural=(n != 1);");

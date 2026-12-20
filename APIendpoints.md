@@ -5,6 +5,16 @@
 
 ---
 
+## Federation needs the owner's licence (changed 4.23.1)
+
+DESIGN §2.344. No new route.
+
+- **`POST /ocm/teamhub/v1/call`** answers 403 `{error, reason: "license"}` when the server that owns the team has no licence, after the membership check. **`…/federated-teams/{teamId}/proxy/{path}`** passes that on as 403 `{error, reason: "license"}` with a translated sentence. The member's server needs no licence.
+- **`GET /api/v1/invite-types`** leaves out `federated` without a licence, and **`GET /api/v1/users/search`** finds no people on other servers. Inviting one is refused per person, *this team does not allow federated members*.
+- **`GET /api/v1/teams/{teamId}/config`**: `federation.lockedBy` can be `license`, beside `instance` and `profile`. Saving the config keeps the team's stored choice then.
+
+---
+
 ## An owner's hand-over goes through Circles (changed 4.22.25)
 
 DESIGN §2.328. No new route.

@@ -1,4 +1,4 @@
-## [4.23.0] — 2026-12-20
+## [4.23.1] — 2026-12-20
 
 ### My week
 
@@ -10,6 +10,7 @@
 - A team on another Nextcloud server opens as a full team home: read its modules, post and vote in Messages, and use its Talk, Files, Calendar, Deck and Tables.
 - You choose whether members on other servers see your week, email address and phone number. Both are off until you switch them on.
 - Administrators switch the federation of each app on one page.
+- Sharing your teams with other servers needs a TeamHub license. Opening a team that another server shares with you does not.
 
 ### Meetings and lists
 

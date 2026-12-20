@@ -2,7 +2,8 @@
 
 **Federation** 
 We added federation for teams within TeamHub. A federated team from another server is indicated by a globe before the teamname in the left sidebar. Check the TeamHub admin settings 'getting stared' tab on how to set it up.  
-Our own modules are federated, but we depend on the connected apps to provide their federation.
+Our own modules are federated, but we depend on the connected apps to provide their federation.  
+Sharing your teams with other servers needs a TeamHub license. Opening a team that another server shares with you does not.
 
 **General improvements**
 Ran many small changes to streamline the interface and coding with Nextcloud.

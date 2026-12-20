@@ -7533,7 +7533,10 @@
     "Roster on {day}": "Piano turni, {day}",
     "Add time": "Aggiungi orario",
     "Copy {day} {from} to {to} to all weekdays": "Copia {day} dalle {from} alle {to} su tutti i giorni feriali",
-    "Roster means you can be planned for a shift in that time. It is advice: a team admin can still ask you at other times.": "Piano turni significa che puoi essere assegnato a un turno in quell’orario. È un’indicazione: un amministratore del team può chiederti anche in altri orari."
+    "Roster means you can be planned for a shift in that time. It is advice: a team admin can still ask you at other times.": "Piano turni significa che puoi essere assegnato a un turno in quell’orario. È un’indicazione: un amministratore del team può chiederti anche in altri orari.",
+        "Sharing teams owned by this server needs a license. Opening teams from other servers does not.": "Per condividere i team di questo server serve una licenza. Per aprire i team di altri server no.",
+        "Only the server that owns the team needs a TeamHub license.": "Solo il server proprietario del team ha bisogno di una licenza TeamHub.",
+        "The server that owns this team needs a TeamHub license to share it with other servers.": "Il server proprietario di questo team ha bisogno di una licenza TeamHub per condividerlo con altri server."
     },
     "pluralForm": "nplurals=2; plural=(n != 1);"
 }

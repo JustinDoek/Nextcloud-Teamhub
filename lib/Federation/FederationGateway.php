@@ -5,6 +5,7 @@ namespace OCA\TeamHub\Federation;
 
 use OCA\TeamHub\AppInfo\Application;
 use OCA\TeamHub\Service\FederatedTeamService;
+use OCA\TeamHub\Service\LicensedFeatures;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Http\Response;
@@ -23,7 +24,7 @@ use Psr\Log\LoggerInterface;
  * `/ocm/teamhub/v1/call` here; core verifies the signature and hands the
  * call to {@see OcmEndpointListener}, which hands it to {@see handle()}.
  *
- * Six steps, each refusing with a status and a sentence:
+ * Seven steps, each refusing with a status and a sentence:
  *
  * 1. The administrator's *Teams from other servers* switch is on and the
  *    call is signed (core gives the verified origin), else 401.
@@ -33,13 +34,17 @@ use Psr\Log\LoggerInterface;
  * 4. The team is a TeamHub team this server owns, and the actor holds a
  *    member row carrying that server, else 404, the same answer whichever of
  *    the two failed.
- * 5. The call is in `appinfo/federation-routes.json`, and a team in its URL
+ * 5. This server is licensed, else 403 with `reason: license` (v4.23.1,
+ *    DESIGN §2.344). After step 4, so only a member of the team learns it.
+ *    The member's server needs no licence, and `/v1/notify` and
+ *    `/v1/presence`, which it answers, do not ask for one.
+ * 6. The call is in `appinfo/federation-routes.json`, and a team in its URL
  *    is the team of the envelope, else 403.
- * 6. The controller method runs with the actor as a {@see RemoteMemberUser}
+ * 7. The controller method runs with the actor as a {@see RemoteMemberUser}
  *    set through `IUserSession::setVolatileActiveUser()`, and the previous
  *    user is put back whatever happens.
  *
- * Step 6 is what decides how the owner maps a remote viewer onto a member:
+ * Step 7 is what decides how the owner maps a remote viewer onto a member:
  * not by a second set of rules but by running this server's own controller,
  * whose membership and role checks ask `MemberService`, which reads the
  * actor's own row and caps it at Moderator.
@@ -62,6 +67,7 @@ class FederationGateway {
         private ContainerInterface      $container,
         private LoggerInterface         $logger,
         private RemoteNotificationService $remoteNotifications,
+        private LicensedFeatures        $licensedFeatures,
     ) {
     }
 
@@ -130,7 +136,17 @@ class FederationGateway {
             return $this->refuse(Http::STATUS_NOT_FOUND, 'Team not found');
         }
 
-        // 5. An allowed route, for this team.
+        // 5. Sharing a team across servers needs this server's licence.
+        // Middleware does not run for a call dispatched below, so this is
+        // also what stands in for `#[RequiresLicence]` on the modules' routes.
+        if (!$this->licensedFeatures->mayShareTeamsAcrossServers()) {
+            return new JSONResponse([
+                'error'  => 'The server that owns this team needs a TeamHub license to share it with other servers.',
+                'reason' => 'license',
+            ], Http::STATUS_FORBIDDEN);
+        }
+
+        // 6. An allowed route, for this team.
         $route = $this->allowlist->match($verb, $path);
         if ($route === null || $this->neverFederated($path)) {
             return $this->refuse(Http::STATUS_FORBIDDEN, 'This action is not available to members on other servers.');
@@ -139,7 +155,7 @@ class FederationGateway {
             return $this->refuse(Http::STATUS_FORBIDDEN, 'This action is not available to members on other servers.');
         }
 
-        // 6. Run it as the member.
+        // 7. Run it as the member.
         $user = new RemoteMemberUser($cloudId->getId(), $cloudId->getUser(), $member['instance'], $member['displayName']);
         $previous = $this->userSession->getUser();
         $this->userSession->setVolatileActiveUser($user);
@@ -220,17 +236,6 @@ class FederationGateway {
             }
         }
         $controller = $classRef->newInstanceArgs($args);
-
-        // Middleware does not run for a method called from here, so the one
-        // TeamHub middleware that gates a route runs by hand: the owner's
-        // licence decides what its team offers, wherever the member sits.
-        $licenceGate = \OCA\TeamHub\Middleware\LicenceMiddleware::gateFor($controller, $method);
-        if ($licenceGate !== null && !$this->container->get(\OCA\TeamHub\Service\LicensedFeatures::class)->isLicensed()) {
-            return new JSONResponse([
-                'error'       => $licenceGate->feature . ' needs a TeamHub licence.',
-                'licenseGate' => true,
-            ], Http::STATUS_FORBIDDEN);
-        }
 
         $methodRef = $classRef->getMethod($method);
         $callArgs  = [];

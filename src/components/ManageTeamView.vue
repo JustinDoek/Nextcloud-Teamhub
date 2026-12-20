@@ -298,6 +298,11 @@
                                 class="manage-settings-note">
                                 {{ t('teamhub', 'Federated invitations are switched off for this server.') }}
                             </span>
+                            <span
+                                v-else-if="federation.lockedBy === 'license'"
+                                class="manage-settings-note">
+                                {{ t('teamhub', 'Needs a license') }}
+                            </span>
                         </div>
                     </div>
                     <div class="manage-settings-group">
@@ -4198,6 +4203,10 @@ export default {
         federationLockTitle() {
             if (this.federation.lockedBy === 'instance') {
                 return t('teamhub', 'Switched off for this server under “Allowed invite types”')
+            }
+            // v4.23.1 — sharing a team with other servers is licensed.
+            if (this.federation.lockedBy === 'license') {
+                return t('teamhub', 'Needs a license')
             }
             if (this.federation.lockedBy === 'profile') {
                 return t('teamhub', 'Set by the “{profile}” classification', { profile: this.circlePolicyName })

@@ -7560,7 +7560,10 @@
     "Roster on {day}": "Planning, {day}",
     "Add time": "Ajouter une plage",
     "Copy {day} {from} to {to} to all weekdays": "Copier {day} {from} à {to} sur tous les jours de semaine",
-    "Roster means you can be planned for a shift in that time. It is advice: a team admin can still ask you at other times.": "Planning signifie que l'on peut vous attribuer un poste pendant ces heures. C'est une indication : un administrateur d'équipe peut aussi vous demander à d'autres moments."
+    "Roster means you can be planned for a shift in that time. It is advice: a team admin can still ask you at other times.": "Planning signifie que l'on peut vous attribuer un poste pendant ces heures. C'est une indication : un administrateur d'équipe peut aussi vous demander à d'autres moments.",
+        "Sharing teams owned by this server needs a license. Opening teams from other servers does not.": "Le partage des équipes de ce serveur nécessite une licence. L'ouverture des équipes d'autres serveurs n'en nécessite pas.",
+        "Only the server that owns the team needs a TeamHub license.": "Seul le serveur propriétaire de l'équipe a besoin d'une licence TeamHub.",
+        "The server that owns this team needs a TeamHub license to share it with other servers.": "Le serveur propriétaire de cette équipe a besoin d'une licence TeamHub pour la partager avec d'autres serveurs."
     },
     "pluralForm": "nplurals=2; plural=(n > 1);"
 }

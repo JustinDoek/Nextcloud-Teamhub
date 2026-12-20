@@ -24,13 +24,20 @@
 				type="switch"
 				:model-value="teamsEnabled"
 				:aria-label="t('teamhub', 'Teams from other servers')"
+				:aria-describedby="licensed ? undefined : 'th-fed-license-note'"
 				@update:model-value="$emit('update:teamsEnabled', $event)">
 				{{ teamsEnabled ? t('teamhub', 'Enabled') : t('teamhub', 'Disabled') }}
 			</NcCheckboxRadioSwitch>
 		</div>
+		<!-- The switch stays usable without a license: it also opens the teams
+		     other servers own, and that asks for the owner's license only. -->
+		<p v-if="!licensed" id="th-fed-license-note" class="th-fed__note">
+			{{ t('teamhub', 'Sharing teams owned by this server needs a license. Opening teams from other servers does not.') }}
+		</p>
 		<div v-if="hintOpen" id="th-fed-teams-hint" class="th-fed__hint">
 			<p>{{ t('teamhub', 'Show teams owned by another Nextcloud server to the people here who belong to them.') }}</p>
 			<p>{{ t('teamhub', 'Members on another server can open a team owned here, read its modules and post messages, when both servers have this switch on. Talk, calendars and Deck boards reach them only when that app shares across servers, on both servers.') }}</p>
+			<p>{{ t('teamhub', 'Only the server that owns the team needs a TeamHub license.') }}</p>
 			<p>{{ t('teamhub', 'TeamHub also checks daily whether such a team still exists on its own server, and removes the local copy once that server says it is gone. A server that cannot be reached is left alone.') }}</p>
 		</div>
 
@@ -107,6 +114,11 @@ export default {
 	props: {
 		/** TeamHub's own *Teams from other servers* switch. */
 		teamsEnabled: {
+			type: Boolean,
+			default: false,
+		},
+		/** This server has a license, so its own teams can be shared. */
+		licensed: {
 			type: Boolean,
 			default: false,
 		},

@@ -752,9 +752,13 @@
                     <ExplainedTitle hint-id="admin-invite-federated-about" :topic="t('teamhub', 'Federated users')" :texts="[t('teamhub', 'Invite users from other Nextcloud instances (requires Circles federation)')]">
                         <NcCheckboxRadioSwitch
                             :model-value="inviteFederated"
+                            :disabled="!licenseActive"
                             type="checkbox"
                             @update:model-value="inviteFederated = $event; save()">
                             {{ t('teamhub', 'Federated users') }}
+                            <!-- v4.23.1 — licensed (DESIGN §2.344). The stored
+                                 choice still shows, and applies with a key. -->
+                            <template v-if="!licenseActive" #description>{{ t('teamhub', 'Needs a license') }}</template>
                         </NcCheckboxRadioSwitch>
                     </ExplainedTitle>
                 </div>
@@ -770,6 +774,7 @@
                 :texts="[t('teamhub', 'Work in teams with people on other Nextcloud servers. Both servers need the same switches on.')]">
                 <FederationSettingsPanel
                     :teams-enabled="form.federatedTeamsEnabled"
+                    :licensed="licenseActive"
                     @update:teams-enabled="form.federatedTeamsEnabled = $event; save()" />
             </AdminSection>
 
@@ -3000,7 +3005,7 @@
                                 <NcActionText v-if="inviteEmail">
                                     {{ t('teamhub', 'Email invitations: enabled') }}
                                 </NcActionText>
-                                <NcActionText v-if="inviteFederated">
+                                <NcActionText v-if="federatedInvitesActive">
                                     {{ t('teamhub', 'Federated Nextcloud invitations: enabled') }}
                                 </NcActionText>
                                 <NcActionText v-if="complianceControlsByCheck['Allowed invite types']">
@@ -5641,7 +5646,16 @@ export default {
          * text, so the label and the details always agree.
          */
         invitesExternalReach() {
-            return this.inviteEmail || this.inviteFederated
+            return this.inviteEmail || this.federatedInvitesActive
+        },
+
+        /**
+         * v4.23.1 — federated invitations as the server applies them: the
+         * administrator's choice and the licence (DESIGN §2.344). Mirrors
+         * `MemberService::getAllowedInviteTypes()`.
+         */
+        federatedInvitesActive() {
+            return this.inviteFederated && this.licenseActive
         },
 
         // v4.2.10 — governance-risk counts for the extra Compliance pills.
@@ -5980,11 +5994,11 @@ export default {
                 + (this.inviteGroup     ? 1 : 0)
                 + (this.inviteCircle    ? 1 : 0)
                 + (this.inviteEmail     ? 1 : 0)
-                + (this.inviteFederated ? 1 : 0)
+                + (this.federatedInvitesActive ? 1 : 0)
             const invitesDefault = this.inviteGroup
                 && !this.inviteCircle
                 && !this.inviteEmail
-                && !this.inviteFederated
+                && !this.federatedInvitesActive
             rows.push(preferenceRow(
                 'invites',
                 this.t('teamhub', 'Allowed invite types'),
@@ -8903,7 +8917,7 @@ export default {
                 state:       reach ? 'warn' : 'ok',
                 statusLabel: reach ? 'External reach' : 'Local only',
                 value:       reach
-                    ? [this.inviteEmail ? 'Email' : '', this.inviteFederated ? 'Federated' : ''].filter(Boolean).join(', ')
+                    ? [this.inviteEmail ? 'Email' : '', this.federatedInvitesActive ? 'Federated' : ''].filter(Boolean).join(', ')
                     : 'Local users, groups',
                 description: reach
                     ? 'Team admins can invite people from outside this server. Email invitations create shares by email address; federated invitations pull users from other Nextcloud instances. Both bypass local user provisioning.'

@@ -119,6 +119,9 @@ class MemberService {
         // (container, IDBConnection, session, notifications, logger), so no
         // cycle back into this class.
         private TeamInvitationService $teamInvitations,
+        // v4.23.1 — inviting people on other servers is licensed. A DI leaf
+        // (IConfig + LicenseService), so no cycle back into this class.
+        private LicensedFeatures     $licensedFeatures,
     ) {
     }
 
@@ -4058,6 +4061,19 @@ class MemberService {
      * Used by searchUsers() to filter results.
      */
     public function getAllowedInviteTypes(): array {
+        $types = $this->storedInviteTypes();
+        // v4.23.1 — *Federated users* needs a licence on this server, the
+        // owner of the teams it invites into (DESIGN §2.344). The stored
+        // choice is kept and comes back with a key. The licence is read only
+        // when the type is switched on, which it is not by default.
+        if (in_array('federated', $types, true) && !$this->licensedFeatures->mayShareTeamsAcrossServers()) {
+            $types = array_filter($types, static fn (string $type): bool => $type !== 'federated');
+        }
+        return $types;
+    }
+
+    /** @return string[] the admin setting as stored, whatever the licence says */
+    private function storedInviteTypes(): array {
         $config = $this->container->get(\OCP\IConfig::class);
         $raw    = $config->getAppValue(Application::APP_ID, 'inviteTypes', 'user,group');
         return array_filter(array_map('trim', explode(',', $raw)));
@@ -4091,7 +4107,8 @@ class MemberService {
      *
      *   1. **Instance.** The "Allowed invite types" admin setting. If `federated`
      *      is not in it, no team on this instance may have federated members and
-     *      nothing below can grant it.
+     *      nothing below can grant it. Since v4.23.1 it also needs a licence
+     *      (DESIGN §2.344), told apart because the remedy is another one.
      *   2. **Profile.** A classification that governs `cfg_federated` fixes the
      *      value for every team it classifies. It can only decide within what
      *      the instance already allows.
@@ -4108,12 +4125,15 @@ class MemberService {
      * write CFG_FEDERATED, which is what the drift reporting is for.
      *
      * @return array{enabled: bool, locked: bool, lockedBy: ?string}
-     *         lockedBy is 'instance', 'profile', or null when the team decides.
+     *         lockedBy is 'instance', 'license', 'profile', or null when the team decides.
      */
     public function resolveFederationSetting(string $teamId): array {
         // ── 1. Instance ──────────────────────────────────────────────────────
-        if (!in_array('federated', $this->getAllowedInviteTypes(), true)) {
+        if (!in_array('federated', $this->storedInviteTypes(), true)) {
             return ['enabled' => false, 'locked' => true, 'lockedBy' => 'instance'];
+        }
+        if (!$this->licensedFeatures->mayShareTeamsAcrossServers()) {
+            return ['enabled' => false, 'locked' => true, 'lockedBy' => 'license'];
         }
 
         // ── 2. Profile ───────────────────────────────────────────────────────

@@ -5,6 +5,7 @@ namespace OCA\TeamHub\Federation;
 
 use OCA\TeamHub\AppInfo\Application;
 use OCA\TeamHub\Service\FederatedTeamService;
+use OCA\TeamHub\Service\LicensedFeatures;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\Federation\ICloudIdManager;
 use OCP\IDBConnection;
@@ -44,6 +45,7 @@ class RemoteNotificationService {
         private INotificationManager  $notificationManager,
         private IURLGenerator         $urlGenerator,
         private LoggerInterface       $logger,
+        private LicensedFeatures      $licensedFeatures,
     ) {
     }
 
@@ -59,6 +61,11 @@ class RemoteNotificationService {
     public function messagePosted(string $teamId, int $messageId, string $subject, string $authorName, string $teamName): void {
         try {
             if (!$this->federatedTeams->isEnabled() || !$this->federatedTeams->isOwnedHere($teamId)) {
+                return;
+            }
+            // v4.23.1 — without a licence the team does not open on their
+            // server, so nobody there is told about a message in it.
+            if (!$this->licensedFeatures->mayShareTeamsAcrossServers()) {
                 return;
             }
             $author = $this->userSession->getUser();

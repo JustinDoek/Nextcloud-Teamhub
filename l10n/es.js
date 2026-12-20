@@ -7478,6 +7478,9 @@
     "Roster on {day}": "Cuadrante, {day}",
     "Add time": "Añadir horario",
     "Copy {day} {from} to {to} to all weekdays": "Copiar {day} de {from} a {to} a todos los días laborables",
-    "Roster means you can be planned for a shift in that time. It is advice: a team admin can still ask you at other times.": "Cuadrante significa que se te puede asignar un turno en ese horario. Es una indicación: un administrador de equipo también puede preguntarte en otro horario."
+    "Roster means you can be planned for a shift in that time. It is advice: a team admin can still ask you at other times.": "Cuadrante significa que se te puede asignar un turno en ese horario. Es una indicación: un administrador de equipo también puede preguntarte en otro horario.",
+    "Sharing teams owned by this server needs a license. Opening teams from other servers does not.": "Compartir equipos de este servidor requiere una licencia. Abrir equipos de otros servidores no.",
+    "Only the server that owns the team needs a TeamHub license.": "Solo el servidor propietario del equipo necesita una licencia de TeamHub.",
+    "The server that owns this team needs a TeamHub license to share it with other servers.": "El servidor propietario de este equipo necesita una licencia de TeamHub para compartirlo con otros servidores."
 },
     "nplurals=2; plural=(n != 1);");
